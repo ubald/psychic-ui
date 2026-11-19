@@ -99,6 +99,11 @@ namespace psychic_ui {
         bool               _caretVisible{false};
 
         /**
+         * An offset of one line kept within its overflow at the box's width
+         */
+        float clampedOffset(float offset);
+
+        /**
          * The text's layout (SkParagraph). Mutable: its queries lay the text out on demand.
          */
         mutable TextLayout _textLayout{};

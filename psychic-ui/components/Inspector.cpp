@@ -14,7 +14,7 @@ namespace psychic_ui {
         Div() {
         tag("InspectorField");
         _defaultStyle.direction(Direction::Row)
-            .alignItems(Align::Start)
+            .alignItems(Align::Center) // The label in the middle of its value's height (a control taller than a line)
             .shrink(0);
         _label = &add<Label>(label);
         _label->addClassName("name")
