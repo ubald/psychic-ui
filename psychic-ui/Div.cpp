@@ -1095,8 +1095,10 @@ namespace psychic_ui {
             canvas->translate(-originX, -originY);
         }
 
+        // Out of the clip: skipped with its children. Their bounds, not its own box: children overflow it (the rows of a
+        // scroller's content, which shrinks to the viewport, past its first page)
         const float outset = 1.0f + _paintOutset;
-        if (canvas->quickReject(_rect.makeOutset(outset, outset))) {
+        if (canvas->quickReject(_boundsRect.makeOutset(outset, outset))) {
             return;
         }
 
