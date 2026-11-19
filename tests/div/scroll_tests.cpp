@@ -38,8 +38,8 @@ TEST_CASE("C5: the scroll offset follows content that shrinks", "[div][scroll][!
     CHECK(viewport.scrollY() == 0);
 }
 
-// C6: a wheel delta becomes ceil(delta) * 2 px
-TEST_CASE("C6: fractional wheel deltas scroll both ways alike", "[div][scroll][!shouldfail]") {
+// C6: a wheel delta is `Div::wheelStep` window units per step, its fractions kept
+TEST_CASE("C6: fractional wheel deltas scroll both ways alike", "[div][scroll]") {
     Scrolling fixture;
     auto     &viewport = fixture.viewport();
     viewport.add<Div>().width(200).height(1000).shrink(0);
@@ -52,14 +52,21 @@ TEST_CASE("C6: fractional wheel deltas scroll both ways alike", "[div][scroll][!
     CHECK(viewport.scrollY() == -400);
 }
 
-TEST_CASE("C6: a wheel notch scrolls more than 2 px", "[div][scroll][!shouldfail]") {
-    // How far is to be decided (browsers move about 40 to 100 px); 2 px is a tenth of a line
+TEST_CASE("C6: a wheel notch scrolls three lines", "[div][scroll]") {
+    // 48 window units: three 16 px lines
     Scrolling fixture;
     auto     &viewport = fixture.viewport();
     viewport.add<Div>().width(200).height(1000).shrink(0);
     fixture.sys.layout();
     fixture.wheel(-1);
-    CHECK(viewport.scrollY() < -2);
+    CHECK(viewport.scrollY() == -48);
+    fixture.wheel(1);
+    CHECK(viewport.scrollY() == 0);
+    // A trackpad's small deltas add up
+    for (int i = 0; i < 10; ++i) {
+        fixture.wheel(-0.05);
+    }
+    CHECK(viewport.scrollY() == -24);
 }
 
 // C7: every scroller on the path takes the wheel event

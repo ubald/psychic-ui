@@ -596,6 +596,16 @@ namespace psychic_ui {
             return self;
         }
 
+        /**
+         * How far one wheel step scrolls, in window units: three 16 px lines
+         */
+        static constexpr double wheelStep = 48.0;
+
+        /**
+         * Scroll by wheel steps (a `MouseEvent`'s `scrollX` and `scrollY`, positive towards the start), `wheelStep`
+         * window units each, within the content. Fractions of a unit are kept for the next call, so that a trackpad's
+         * small deltas add up, alike in both directions.
+         */
         void scroll(double scrollX, double scrollY);
 
         /**
@@ -1324,6 +1334,9 @@ namespace psychic_ui {
 
         int _scrollX{0};
         int _scrollY{0};
+        // What the wheel turned past the last whole window unit (`scroll`)
+        double _wheelRemainderX{0.0};
+        double _wheelRemainderY{0.0};
 
         // endregion
 

@@ -1949,32 +1949,19 @@ namespace psychic_ui {
     }
 
     void Div::scroll(const double scrollX, const double scrollY) {
-        bool moved = false;
-
-        if (_width < _boundsRight - _boundsLeft) {
-            const int clampedX = std::min(
-                0, std::max(
-                    _width - (_boundsRight - _boundsLeft),
-                    _scrollX + ((int) std::ceil(scrollX) * 2)
-                ));
-
-            moved |= _scrollX != clampedX;
-            _scrollX = clampedX;
+        _wheelRemainderX += scrollX * wheelStep;
+        _wheelRemainderY += scrollY * wheelStep;
+        const double stepX = std::trunc(_wheelRemainderX);
+        const double stepY = std::trunc(_wheelRemainderY);
+        _wheelRemainderX -= stepX;
+        _wheelRemainderY -= stepY;
+        if (stepX == 0 && stepY == 0) {
+            return;
         }
-
-        if (_height < _boundsBottom - _boundsTop) {
-            const int clampedY = std::min(
-                0, std::max(
-                    _height - (_boundsBottom - _boundsTop),
-                    _scrollY + ((int) std::ceil(scrollY) * 2)
-                ));
-
-            moved |= _scrollY != clampedY;
-            _scrollY = clampedY;
-        }
-
-        if (moved) {
-            scrolled.emit(_scrollX, _scrollY);
+        if (!scrollBy(static_cast<int>(stepX), static_cast<int>(stepY))) {
+            // At the end of the content: what was left over doesn't carry into a turn the other way
+            _wheelRemainderX = 0.0;
+            _wheelRemainderY = 0.0;
         }
     }
 
