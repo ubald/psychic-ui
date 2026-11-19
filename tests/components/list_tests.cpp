@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <set>
 #include <span>
@@ -19,6 +20,7 @@
 #include <psychic-ui/components/Icon.hpp>
 #include <psychic-ui/components/Inspector.hpp>
 #include <psychic-ui/components/Kbd.hpp>
+#include <psychic-ui/components/Label.hpp>
 #include <psychic-ui/components/List.hpp>
 #include <psychic-ui/components/NumberStepper.hpp>
 #include <psychic-ui/components/Tree.hpp>
@@ -489,6 +491,51 @@ TEST_CASE("Tree: a subtree built apart joins the tree", "[components][tree]") {
     CHECK(color.nodes().front()->level() == 2);
     fixture.tree.select(&color.row());
     CHECK(fixture.tree.selectedNode() == &color);
+}
+
+TEST_CASE("Tree: a row's secondary text goes under its label, and an app's view can lead it", "[components][tree]") {
+    TreeFixture fixture;
+    const auto part = [](TreeNode *node, const std::string &name) -> Div * {
+        Div *found = nullptr;
+        const std::function<void(Div &)> visit = [&](Div &div) {
+            for (const auto &child: div.children()) {
+                if (child->classNames().contains(name)) {
+                    found = child.get();
+                }
+                visit(*child);
+            }
+        };
+        visit(node->row());
+        return found;
+    };
+    const auto at = [](const Div *div) {
+        int x = 0;
+        int y = 0;
+        div->localToGlobal(x, y);
+        return std::pair{x, y};
+    };
+
+    const int height = fixture.readme->row().getHeight();
+    fixture.readme->secondary("12 kB");
+    auto &swatch = fixture.readme->icon("").row().leading().add<Div>().width(20).height(20);
+    fixture.layout();
+
+    Div *label     = part(fixture.readme, "label");
+    Div *secondary = part(fixture.readme, "secondary");
+    REQUIRE(label);
+    REQUIRE(secondary);
+    CHECK(static_cast<Label *>(secondary)->text() == "12 kB");
+    CHECK(at(secondary).second >= at(label).second + label->getHeight());
+    CHECK(at(secondary).first == at(label).first);
+    CHECK(fixture.readme->row().getHeight() >= label->getHeight() + secondary->getHeight());
+    // The view leads: after the chevron's column, before the text
+    CHECK(at(&swatch).first >= at(part(fixture.readme, "disclosure")).first + part(fixture.readme, "disclosure")->getWidth());
+    CHECK(at(&swatch).first + swatch.getWidth() <= at(label).first);
+    CHECK(&fixture.readme->row().leading() == swatch.parent());
+
+    fixture.readme->secondary("");
+    fixture.layout();
+    CHECK(fixture.readme->row().getHeight() == height);
 }
 
 // endregion
