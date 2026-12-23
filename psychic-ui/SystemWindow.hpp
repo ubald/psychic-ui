@@ -93,7 +93,9 @@ namespace psychic_ui {
 
         /**
          * Wake the loop that waits for this window's events, so that it draws (`Window::requestFrame`). May be called
-         * from another thread. Nothing by default: a loop that doesn't wait needs nothing.
+         * from any thread, several at once, never once `detach` has returned. It must only signal the loop: not call
+         * the `Window`, run the application's code or wait for the UI thread, which waits for it to detach. Nothing by
+         * default: a loop that doesn't wait needs nothing.
          */
         virtual void wake() {}
 

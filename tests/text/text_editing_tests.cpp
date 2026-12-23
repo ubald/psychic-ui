@@ -391,6 +391,47 @@ TEST_CASE("Read-only TextEditing refuses edits but selects, moves and copies", "
     CHECK(model.editing.selection() == std::make_pair(0u, 11u));
 }
 
+TEST_CASE("TextEditing set to the text it has changes nothing", "[text][editing-model]") {
+    Model model{"Hello world"};
+    model.editing.select(7, 2);
+    CHECK(model.editing.setText(icu::UnicodeString::fromUTF8("Hello world")) == Edit::None);
+    CHECK(model.editing.anchor() == 7);
+    CHECK(model.editing.caret() == 2);
+    // Another text starts over
+    CHECK(model.editing.setText(icu::UnicodeString::fromUTF8("Hello")) == (Edit::Text | Edit::Caret));
+    CHECK(model.editing.selection() == std::make_pair(0u, 0u));
+}
+
+TEST_CASE("TextEditing revised keeps the caret where one types", "[text][editing-model]") {
+    // The caret after a revision of the text, from a caret in it
+    const auto revised = [](const std::string &text, const unsigned int caret, const std::string &revision) {
+        Model model{text};
+        model.editing.select(caret, caret);
+        CHECK(has(model.editing.reviseText(icu::UnicodeString::fromUTF8(revision)), Edit::Text));
+        CHECK(model.text() == revision);
+        CHECK_FALSE(model.editing.hasSelection());
+        return model.editing.caret();
+    };
+    CHECK(revised("abc", 3, "ABC") == 3);      // Upper-cased, at the end
+    CHECK(revised("abc", 1, "ABC") == 1);      // In the middle
+    CHECK(revised("1a2", 2, "12") == 1);       // Filtered: before what follows
+    CHECK(revised("xa1b", 3, "XAB") == 2);     // Both
+    CHECK(revised("1234", 4, "1,234") == 5);   // Formatted: after what was typed
+    CHECK(revised("stra\u00DFe", 5, "STRASSE") == 6);
+    CHECK(revised("abcx", 2, "ABY") == 2);     // What follows changed: the same index
+    CHECK(revised("abcx", 3, "z") == 1);       // Clamped
+    CHECK(revised("abc", 2, "") == 0);
+    CHECK(revised("abc", 1, grinning) == 0);   // Not inside a grapheme
+
+    SECTION("the text it has changes nothing") {
+        Model model{"Hello"};
+        model.editing.select(4, 1);
+        CHECK(model.editing.reviseText(icu::UnicodeString::fromUTF8("Hello")) == Edit::None);
+        CHECK(model.editing.anchor() == 4);
+        CHECK(model.editing.caret() == 1);
+    }
+}
+
 TEST_CASE("TextEditing survives a move", "[text][editing-model]") {
     std::vector<TextEditing> models{};
     models.emplace_back().setText(icu::UnicodeString::fromUTF8("one two"));

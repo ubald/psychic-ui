@@ -6,7 +6,12 @@
 #include <psychic-ui/components/Button.hpp>
 #include <psychic-ui/components/DataGrid.hpp>
 #include <psychic-ui/components/List.hpp>
+#include <psychic-ui/components/Rows.hpp>
+#include <psychic-ui/components/Sidebar.hpp>
 #include <psychic-ui/components/Tree.hpp>
+#include <psychic-ui/Div.hpp>
+#include <psychic-ui/psychic-ui.hpp>
+#include <psychic-ui/style/Values.hpp>
 #include "../backends/fake_system_window.hpp"
 
 using namespace psychic_ui;
@@ -28,8 +33,7 @@ TEST_CASE("C4: DataGrid sorts words that start like nan or inf as text", "[compo
     CHECK(order == std::vector<std::string>{"Bob", "Infra", "Nancy"});
 }
 
-// C8: Rows.cpp's forget drops the Tab stop with the removed row and gives it to no other
-TEST_CASE("C8: removing the row that holds the list's Tab stop leaves the list reachable by Tab", "[components][list][focus][!shouldfail]") {
+TEST_CASE("C8: removing the row that holds the list's Tab stop leaves the list reachable by Tab", "[components][list][focus]") {
     auto             window = std::make_shared<TestWindow>();
     FakeSystemWindow sys{window, 800, 600};
     auto            &before = window->appContainer().add<Button>("Before");
@@ -44,6 +48,183 @@ TEST_CASE("C8: removing the row that holds the list's Tab stop leaves the list r
     window->requestFocus(&before, true);
     window->focusNext(false);
     CHECK(window->focusedDiv() == &second);
+}
+
+namespace {
+    /**
+     * Rows between two buttons: where Tab goes from the first one, and the keys, with a frame after each
+     */
+    struct Keyboard {
+        std::shared_ptr<TestWindow> window{std::make_shared<TestWindow>()};
+        FakeSystemWindow            sys{window, 800, 600};
+        Button                      &before{window->appContainer().add<Button>("Before")};
+
+        void key(Key key) {
+            window->handleKeyPress(key, Mod{});
+            sys.layout();
+        }
+
+        Div *tabFromBefore() {
+            window->requestFocus(&before, true);
+            key(Key::TAB);
+            return window->focusedDiv();
+        }
+    };
+
+    struct ThreeRows : Keyboard {
+        List    &list{window->appContainer().add<List>()};
+        ListRow &first{list.row("One")};
+        ListRow &second{list.row("Two")};
+        ListRow &third{list.row("Three")};
+
+        ThreeRows() {
+            window->appContainer().add<Button>("After");
+            sys.layout();
+        }
+    };
+}
+
+TEST_CASE("List: the arrows skip a row that isn't displayed", "[components][list][focus]") {
+    ThreeRows t;
+    SECTION("Display::None") { t.second.display(Display::None); }
+    SECTION("not visible") { t.second.visible(false); }
+    SECTION("disabled") { t.second.enabled(false); }
+    t.sys.layout();
+    t.window->requestFocus(&t.first, true);
+    t.key(Key::DOWN);
+    CHECK(t.list.selection() == &t.third);
+    CHECK(t.window->focusedDiv() == &t.third);
+    t.key(Key::UP);
+    CHECK(t.list.selection() == &t.first);
+    CHECK(t.tabFromBefore() == &t.first);
+}
+
+TEST_CASE("List: the row the keyboard is on can be hidden", "[components][list][focus]") {
+    ThreeRows t;
+    t.window->requestFocus(&t.first, true);
+    t.key(Key::SPACE);
+    REQUIRE(t.list.selection() == &t.first);
+    t.first.display(Display::None);
+    t.sys.layout();
+
+    SECTION("Down goes on from its place") { t.key(Key::DOWN); }
+    SECTION("Home goes to the first row that shows") { t.key(Key::HOME); }
+    CHECK(t.list.selection() == &t.second);
+    CHECK(t.window->focusedDiv() == &t.second);
+}
+
+TEST_CASE("List: hiding the Tab stop gives it to a row that shows", "[components][list][focus]") {
+    ThreeRows t;
+    SECTION("the first row, nothing selected") {
+        t.first.display(Display::None);
+        t.sys.layout();
+        CHECK(t.tabFromBefore() == &t.second);
+    }
+    SECTION("the selection, which gets it back when it shows again") {
+        t.list.select(&t.third);
+        t.third.display(Display::None);
+        t.sys.layout();
+        CHECK(t.tabFromBefore() == &t.first);
+        CHECK(t.list.selection() == &t.third);
+        t.third.display(Display::Flex);
+        t.sys.layout();
+        CHECK(t.tabFromBefore() == &t.third);
+    }
+    SECTION("the selection, disabled") {
+        t.list.select(&t.third);
+        t.third.enabled(false);
+        t.sys.layout();
+        CHECK(t.tabFromBefore() == &t.first);
+    }
+}
+
+TEST_CASE("List: rows in a container that isn't displayed are skipped", "[components][list][focus]") {
+    Keyboard k;
+    auto     &list   = k.window->appContainer().add<List>();
+    auto     &hidden = list.add<Div>();
+    hidden.add<ListRow>("One");
+    auto &second = list.row("Two");
+    auto &group  = list.add<Div>();
+    group.add<ListRow>("Three");
+    auto &fourth = list.row("Four");
+    hidden.display(Display::None);
+    group.display(Display::None);
+    k.sys.layout();
+
+    CHECK(k.tabFromBefore() == &second);
+    k.key(Key::DOWN);
+    CHECK(list.selection() == &fourth);
+    k.key(Key::HOME);
+    CHECK(list.selection() == &second);
+}
+
+TEST_CASE("Tree: the keyboard skips nodes that aren't displayed", "[components][tree][focus]") {
+    Keyboard k;
+    auto     &tree   = k.window->appContainer().add<Tree>();
+    auto     &parent = tree.node("Parent");
+    auto     &hidden = parent.node("Hidden");
+    hidden.node("Inside").expanded(true);
+    auto &shown = parent.node("Shown");
+    auto &last  = tree.node("Last");
+    hidden.expanded(true).display(Display::None);
+    k.sys.layout();
+
+    REQUIRE(k.tabFromBefore() == &parent.row());
+    k.key(Key::RIGHT); // Expands
+    k.key(Key::RIGHT); // To the first child that shows
+    CHECK(tree.selectedNode() == &shown);
+    k.key(Key::UP);
+    CHECK(tree.selectedNode() == &parent);
+    k.key(Key::DOWN);
+    CHECK(tree.selectedNode() == &shown);
+
+    // Its parent can't be selected: Left stays
+    parent.row().enabled(false);
+    k.sys.layout();
+    k.key(Key::LEFT);
+    CHECK(tree.selectedNode() == &shown);
+
+    // The whole branch goes, the Tab stop with it
+    parent.display(Display::None);
+    k.sys.layout();
+    CHECK(k.tabFromBefore() == &last.row());
+}
+
+TEST_CASE("Tree: a child is reached in the frame its parent expands", "[components][tree][focus]") {
+    Keyboard k;
+    auto     &tree   = k.window->appContainer().add<Tree>();
+    auto     &parent = tree.node("Parent");
+    auto     &child  = parent.node("Child");
+    k.sys.layout();
+    k.window->requestFocus(&parent.row(), true);
+    k.window->handleKeyPress(Key::RIGHT, Mod{}); // No frame between the keys
+    k.window->handleKeyPress(Key::DOWN, Mod{});
+    CHECK(tree.selectedNode() == &child);
+}
+
+TEST_CASE("Sidebar: the keyboard skips a section that isn't displayed", "[components][sidebar][focus]") {
+    Keyboard k;
+    auto     &sidebar = k.window->appContainer().add<Sidebar>();
+    auto     &top     = sidebar.section("Top");
+    auto     &inbox   = top.item("Inbox");
+    auto     &middle  = sidebar.section("Middle");
+    auto     &cues    = middle.item("Cues");
+    auto     &patch   = sidebar.section("Bottom").item("Patch");
+    k.sys.layout();
+    sidebar.select(&cues);
+    middle.display(Display::None);
+    k.sys.layout();
+
+    CHECK(k.tabFromBefore() == &inbox); // Not the current item, hidden with its section
+    CHECK(sidebar.current() == &cues);
+    k.key(Key::DOWN);
+    CHECK(k.window->focusedDiv() == &patch);
+    k.key(Key::UP);
+    CHECK(k.window->focusedDiv() == &inbox);
+
+    middle.display(Display::Flex);
+    k.sys.layout();
+    CHECK(k.tabFromBefore() == &cues);
 }
 
 // M8: removed() fires only on the root of a removed subtree, so a TreeNode's row never tells its tree it left
