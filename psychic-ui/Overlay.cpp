@@ -212,7 +212,9 @@ namespace psychic_ui {
                 return false;
             };
             if (popup._restoreFocus && before && before->window() == w && !inside(before.get())) {
-                w->requestFocus(before.get(), w->focusVisible());
+                // With a ring when the keyboard closed it, however it was opened: a key or a press that closes a popup
+                // doesn't move the focus first, so focusVisible() is still what it was before it
+                w->requestFocus(before.get(), w->keyboardInUse());
             } else {
                 w->requestFocus(this);
             }

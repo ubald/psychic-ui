@@ -1755,6 +1755,7 @@ namespace psychic_ui {
         // the focus moves, which makes styles due)
         path.erase(std::ranges::find_if(path, [](const Div *div) { return shut(*div); }), path.end());
 
+        _keyboardInUse = _keyboardInUse || visible;
         if (visible != _focusVisible) {
             _focusVisible = visible;
             for (Div *div: _focusPath) {
@@ -1905,6 +1906,9 @@ namespace psychic_ui {
 
     MouseEventStatus Window::handleMouseButtonChange(const MouseEvent &event) {
         MouseEvent changed = event;
+        if (changed.down) {
+            _keyboardInUse = false; // Even when the press only closes a popup
+        }
 
         // Control and the left button is the right one, from its press to its release (macOS)
         if (changed.button == MouseButton::LEFT) {
@@ -2137,6 +2141,7 @@ namespace psychic_ui {
     }
 
     bool Window::handleKeyPress(Key key, Mod mod) {
+        _keyboardInUse = true;
         hideTooltip(false);
         _tooltipSuppressed = true;
         settleFocus(); // A container disabled since the last frame doesn't get the key

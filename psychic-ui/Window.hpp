@@ -580,6 +580,12 @@ namespace psychic_ui {
         bool focusVisible() const { return _focusVisible; }
 
         /**
+         * Whether the keyboard was used last (a key, or a focus made visible), rather than a press: whether what gets
+         * the focus back from a closing popup shows a focus ring
+         */
+        bool keyboardInUse() const { return _keyboardInUse; }
+
+        /**
          * Move the focus to the next div that takes it (focusEnabled, enabled, visible), in document order,
          * or the previous one with `backwards`; wraps around. Tab and Shift+Tab do it. While a popup that traps the
          * focus is open (a menu, a dialog), only among its divs.
@@ -879,6 +885,7 @@ namespace psychic_ui {
         void updateDensity();
 
         bool _focusVisible{false};
+        bool _keyboardInUse{false};
 
         ColorScheme          _colorScheme{ColorScheme::Unknown};
         bool                 _followSystemTheme{true};

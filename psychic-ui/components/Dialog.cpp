@@ -105,10 +105,10 @@ namespace psychic_ui {
     }
 
     void Dialog::opened() {
-        // The panel holds the focus until it is laid out with what was added to it: nothing shows a ring yet
+        // The panel holds the focus until it is laid out with what was added to it. It isn't focusEnabled, so it shows
+        // no ring; whether the focus is visible stays as it was, for what gets it next.
         if (Window *w = window()) {
-            _openedVisible = w->focusVisible();
-            w->requestFocus(_panel, false);
+            w->requestFocus(_panel, w->focusVisible());
         }
     }
 
@@ -134,7 +134,7 @@ namespace psychic_ui {
         }
         if (Div *div = initialFocus()) {
             // A field shows it has the focus anyway; a button's ring shows when the dialog came from the keyboard
-            w->requestFocus(div, _openedVisible);
+            w->requestFocus(div, w->focusVisible());
         }
     }
 }

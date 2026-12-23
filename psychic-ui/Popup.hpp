@@ -40,7 +40,8 @@ namespace psychic_ui {
      *   press outside a popup that `passesContextPress` (a menu), which goes on, so that another context menu opens
      *   there, as on macOS and Windows.
      * - `trapFocus(true)`: Tab stays among its divs. When it closes with the focus inside it, the focus goes back to
-     *   what had it when it opened (`restoreFocus`, the default).
+     *   what had it when it opened (`restoreFocus`, the default), with a focus ring if the keyboard was used last
+     *   (`Window::keyboardInUse()`), whatever opened it.
      * - A popup opened from another (`owner(popup)`, a submenu) closes with it.
      * - It enters and leaves with transitions: it has the `entering` class for its first style
      *   (`Div::startingClass`), so that its rules' transitions start from there, and its placed side as a class
