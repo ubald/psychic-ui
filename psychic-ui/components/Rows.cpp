@@ -28,7 +28,13 @@ namespace psychic_ui {
                     return;
                 }
                 if (selectsOnClick(click)) {
+                    RowGroup  *rows     = group();
+                    const auto weakRow  = weak_from_this();
+                    const auto weakRows = rows ? rows->weak_from_this() : std::weak_ptr<Div>{};
                     updateSelected(true);
+                    if (rows && !RowGroup::stillIn(weakRows, weakRow)) {
+                        return;
+                    }
                 } else if (_owner) {
                     _owner->updateTabStop(this); // Tab goes on from here, until the focus leaves the group
                 }
@@ -235,6 +241,29 @@ namespace psychic_ui {
         }
     }
 
+    bool RowGroup::stillIn(const std::weak_ptr<Div> &group, const std::weak_ptr<Div> &row) {
+        const auto rows = std::dynamic_pointer_cast<RowGroup>(group.lock());
+        if (!rows) {
+            return false;
+        }
+        // Looked for from the group down: the parents a row had may be gone. All of them, a tree hides some.
+        auto       all  = rows->RowGroup::rows();
+        const auto kept = std::dynamic_pointer_cast<SelectableRow>(row.lock());
+        if (kept && std::ranges::find(all, kept.get()) != all.end()) {
+            return true;
+        }
+        if (kept) {
+            rows->forget(kept.get()); // A tree's row isn't told that its node left
+            all = rows->RowGroup::rows(); // That calls the handler too
+        }
+        if (!rows->_tabStop) {
+            // The focused row, for Tab to go on from it
+            const auto focused = std::ranges::find_if(all, [](const SelectableRow *r) { return r->hasFocus(); });
+            rows->updateTabStop(focused != all.end() ? *focused : nullptr);
+        }
+        return false;
+    }
+
     void RowGroup::reorder(Div &container, const std::vector<std::shared_ptr<Div>> &children) {
         Window *win     = window();
         Div    *focused = nullptr;
@@ -297,13 +326,21 @@ namespace psychic_ui {
         if (!row) {
             return;
         }
+        const auto weakRow  = row->weak_from_this();
+        const auto weakRows = weak_from_this();
         if (selectionFollowsFocus()) {
             updateSelection(row);
         } else {
             updateTabStop(row); // Focused rows take the focus ring: it has to be the Tab stop
         }
+        if (!stillIn(weakRows, weakRow)) {
+            return;
+        }
         if (window()) {
             window()->requestFocus(row, true);
+        }
+        if (!stillIn(weakRows, weakRow)) {
+            return; // Removed by a focus handler
         }
         // Its border box (rows don't scroll)
         row->scrollIntoView(SkRect::MakeWH(static_cast<float>(row->getWidth()), static_cast<float>(row->getHeight())));
