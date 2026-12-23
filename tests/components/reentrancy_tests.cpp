@@ -745,14 +745,15 @@ TEST_CASE("Reentrancy: a list row removed as the keys select it doesn't take the
     fixture.key(Key::DOWN);
     CHECK_FALSE(third.hasFocus());
     CHECK(list.selection() == nullptr);
-    // The focus stays where it was, and Tab goes on from there and comes back to the list
+    // The focus stays where it was, and Tab goes on from there and comes back to the list: at its first row, as
+    // nothing is selected
     CHECK(fixture.window->focusedDiv() == &second);
     fixture.key(Key::TAB);
     CHECK(fixture.window->focusedDiv() == &after);
     fixture.key(Key::TAB, Mod{.shift = true});
-    CHECK(fixture.window->focusedDiv() == &second);
-    fixture.key(Key::UP);
-    CHECK(list.selection() == &first);
+    CHECK(fixture.window->focusedDiv() == &first);
+    fixture.key(Key::DOWN);
+    CHECK(list.selection() == &second);
 }
 
 TEST_CASE("Reentrancy: a data grid row freed as the keys select it leaves the grid reachable by Tab", "[reentrancy]") {
