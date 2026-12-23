@@ -488,6 +488,7 @@ namespace psychic_ui {
     void Div::setStyleManager(std::shared_ptr<StyleManager> styleManager) {
         _styleManager = std::move(styleManager);
         invalidateStyle();
+        styleManagerChanged();
     }
 
     const Style &Div::style() const {
