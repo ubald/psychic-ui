@@ -397,6 +397,12 @@ namespace psychic_ui {
         return nullptr;
     }
 
+    bool Overlay::trapsFocus(const Div &div) const {
+        return std::ranges::any_of(
+            _popups, [&div](const auto &popup) { return popup.get() == &div && popup->_trapFocus && !popup->exiting(); }
+        );
+    }
+
     Popup *Overlay::popupAt(const int x, const int y) const {
         for (const auto &popup: std::views::reverse(_popups)) {
             if (popup->visible() && popup->mouseEnabled() && !popup->exiting() && surfaceContains(*popup, x, y)) {

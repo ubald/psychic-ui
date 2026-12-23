@@ -2033,11 +2033,10 @@ namespace psychic_ui {
     bool Window::bubble(Signal<T...> Div::*signal, const T &...args) {
         // Decided before any handler runs (one may move the focus), each div kept alive meanwhile (one may remove it)
         std::vector<Div *> path{};
-        const Div         *scope = _overlay->focusScope();
         for (Div *div: std::views::reverse(_focusPath)) {
             path.push_back(div);
-            if (div == scope) {
-                break; // A key doesn't leave a menu or a dialog
+            if (_overlay->trapsFocus(*div)) {
+                break; // A key doesn't leave a menu or a dialog, on top or not: hovering opens a submenu over its menu
             }
         }
         if (path.empty()) {
