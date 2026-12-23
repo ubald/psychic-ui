@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
@@ -613,6 +614,55 @@ TEST_CASE("Sidebar: collapsing hides the nested items, expanding shows them", "[
     s.session->expanded(false);
     s.layout();
     CHECK(s.session->hasFocus());
+}
+
+TEST_CASE("Sidebar: an item moves within its section with its nested items", "[components][appshell][sidebar]") {
+    Nested s;
+    Sidebar &sidebar = s.shell.sidebar();
+    Div     &section = *s.session->parent();
+    Div     &banks   = *s.bank1->parent();
+    s.session->expanded(true);
+    s.layout();
+    const unsigned int count = section.childCount();
+    const auto         place = static_cast<unsigned int>(section.childIndex(s.session));
+    REQUIRE(section.at(place + 1) == &banks);
+    REQUIRE(section.childIndex(s.patch) > section.childIndex(&banks));
+
+    SECTION("to the end") {
+        section.add(s.session->shared_from_this());
+        s.layout();
+        REQUIRE(section.childCount() == count);
+        CHECK(section.at(count - 2) == s.session);
+        CHECK(section.at(count - 1) == &banks);
+        CHECK(sidebar.items() == std::vector{s.inbox, s.cues, s.fixtures, s.patch, s.session, s.bank1, s.bank2});
+        CHECK(s.bank1->getHeight() == s.theme.metrics.pointer.rowSm);
+        CHECK(Shell::origin(*s.bank1).second > Shell::origin(*s.session).second);
+        CHECK(Shell::origin(*s.session).second > Shell::origin(*s.patch).second);
+
+        section.add(s.session->shared_from_this()); // Again, from the end
+        CHECK(section.childCount() == count);
+        CHECK(section.at(count - 1) == &banks);
+    }
+
+    SECTION("to an index") {
+        section.add(count - 2, s.session->shared_from_this()); // The last one, without it and its nested items
+        REQUIRE(section.childCount() == count);
+        CHECK(section.at(count - 2) == s.session);
+        CHECK(section.at(count - 1) == &banks);
+        section.add(place, s.session->shared_from_this()); // Back
+        REQUIRE(section.childCount() == count);
+        CHECK(sidebar.items() == std::vector{s.inbox, s.cues, s.fixtures, s.session, s.bank1, s.bank2, s.patch});
+    }
+
+    SECTION("past the end: it stays where it was") {
+        CHECK_THROWS_AS(section.add(count - 1, s.session->shared_from_this()), std::out_of_range);
+        s.layout();
+        REQUIRE(section.childCount() == count);
+        CHECK(section.at(place) == s.session);
+        CHECK(section.at(place + 1) == &banks);
+        CHECK(sidebar.items() == std::vector{s.inbox, s.cues, s.fixtures, s.session, s.bank1, s.bank2, s.patch});
+        CHECK(s.bank1->getHeight() == s.theme.metrics.pointer.rowSm);
+    }
 }
 
 TEST_CASE("Sidebar: the keyboard walks the nested items", "[components][appshell][sidebar]") {

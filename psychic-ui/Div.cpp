@@ -265,23 +265,31 @@ namespace psychic_ui {
         return _children;
     }
 
-    void Div::insertChild(unsigned int index, std::shared_ptr<Div> child) {
+    void Div::insertChild(std::optional<unsigned int> index, std::shared_ptr<Div> child) {
         if (!child) {
             throw std::invalid_argument("Div: adding no child");
         }
-        Div *const former = child->_parent;
-        if (index > childCount() - (former == this ? 1 : 0)) {
-            throw std::out_of_range("Div: adding a child past the end of the children");
+        constexpr auto pastTheEnd = "Div: adding a child past the end of the children";
+        Div *const     former     = child->_parent;
+        if (index && *index > childCount() - (former == this ? 1 : 0)) {
+            throw std::out_of_range(pastTheEnd);
         }
         if (former) {
+            const auto place = (unsigned int) former->childIndex(child);
             former->remove(*child); // Moved: it leaves its parent first (we hold it meanwhile)
+            // Its `removed()` may have taken siblings out with it (a SidebarItem's nested items): fewer are left
+            if (index && *index > childCount()) {
+                former->insertChild(std::min(place, former->childCount()), std::move(child));
+                throw std::out_of_range(pastTheEnd);
+            }
         }
+        const unsigned int position = index.value_or(childCount());
         // The current first/last children may lose their :first-child/:last-child state
         invalidateEndChildrenStyle();
         // Insert before setting the parent so that the child's first style pass sees its index
         Div *added = child.get();
-        _children.insert(_children.cbegin() + index, std::move(child));
-        YGNodeInsertChild(_yogaNode, added->_yogaNode, index);
+        _children.insert(_children.cbegin() + position, std::move(child));
+        YGNodeInsertChild(_yogaNode, added->_yogaNode, position);
         added->setParent(this);
     }
 
