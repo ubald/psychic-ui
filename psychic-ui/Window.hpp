@@ -1031,6 +1031,11 @@ namespace psychic_ui {
         std::vector<Div *> _focusPath{};
 
         /**
+         * Take the focus out of a container disabled or hidden since. A div disabled itself keeps it.
+         */
+        void settleFocus();
+
+        /**
          * A div that moves the window, while `when` answers true if it is set
          */
         struct DragArea {

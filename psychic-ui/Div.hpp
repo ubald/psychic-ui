@@ -426,6 +426,12 @@ namespace psychic_ui {
         }
 
         /**
+         * Whether a div around this one is disabled, hidden or not displayed: whatever its own state, it then isn't
+         * pressed, clicked or dragged and doesn't take the focus. How it looks doesn't change.
+         */
+        bool inert() const;
+
+        /**
          * Held down by a mouse button while enabled (`:pressed` in stylesheets), whatever a subclass adds to `active()`
          */
         bool pressed() const;
@@ -977,6 +983,12 @@ namespace psychic_ui {
          * A copy so that handlers can add or remove children while we iterate.
          */
         std::vector<std::shared_ptr<Div>> childrenTopmostFirst() const;
+
+        /**
+         * Release, without a click, what is still pressed in a div disabled or hidden since: its drag ends
+         * @param event In the parent's content coordinates
+         */
+        void releaseInert(const MouseEvent &event);
 
         /**
          * Invalidate the style of the first and last children, whose :first-child/:last-child state
