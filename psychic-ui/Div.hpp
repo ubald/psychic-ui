@@ -1238,6 +1238,11 @@ namespace psychic_ui {
         virtual void createStyles() {};
 
         /**
+         * Called when the div was given a style manager of its own (`setStyleManager`)
+         */
+        virtual void styleManagerChanged() {}
+
+        /**
          * Callback for when styles were updated
          */
         virtual void styleUpdated();
