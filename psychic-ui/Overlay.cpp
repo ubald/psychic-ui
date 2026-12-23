@@ -351,17 +351,18 @@ namespace psychic_ui {
             if (popup->_parent != this || popup->exiting()) {
                 continue; // Closed with its owner, or leaving
             }
+            // What this popup takes or lets through was still covered by a modal one that this press closed
             if (popup->visible() && popup->mouseEnabled() && surfaceContains(*popup, x, y)) {
-                return false;
+                return closedModal;
             }
             if (onPassThrough(popup->_passThrough, x, y)) {
-                return false;
+                return closedModal;
             }
             if (popup->_dismissOnOutsidePress) {
                 closedModal = closedModal || (popup->_modal && !(contextPress && popup->_passesContextPress));
                 popup->close();
             } else if (popup->_modal) {
-                return false;
+                return closedModal;
             }
         }
         return closedModal;

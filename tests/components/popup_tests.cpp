@@ -1071,6 +1071,112 @@ TEST_CASE("A menu over a dialog closes first", "[popup][dialog][menu]") {
     CHECK(fixture.top<Dialog>() == &dialog);
 }
 
+TEST_CASE("A press on a dialog under an open menu only closes the menu", "[popup][dialog][menu][dismiss]") {
+    Popups fixture{};
+    int   deleted = 0;
+    auto &dialog  = fixture.window->overlay().open<Dialog>("Dialog");
+    auto &trigger = dialog.action("Menu", nullptr, "secondary", false);
+    auto &button  = dialog.action("Delete", [&]() { ++deleted; }, "danger", false);
+    fixture.layout();
+    fixture.window->openMenu({Menu::item("One", []() {})}, trigger);
+    fixture.layout();
+    REQUIRE(fixture.top<Menu>() != nullptr);
+
+    fixture.click(button);
+    CHECK(fixture.top<Menu>() == nullptr);
+    CHECK(fixture.top<Dialog>() == &dialog); // The dialog stays
+    CHECK(deleted == 0);
+
+    // The next press goes through
+    fixture.click(button);
+    CHECK(deleted == 1);
+}
+
+TEST_CASE("A press on an open select in a dialog closes it without reopening it", "[popup][dialog][select][dismiss]") {
+    Popups fixture{};
+    auto &dialog = fixture.window->overlay().open<Dialog>("Curve");
+    auto &select = dialog.body().add<Select>(std::vector<std::string>{"Linear", "Snap"}, 0);
+    fixture.layout();
+    fixture.click(select);
+    REQUIRE(select.isOpen());
+    fixture.click(select);
+    CHECK(!select.isOpen());
+    CHECK(fixture.top<Dialog>() == &dialog);
+    fixture.click(select);
+    CHECK(select.isOpen());
+}
+
+TEST_CASE("A right press on a dialog under an open context menu goes on", "[popup][dialog][menu][context]") {
+    Popups fixture{};
+    auto &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+    auto &one    = dialog.body().add<Div>();
+    auto &two    = dialog.body().add<Div>();
+    one.height(60).contextMenu({Menu::item("One", []() {})});
+    two.height(60).contextMenu({Menu::item("Two", []() {})});
+    fixture.layout();
+    // Two's first, which opens down from its middle, clear of the other div
+    const auto [twoX, twoY] = Popups::center(two);
+    fixture.press(twoX, twoY, MouseButton::RIGHT);
+    fixture.release(twoX, twoY, MouseButton::RIGHT);
+    REQUIRE(fixture.top<Menu>() != nullptr);
+
+    const auto [oneX, oneY] = Popups::center(one);
+    fixture.press(oneX, oneY, MouseButton::RIGHT);
+    fixture.release(oneX, oneY, MouseButton::RIGHT);
+    REQUIRE(fixture.top<Menu>() != nullptr);
+    REQUIRE(fixture.top<Menu>()->rows().size() == 1);
+    CHECK(fixture.top<Menu>()->rows()[0]->menuItem()->label == "One");
+    CHECK(fixture.window->overlay().popups().size() == 2); // The dialog and one menu
+}
+
+TEST_CASE("A press on a menu bar's trigger switches menus, unless a dialog is over them", "[popup][dialog][menu][dismiss]") {
+    Popups fixture{};
+    const MenuItems items{
+        Menu::item("File", {Menu::item("New", {Menu::item("Window", []() {})})}),
+        Menu::item("Edit", {Menu::item("Copy", []() {})}),
+    };
+    const auto trigger = [](const MenuBar &bar, const std::size_t index) -> Button & {
+        return dynamic_cast<Button &>(*bar.children()[index]);
+    };
+    const auto shown = [&fixture]() {
+        const auto *menu = fixture.top<Menu>();
+        return menu ? menu->rows()[0]->menuItem()->label : std::string{};
+    };
+
+    SECTION("in the window, with a submenu open") {
+        auto &bar = fixture.window->appContainer().add<MenuBar>(items);
+        fixture.layout();
+        fixture.click(trigger(bar, 0));
+        fixture.hover(*fixture.top<Menu>()->rows()[0]);
+        REQUIRE(shown() == "Window");
+        fixture.click(trigger(bar, 1));
+        CHECK(shown() == "Copy");
+        CHECK(fixture.popupCount() == 1);
+    }
+
+    SECTION("in a dialog") {
+        auto &bar = fixture.window->overlay().open<Dialog>("Dialog").body().add<MenuBar>(items);
+        fixture.layout();
+        fixture.click(trigger(bar, 0));
+        REQUIRE(shown() == "New");
+        fixture.click(trigger(bar, 1));
+        CHECK(shown() == "Copy");
+        CHECK(fixture.popupCount() == 2);
+    }
+
+    SECTION("under a dialog, which covers the bar too") {
+        auto &bar = fixture.window->appContainer().add<MenuBar>(items);
+        fixture.layout();
+        fixture.click(trigger(bar, 0));
+        REQUIRE(shown() == "New");
+        fixture.window->overlay().open<Dialog>("Dialog");
+        fixture.layout();
+        fixture.click(trigger(bar, 1)); // The dialog's backdrop
+        CHECK(fixture.top<Dialog>() == nullptr);
+        CHECK(shown() == "New");
+    }
+}
+
 // endregion
 
 // region Typed children
