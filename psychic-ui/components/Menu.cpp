@@ -91,7 +91,9 @@ namespace psychic_ui {
     }
 
     Menu *Menu::submenu() const {
-        return _submenu.lock().get();
+        // Left, Escape or a press outside close it without telling us: it may still be here, on its way out
+        const auto sub = _submenu.lock();
+        return sub && sub->isOpen() ? sub.get() : nullptr;
     }
 
     Menu *Menu::root() {
@@ -148,7 +150,7 @@ namespace psychic_ui {
         }
 
         auto open = _submenu.lock();
-        if (open && _submenuRow == index) {
+        if (open && open->isOpen() && _submenuRow == index) {
             if (focus) {
                 w->requestFocus(open.get(), true);
                 if (open->_highlighted < 0) {
@@ -157,7 +159,7 @@ namespace psychic_ui {
             }
             return;
         }
-        closeSubmenu();
+        closeSubmenu(); // Also notes one that closed by itself, to bring it back below
 
         // Back onto the row whose submenu is still fading out: it comes back from where it is
         if (auto closed = _closedSubmenu.lock(); closed && closed->exiting() && _closedSubmenuRow == index) {
