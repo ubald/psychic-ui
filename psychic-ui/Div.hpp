@@ -7,6 +7,7 @@
 #include <utility>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <unordered_set>
@@ -166,7 +167,8 @@ namespace psychic_ui {
         /**
          * Add an existing child at index (in document order), at most childCount(): std::out_of_range past it,
          * std::invalid_argument for no child. A child that has a parent leaves it first (this one too: the index is
-         * then among the other children), as the DOM moves a node.
+         * then among the other children), as the DOM moves a node. What leaves along with it (a SidebarItem's nested
+         * items) isn't among them: past the end of what stays, the child goes back where it was before the throw.
          * @return The child
          */
         template<class T>
@@ -184,8 +186,9 @@ namespace psychic_ui {
         template<class T>
         requires std::derived_from<T, Div>
         T &add(std::shared_ptr<T> child) {
-            const unsigned int index = child && child->parent() == this ? childCount() - 1 : childCount();
-            return add(index, std::move(child));
+            T *const added = child.get(); // Null until insertChild checks it
+            insertChild(std::nullopt, std::move(child));
+            return *added;
         }
 
         /**
@@ -421,6 +424,12 @@ namespace psychic_ui {
             static_cast<Div &>(self).updateEnabled(enabled.value);
             return self;
         }
+
+        /**
+         * Whether a div around this one is disabled, hidden or not displayed: whatever its own state, it then isn't
+         * pressed, clicked or dragged and doesn't take the focus. How it looks doesn't change.
+         */
+        bool inert() const;
 
         /**
          * Held down by a mouse button while enabled (`:pressed` in stylesheets), whatever a subclass adds to `active()`
@@ -976,6 +985,12 @@ namespace psychic_ui {
         std::vector<std::shared_ptr<Div>> childrenTopmostFirst() const;
 
         /**
+         * Release, without a click, what is still pressed in a div disabled or hidden since: its drag ends
+         * @param event In the parent's content coordinates
+         */
+        void releaseInert(const MouseEvent &event);
+
+        /**
          * Invalidate the style of the first and last children, whose :first-child/:last-child state
          * changes when children are added or removed
          */
@@ -983,8 +998,9 @@ namespace psychic_ui {
 
         /**
          * Insert a child in both the children and the Yoga node, then parent it (which styles it)
+         * @param index Where, as `add(index, child)` takes it; last without one
          */
-        void insertChild(unsigned int index, std::shared_ptr<Div> child);
+        void insertChild(std::optional<unsigned int> index, std::shared_ptr<Div> child);
 
         // region Implementation of the chainable setters
 
@@ -998,6 +1014,12 @@ namespace psychic_ui {
          * Called when `enabled(bool)` changes the enabled state
          */
         virtual void enabledChanged() {}
+
+        /**
+         * Called as the window lists the divs Tab stops at, before it reads this one's children: a container with
+         * a single one of them in the Tab order (a RowGroup) checks here that it can still take the focus
+         */
+        virtual void updateTabStops() {}
 
         // endregion
 

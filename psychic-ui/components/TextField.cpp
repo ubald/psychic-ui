@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 #include <unicode/unistr.h>
 #include "include/core/SkRect.h"
 #include "psychic-ui/Window.hpp"
@@ -33,6 +34,33 @@ namespace psychic_ui {
         private:
             Window *_window;
         };
+
+        /**
+         * Sets a flag for its lifetime, whatever the handlers throw, then gives it back its value (edits nest)
+         */
+        class Telling final {
+        public:
+            explicit Telling(bool &flag) : _flag(flag), _before(std::exchange(flag, true)) {}
+            ~Telling() { _flag = _before; }
+            Telling(const Telling &) = delete;
+            Telling &operator=(const Telling &) = delete;
+            Telling(Telling &&) = delete;
+            Telling &operator=(Telling &&) = delete;
+
+        private:
+            bool &_flag;
+            bool _before;
+        };
+
+        /**
+         * The index nearest to the mouse, in the view's coordinates: beside the text too
+         */
+        unsigned int indexAt(const Text &view, const MouseEvent &event) {
+            int x = 0;
+            int y = 0;
+            view.globalToLocal(x, y, static_cast<int>(event.windowX), static_cast<int>(event.windowY));
+            return view.indexAt(static_cast<float>(x), static_cast<float>(y));
+        }
     }
 
     TextFieldBase::TextFieldBase() {
@@ -76,10 +104,11 @@ namespace psychic_ui {
     }
 
     void TextFieldBase::updateText(const std::string &text) {
-        if (has(_editing.setText(icu::UnicodeString::fromUTF8(text)), TextEditing::Edit::Text)) {
+        const icu::UnicodeString str = icu::UnicodeString::fromUTF8(text);
+        if (has(_telling ? _editing.reviseText(str) : _editing.setText(str), TextEditing::Edit::Text)) {
             show();
             textChanged();
-            _revealCaret = true; // At its start
+            _revealCaret = true;
         }
     }
 
@@ -112,26 +141,26 @@ namespace psychic_ui {
     }
 
     void TextFieldBase::handlePress(const MouseEvent &event) {
-        const Text *view = this->view();
-        if (!_enabled || !view || event.button != MouseButton::LEFT) {
+        if (!_enabled || !this->view() || event.button != MouseButton::LEFT) {
             return;
         }
         const auto keepAlive = weak_from_this().lock(); // What a press does may remove this field from its parent
         if (fieldPress(event)) {
             return;
         }
-        // In the view's coordinates: a press beside the text goes to its nearest index
-        const auto indexAt = [view](const float windowX, const float windowY) {
-            int x = 0;
-            int y = 0;
-            view->globalToLocal(x, y, static_cast<int>(windowX), static_cast<int>(windowY));
-            return view->indexAt(static_cast<float>(x), static_cast<float>(y));
-        };
+        const Text *view = this->view();
+        if (!view) {
+            return;
+        }
         // 1 click: the caret, 2: the word, 3: the sentence, 4: everything
-        apply(_editing.selectAt(indexAt(event.windowX, event.windowY), std::max(1u, event.clickCount), event.modifiers.shift));
+        apply(_editing.selectAt(indexAt(*view, event), std::max(1u, event.clickCount), event.modifiers.shift));
         _onMouseMove = window()->mouseMoved.subscribe(
-            [this, indexAt](const MouseEvent &move) {
-                apply(_editing.dragTo(indexAt(move.windowX, move.windowY)));
+            [this](const MouseEvent &move) {
+                // Asked for on each move: a new skin replaces the view, which can't say where the mouse is in its text
+                // until it is laid out
+                if (const Text *view = this->view(); view && isValid()) {
+                    apply(_editing.dragTo(indexAt(*view, move)));
+                }
             }
         );
     }
@@ -150,6 +179,7 @@ namespace psychic_ui {
         if (edited) {
             textChanged();
             const auto keepAlive = weak_from_this().lock(); // A handler may remove this field from its parent
+            const Telling telling{_telling};
             textEdited();
         }
     }

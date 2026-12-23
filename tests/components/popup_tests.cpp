@@ -376,6 +376,75 @@ TEST_CASE("Submenus open by hover, Right and Enter, and close by Left and Escape
     }
 }
 
+TEST_CASE("A disabled submenu doesn't open", "[popup][menu][keyboard]") {
+    Popups fixture{};
+    int  chosen = 0;
+    auto more = Menu::item("More", {Menu::item("Deep", [&]() { chosen = 1; })});
+
+    SECTION("hovered, then Right and Enter") {
+        more->enabled = false;
+        const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {}), more}, fixture.first);
+        fixture.layout();
+        fixture.hover(*menu.rows()[1]);
+        CHECK(menu.highlighted() == -1);
+        CHECK_FALSE(menu.rows()[1]->selected());
+        fixture.key(Key::RIGHT);
+        CHECK(menu.submenu() == nullptr);
+        fixture.key(Key::ENTER);
+        CHECK(chosen == 0);
+        CHECK(fixture.popupCount() == 1);
+    }
+
+    SECTION("disabled once highlighted") {
+        const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {}), more}, fixture.first);
+        fixture.layout();
+        fixture.key(Key::END);
+        REQUIRE(menu.highlighted() == 1);
+        menu.rows()[1]->enabled(false);
+        fixture.key(Key::RIGHT);
+        CHECK(menu.submenu() == nullptr);
+        CHECK(fixture.popupCount() == 1);
+    }
+}
+
+TEST_CASE("Hovering a disabled row closes another's submenu, and the arrows go on from it", "[popup][menu][keyboard]") {
+    Popups fixture{};
+    auto disabled = Menu::item("Disabled", []() {});
+    disabled->enabled = false;
+    const Menu &menu = fixture.window->openMenu(
+        {
+            Menu::item("One", []() {}),
+            Menu::item("More", {Menu::item("Deep", []() {})}),
+            disabled,
+            Menu::item("Four", []() {}),
+        }, fixture.first
+    );
+    fixture.layout();
+    fixture.hover(*menu.rows()[1]);
+    REQUIRE(menu.submenu() != nullptr);
+    fixture.hover(*menu.rows()[2]);
+    CHECK(menu.submenu() == nullptr);
+    CHECK(fixture.popupCount() == 1);
+    CHECK(menu.highlighted() == -1);
+    CHECK_FALSE(menu.rows()[1]->selected());
+
+    SECTION("down") {
+        fixture.key(Key::DOWN);
+        CHECK(menu.highlighted() == 3);
+    }
+
+    SECTION("up") {
+        fixture.key(Key::UP);
+        CHECK(menu.highlighted() == 1);
+    }
+
+    SECTION("from the first row once the mouse has left it") {
+        fixture.moveTo(790, 590);
+        fixture.key(Key::DOWN);
+        CHECK(menu.highlighted() == 0);
+    }
+}
+
 TEST_CASE("A submenu flips to the left at the window's right edge", "[popup][menu]") {
     Popups fixture{};
     fixture.bar.justify(Justify::End);
@@ -1087,6 +1156,112 @@ TEST_CASE("A menu over a dialog closes first", "[popup][dialog][menu]") {
     fixture.key(Key::ESCAPE);
     CHECK(fixture.popupCount() == 1);
     CHECK(fixture.top<Dialog>() == &dialog);
+}
+
+TEST_CASE("A press on a dialog under an open menu only closes the menu", "[popup][dialog][menu][dismiss]") {
+    Popups fixture{};
+    int   deleted = 0;
+    auto &dialog  = fixture.window->overlay().open<Dialog>("Dialog");
+    auto &trigger = dialog.action("Menu", nullptr, "secondary", false);
+    auto &button  = dialog.action("Delete", [&]() { ++deleted; }, "danger", false);
+    fixture.layout();
+    fixture.window->openMenu({Menu::item("One", []() {})}, trigger);
+    fixture.layout();
+    REQUIRE(fixture.top<Menu>() != nullptr);
+
+    fixture.click(button);
+    CHECK(fixture.top<Menu>() == nullptr);
+    CHECK(fixture.top<Dialog>() == &dialog); // The dialog stays
+    CHECK(deleted == 0);
+
+    // The next press goes through
+    fixture.click(button);
+    CHECK(deleted == 1);
+}
+
+TEST_CASE("A press on an open select in a dialog closes it without reopening it", "[popup][dialog][select][dismiss]") {
+    Popups fixture{};
+    auto &dialog = fixture.window->overlay().open<Dialog>("Curve");
+    auto &select = dialog.body().add<Select>(std::vector<std::string>{"Linear", "Snap"}, 0);
+    fixture.layout();
+    fixture.click(select);
+    REQUIRE(select.isOpen());
+    fixture.click(select);
+    CHECK(!select.isOpen());
+    CHECK(fixture.top<Dialog>() == &dialog);
+    fixture.click(select);
+    CHECK(select.isOpen());
+}
+
+TEST_CASE("A right press on a dialog under an open context menu goes on", "[popup][dialog][menu][context]") {
+    Popups fixture{};
+    auto &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+    auto &one    = dialog.body().add<Div>();
+    auto &two    = dialog.body().add<Div>();
+    one.height(60).contextMenu({Menu::item("One", []() {})});
+    two.height(60).contextMenu({Menu::item("Two", []() {})});
+    fixture.layout();
+    // Two's first, which opens down from its middle, clear of the other div
+    const auto [twoX, twoY] = Popups::center(two);
+    fixture.press(twoX, twoY, MouseButton::RIGHT);
+    fixture.release(twoX, twoY, MouseButton::RIGHT);
+    REQUIRE(fixture.top<Menu>() != nullptr);
+
+    const auto [oneX, oneY] = Popups::center(one);
+    fixture.press(oneX, oneY, MouseButton::RIGHT);
+    fixture.release(oneX, oneY, MouseButton::RIGHT);
+    REQUIRE(fixture.top<Menu>() != nullptr);
+    REQUIRE(fixture.top<Menu>()->rows().size() == 1);
+    CHECK(fixture.top<Menu>()->rows()[0]->menuItem()->label == "One");
+    CHECK(fixture.window->overlay().popups().size() == 2); // The dialog and one menu
+}
+
+TEST_CASE("A press on a menu bar's trigger switches menus, unless a dialog is over them", "[popup][dialog][menu][dismiss]") {
+    Popups fixture{};
+    const MenuItems items{
+        Menu::item("File", {Menu::item("New", {Menu::item("Window", []() {})})}),
+        Menu::item("Edit", {Menu::item("Copy", []() {})}),
+    };
+    const auto trigger = [](const MenuBar &bar, const std::size_t index) -> Button & {
+        return dynamic_cast<Button &>(*bar.children()[index]);
+    };
+    const auto shown = [&fixture]() {
+        const auto *menu = fixture.top<Menu>();
+        return menu ? menu->rows()[0]->menuItem()->label : std::string{};
+    };
+
+    SECTION("in the window, with a submenu open") {
+        auto &bar = fixture.window->appContainer().add<MenuBar>(items);
+        fixture.layout();
+        fixture.click(trigger(bar, 0));
+        fixture.hover(*fixture.top<Menu>()->rows()[0]);
+        REQUIRE(shown() == "Window");
+        fixture.click(trigger(bar, 1));
+        CHECK(shown() == "Copy");
+        CHECK(fixture.popupCount() == 1);
+    }
+
+    SECTION("in a dialog") {
+        auto &bar = fixture.window->overlay().open<Dialog>("Dialog").body().add<MenuBar>(items);
+        fixture.layout();
+        fixture.click(trigger(bar, 0));
+        REQUIRE(shown() == "New");
+        fixture.click(trigger(bar, 1));
+        CHECK(shown() == "Copy");
+        CHECK(fixture.popupCount() == 2);
+    }
+
+    SECTION("under a dialog, which covers the bar too") {
+        auto &bar = fixture.window->appContainer().add<MenuBar>(items);
+        fixture.layout();
+        fixture.click(trigger(bar, 0));
+        REQUIRE(shown() == "New");
+        fixture.window->overlay().open<Dialog>("Dialog");
+        fixture.layout();
+        fixture.click(trigger(bar, 1)); // The dialog's backdrop
+        CHECK(fixture.top<Dialog>() == nullptr);
+        CHECK(shown() == "New");
+    }
 }
 
 // endregion

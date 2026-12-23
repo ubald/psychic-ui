@@ -265,23 +265,31 @@ namespace psychic_ui {
         return _children;
     }
 
-    void Div::insertChild(unsigned int index, std::shared_ptr<Div> child) {
+    void Div::insertChild(std::optional<unsigned int> index, std::shared_ptr<Div> child) {
         if (!child) {
             throw std::invalid_argument("Div: adding no child");
         }
-        Div *const former = child->_parent;
-        if (index > childCount() - (former == this ? 1 : 0)) {
-            throw std::out_of_range("Div: adding a child past the end of the children");
+        constexpr auto pastTheEnd = "Div: adding a child past the end of the children";
+        Div *const     former     = child->_parent;
+        if (index && *index > childCount() - (former == this ? 1 : 0)) {
+            throw std::out_of_range(pastTheEnd);
         }
         if (former) {
+            const auto place = (unsigned int) former->childIndex(child);
             former->remove(*child); // Moved: it leaves its parent first (we hold it meanwhile)
+            // Its `removed()` may have taken siblings out with it (a SidebarItem's nested items): fewer are left
+            if (index && *index > childCount()) {
+                former->insertChild(std::min(place, former->childCount()), std::move(child));
+                throw std::out_of_range(pastTheEnd);
+            }
         }
+        const unsigned int position = index.value_or(childCount());
         // The current first/last children may lose their :first-child/:last-child state
         invalidateEndChildrenStyle();
         // Insert before setting the parent so that the child's first style pass sees its index
         Div *added = child.get();
-        _children.insert(_children.cbegin() + index, std::move(child));
-        YGNodeInsertChild(_yogaNode, added->_yogaNode, index);
+        _children.insert(_children.cbegin() + position, std::move(child));
+        YGNodeInsertChild(_yogaNode, added->_yogaNode, position);
         added->setParent(this);
     }
 
@@ -370,6 +378,15 @@ namespace psychic_ui {
             invalidateStyle();
             enabledChanged();
         }
+    }
+
+    bool Div::inert() const {
+        for (const Div *around = _parent; around; around = around->_parent) {
+            if (!around->_enabled || !around->_visible || around->_computedStyle.display() == Display::None) {
+                return true;
+            }
+        }
+        return false;
     }
 
     bool Div::pressed() const {
@@ -1637,7 +1654,9 @@ namespace psychic_ui {
         }
 
         if (_mouseEnabled && ret != MouseEventStatus::Handled && mouseButtonChanged.hasSubscriptions()) {
-            mouseButtonChanged.emit(local);
+            if (!inert()) {
+                mouseButtonChanged.emit(local);
+            }
             ret = MouseEventStatus::Handled;
         }
 
@@ -1650,7 +1669,11 @@ namespace psychic_ui {
             return MouseEventStatus::Out;
         }
 
-        setMouseDown(true);
+        // In a disabled container we aren't pressed, so not clicked either, and hear nothing; we still keep the presses
+        // we take from what is around it
+        if (!inert()) {
+            setMouseDown(true);
+        }
 
         const MouseEvent local = localMouseEvent(event);
         MouseEventStatus ret   = MouseEventStatus::Out;
@@ -1675,7 +1698,9 @@ namespace psychic_ui {
         }
 
         if (_mouseEnabled && ret != MouseEventStatus::Handled && mousePressed.hasSubscriptions()) {
-            mousePressed.emit(local);
+            if (!inert()) {
+                mousePressed.emit(local);
+            }
             ret = MouseEventStatus::Handled;
         }
 
@@ -1685,12 +1710,12 @@ namespace psychic_ui {
 
     MouseEventStatus Div::handleMouseRelease(const MouseEvent &event) {
         const auto keepAlive = weak_from_this().lock(); // A handler may remove this div from its parent
-        if (!_visible) {
-            return MouseEventStatus::Out;
+        const bool wasDown = _mouseDown;
+        if (!_visible && !wasDown) {
+            return MouseEventStatus::Out; // Hidden since its press, that press still ends
         }
 
-        const bool isOver  = boundsContains(event.x, event.y);
-        const bool wasDown = _mouseDown;
+        const bool isOver = _visible && boundsContains(event.x, event.y);
 
         if (isOver || wasDown) {
             setMouseDown(false);
@@ -1721,12 +1746,12 @@ namespace psychic_ui {
 
         // A press that started here ends here, wherever it is released (a drag stops even outside): mouseReleased
         // once, and mouseReleasedOutside first when released outside. A release over us without a press here is ours
-        // unless a child handled it.
+        // unless a child handled it, or we are in a disabled or hidden container.
         const bool hadSubscriptions = mouseReleased.hasSubscriptions();
         if (wasDown && !isOver) {
             mouseReleasedOutside.emit(local);
         }
-        if (wasDown || (isOver && ret != MouseEventStatus::Handled)) {
+        if (wasDown || (isOver && ret != MouseEventStatus::Handled && !inert())) {
             mouseReleased.emit(local);
             if (isOver && hadSubscriptions) {
                 ret = MouseEventStatus::Handled;
@@ -1740,6 +1765,22 @@ namespace psychic_ui {
         return ret == MouseEventStatus::Out ? MouseEventStatus::Over : ret;
     }
 
+    void Div::releaseInert(const MouseEvent &event) {
+        const auto       keepAlive = weak_from_this().lock(); // A handler may remove this div from its parent
+        const MouseEvent local     = localMouseEvent(event);
+        const bool       shut      = !_enabled || !_visible || _computedStyle.display() == Display::None;
+        for (auto &child: childrenTopmostFirst()) {
+            if (child->_parent != this || !child->_mouseDown) {
+                continue;
+            }
+            if (shut) {
+                child->handleMouseRelease(local);
+            } else {
+                child->releaseInert(local);
+            }
+        }
+    }
+
     MouseEventStatus Div::handleClick(const MouseEvent &event) {
         const auto keepAlive = weak_from_this().lock(); // A handler may remove this div from its parent
         if (!_visible || !boundsContains(event.x, event.y)) {
@@ -1747,7 +1788,8 @@ namespace psychic_ui {
         }
 
         // Only the left button clicks: a right click (or a touch long press, which is one) is for mousePressed
-        if (!_mouseDown || event.button != MouseButton::LEFT) {
+        // Nor when what is around us was disabled since the press
+        if (!_mouseDown || event.button != MouseButton::LEFT || inert()) {
             return MouseEventStatus::Over;
         }
 
@@ -1785,7 +1827,7 @@ namespace psychic_ui {
             return MouseEventStatus::Out;
         }
 
-        if (!_mouseDown) {
+        if (!_mouseDown || inert()) {
             return MouseEventStatus::Over;
         }
 
@@ -1842,7 +1884,9 @@ namespace psychic_ui {
 
         // The deepest div that asks for it gets it, once
         if (_mouseEnabled && ret != MouseEventStatus::Handled && contextMenuRequested.hasSubscriptions()) {
-            contextMenuRequested.emit(local);
+            if (!inert()) {
+                contextMenuRequested.emit(local);
+            }
             ret = MouseEventStatus::Handled;
         }
 
@@ -1931,7 +1975,10 @@ namespace psychic_ui {
             }
             mouseMoved.emit(local);
             if (!handled && isOver && ret != MouseEventStatus::Handled) {
-                window()->setCursor(_computedStyle.cursor());
+                // Its own handlers may have taken it out of the window: it has no cursor to show then
+                if (Window *w = window()) {
+                    w->setCursor(_computedStyle.cursor());
+                }
                 ret = MouseEventStatus::Handled;
             } else if (isOver) {
                 ret = MouseEventStatus::Over;
@@ -2037,7 +2084,8 @@ namespace psychic_ui {
             }
         }
 
-        if (_mouseEnabled && ret != MouseEventStatus::Handled && mouseScrolled.hasSubscriptions()) {
+        // In a disabled container the wheel changes nothing, so it is left to scroll the content, disabled or not
+        if (_mouseEnabled && ret != MouseEventStatus::Handled && mouseScrolled.hasSubscriptions() && !inert()) {
             mouseScrolled.emit(local);
             ret = MouseEventStatus::Handled;
         }
@@ -2077,7 +2125,9 @@ namespace psychic_ui {
         }
 
         if (_mouseEnabled && ret != MouseEventStatus::Handled && zoomed.hasSubscriptions()) {
-            zoomed.emit(local);
+            if (!inert()) {
+                zoomed.emit(local);
+            }
             ret = MouseEventStatus::Handled;
         }
 

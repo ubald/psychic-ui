@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <unordered_map>
 #include <vector>
 #include "include/core/SkCanvas.h"
@@ -813,7 +814,10 @@ namespace psychic_ui {
 
         // region Rendering
 
-        SystemWindow *_systemWindow{nullptr};
+        // Set by `open` on the UI thread only, which reads it without the lock. `requestFrame`, from any thread, holds
+        // the lock shared around `wake`, so that `open` (a system window detaching) waits for the wakes in progress.
+        SystemWindow           *_systemWindow{nullptr};
+        std::shared_mutex      _systemWindowMutex{};
         sk_sp<GrDirectContext> _sk_context{nullptr};
         sk_sp<SkSurface>       _sk_surface{nullptr};
         SkCanvas               *_sk_canvas{nullptr};
@@ -1029,6 +1033,11 @@ namespace psychic_ui {
         // region Focus
 
         std::vector<Div *> _focusPath{};
+
+        /**
+         * Take the focus out of a container disabled or hidden since. A div disabled itself keeps it.
+         */
+        void settleFocus();
 
         /**
          * A div that moves the window, while `when` answers true if it is set

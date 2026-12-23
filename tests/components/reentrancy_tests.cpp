@@ -25,6 +25,7 @@
 #include <psychic-ui/components/MenuBar.hpp>
 #include <psychic-ui/components/CheckBox.hpp>
 #include <psychic-ui/components/SearchField.hpp>
+#include <psychic-ui/components/Sidebar.hpp>
 #include <psychic-ui/skins/float/FloatSkins.hpp> // IWYU pragma: keep: skinSet<FloatSkins>(), which include-cleaner misses
 #include <psychic-ui/themes/pivotal.hpp>
 #include <psychic-ui/Div.hpp>
@@ -609,6 +610,80 @@ TEST_CASE("Reentrancy: mouseEntered removes siblings on the path", "[reentrancy]
     fixture.layout();
 }
 
+namespace {
+    /**
+     * A box in a bigger parent, each with its own cursor, the mouse over the parent beside the box
+     */
+    struct HoverFixture : F {
+        Div               &parent{window->appContainer().add<Div>().size(200, 200).cursor(Cursor::Move)};
+        Div               &box{parent.add<Div>().size(100, 100).cursor(Cursor::Hand)};
+        std::weak_ptr<Div> alive{box.weak_from_this()};
+
+        HoverFixture() {
+            layout();
+            int x = 0;
+            int y = 0;
+            parent.localToGlobal(x, y, 150, 150);
+            move(static_cast<float>(x), static_cast<float>(y));
+            REQUIRE(sys->cursor == Cursor::Move);
+        }
+
+        /**
+         * Moves onto the box, whose handler removes it, then again: the cursor stays the parent's
+         */
+        void moveOntoBox() {
+            auto [x, y] = center(box);
+            move(x, y);
+            CHECK(alive.expired()); // Nothing but the dispatch kept it
+            CHECK(sys->cursor == Cursor::Move);
+            move(x + 1, y);
+            CHECK(sys->cursor == Cursor::Move);
+            layout();
+        }
+    };
+}
+
+TEST_CASE("Reentrancy: remove a div from its own mouseEntered", "[reentrancy]") {
+    HoverFixture fixture;
+    int          entered = 0;
+    fixture.box.onMouseEnter([&fixture, &entered]() {
+        ++entered;
+        fixture.parent.remove(fixture.box);
+        CHECK_FALSE(fixture.alive.expired()); // The dispatch still uses it
+    });
+    fixture.moveOntoBox();
+    CHECK(entered == 1);
+    CHECK(fixture.parent.children().empty());
+}
+
+TEST_CASE("Reentrancy: remove a div from its own mouseMoved", "[reentrancy]") {
+    HoverFixture fixture;
+    int          moved = 0;
+    fixture.box.onMouseMove([&fixture, &moved]() {
+        ++moved;
+        fixture.parent.remove(fixture.box);
+        CHECK_FALSE(fixture.alive.expired()); // The dispatch still uses it
+    });
+    fixture.moveOntoBox();
+    CHECK(moved == 1);
+    CHECK(fixture.parent.children().empty());
+}
+
+TEST_CASE("Reentrancy: remove the parent of a div from its mouseEntered", "[reentrancy]") {
+    F     fixture;
+    auto &grand  = fixture.window->appContainer().add<Div>();
+    auto &parent = grand.add<Div>().size(200, 200);
+    auto &box    = parent.add<Div>().size(100, 100).cursor(Cursor::Hand);
+    fixture.layout();
+    box.onMouseEnter([&grand]() { grand.removeAll(); });
+    auto [x, y] = F::center(box);
+    fixture.move(x, y);
+    CHECK(fixture.sys->cursor != Cursor::Hand);
+    CHECK(grand.children().empty());
+    fixture.move(x + 1, y);
+    fixture.layout();
+}
+
 TEST_CASE("Reentrancy: menu radio callback closes the overlay and switches skin set", "[reentrancy]") {
     F fixture;
     auto &b = fixture.window->appContainer().add<Button>("a");
@@ -643,6 +718,229 @@ TEST_CASE("Reentrancy: data grid removes the selected row on selection change (k
     fixture.key(Key::DOWN);
     fixture.key(Key::DOWN);
     fixture.layout();
+}
+
+// A row removed by the handler its own selection called. The first ones keep the row, to see what is done to it once
+// it left; freed, it would only show under AddressSanitizer (the [asan] M4 tests).
+
+TEST_CASE("Reentrancy: a list row removed as the keys select it doesn't take the focus", "[reentrancy]") {
+    F     fixture;
+    auto &list   = fixture.window->appContainer().add<List>();
+    auto &after  = fixture.window->appContainer().add<Button>("After");
+    auto &first  = list.row("a");
+    auto &second = list.row("b");
+    auto &third  = list.row("c");
+    list.row("d");
+    fixture.layout();
+    fixture.key(Key::TAB);
+    fixture.key(Key::DOWN);
+    REQUIRE(second.hasFocus());
+
+    const auto removed = third.shared_from_this();
+    list.onSelectionChange([&](const ListRow *row) {
+        if (row == &third) {
+            list.remove(third);
+        }
+    });
+    fixture.key(Key::DOWN);
+    CHECK_FALSE(third.hasFocus());
+    CHECK(list.selection() == nullptr);
+    // The focus stays where it was, and Tab goes on from there and comes back to the list
+    CHECK(fixture.window->focusedDiv() == &second);
+    fixture.key(Key::TAB);
+    CHECK(fixture.window->focusedDiv() == &after);
+    fixture.key(Key::TAB, Mod{.shift = true});
+    CHECK(fixture.window->focusedDiv() == &second);
+    fixture.key(Key::UP);
+    CHECK(list.selection() == &first);
+}
+
+TEST_CASE("Reentrancy: a data grid row freed as the keys select it leaves the grid reachable by Tab", "[reentrancy]") {
+    F     fixture;
+    auto &grid = fixture.window->appContainer().add<DataGrid>();
+    grid.columns({{"Name"}});
+    auto &first = grid.row({"a"});
+    grid.row({"b"});
+    grid.row({"c"});
+    fixture.layout();
+    fixture.key(Key::TAB); // The column's sort button
+    fixture.key(Key::TAB);
+    REQUIRE(first.hasFocus());
+
+    std::weak_ptr<Div> removed{};
+    grid.onSelectionChange([&removed](DataGridRow *row) {
+        if (row && removed.expired()) {
+            removed = row->weak_from_this();
+            row->parent()->remove(*row);
+        }
+    });
+    fixture.key(Key::DOWN);
+    CHECK(removed.expired());
+    CHECK(grid.selection() == nullptr);
+    CHECK(fixture.window->focusedDiv() == &first);
+    CHECK(first.focusEnabled());
+}
+
+TEST_CASE("Reentrancy: a list row removed by its own click leaves the list reachable by Tab", "[reentrancy]") {
+    F     fixture;
+    auto &list   = fixture.window->appContainer().add<List>();
+    auto &first  = list.row("a");
+    auto &second = list.row("b");
+    fixture.layout();
+    list.onSelectionChange([&](const ListRow *row) {
+        if (row == &second) {
+            list.remove(second);
+        }
+    });
+    fixture.click(second);
+    CHECK(list.selection() == nullptr);
+    fixture.key(Key::TAB);
+    CHECK(fixture.window->focusedDiv() == &first);
+}
+
+TEST_CASE("Reentrancy: a list row moved to another list by its own click doesn't take the focus there", "[reentrancy]") {
+    F     fixture;
+    auto &list  = fixture.window->appContainer().add<List>();
+    auto &other = fixture.window->appContainer().add<List>();
+    auto &row   = list.row("a");
+    list.row("b");
+    fixture.layout();
+    list.onSelectionChange([&](const ListRow *selected) {
+        if (selected == &row) {
+            other.add(row.shared_from_this());
+        }
+    });
+    fixture.click(row);
+    CHECK(row.parent() == &other);
+    CHECK_FALSE(row.hasFocus());
+    CHECK(list.selection() == nullptr);
+}
+
+TEST_CASE("Reentrancy: a tree node removed as the keys select it doesn't take the focus", "[reentrancy]") {
+    F     fixture;
+    auto &tree = fixture.window->appContainer().add<Tree>();
+    auto &a    = tree.node("a");
+    auto &kid  = a.node("a1");
+    a.expanded(true);
+    fixture.layout();
+    fixture.key(Key::TAB);
+    REQUIRE(a.row().hasFocus());
+
+    const auto removed = kid.shared_from_this();
+    tree.onSelectionChange([&kid](const TreeNode *node) {
+        if (node == &kid && kid.parent()) {
+            kid.parent()->remove(kid);
+        }
+    });
+    fixture.key(Key::RIGHT);
+    CHECK_FALSE(kid.row().hasFocus());
+    CHECK(tree.selection() == nullptr);
+    CHECK(fixture.window->focusedDiv() == &a.row());
+    CHECK(a.row().focusEnabled());
+}
+
+TEST_CASE("Reentrancy: tree nodes removed as the selection moves to one and then to none", "[reentrancy]") {
+    F     fixture;
+    auto &tree = fixture.window->appContainer().add<Tree>();
+    tree.node("a");
+    auto &b = tree.node("b");
+    tree.node("c");
+    fixture.layout();
+    fixture.key(Key::TAB);
+    const auto removed = b.shared_from_this(); // Its row learns only after the handler that the node left
+    tree.onSelectionChange([&](const TreeNode *node) {
+        if (node == &b) {
+            tree.remove(b);
+        } else if (!node) {
+            tree.removeAll();
+        }
+    });
+    fixture.key(Key::DOWN);
+    CHECK(tree.selection() == nullptr);
+    CHECK_FALSE(b.row().hasFocus());
+    CHECK(tree.nodes().empty());
+}
+
+TEST_CASE("Reentrancy: a tree node removed as its collapse selects it doesn't take the focus", "[reentrancy]") {
+    F     fixture;
+    auto &tree = fixture.window->appContainer().add<Tree>();
+    auto &a    = tree.node("a");
+    auto &kid  = a.node("a1");
+    auto &b    = tree.node("b");
+    a.expanded(true);
+    fixture.layout();
+    tree.select(&kid.row());
+    fixture.window->requestFocus(&kid.row(), true);
+
+    const auto removed   = a.shared_from_this();
+    bool       collapsed = false;
+    tree.onSelectionChange([&](const TreeNode *node) {
+        if (node == &a && a.parent()) {
+            tree.remove(a);
+        }
+    });
+    tree.onExpansionChange([&collapsed](TreeNode *, bool) { collapsed = true; });
+    a.expanded(false);
+    CHECK_FALSE(a.row().hasFocus());
+    CHECK_FALSE(collapsed); // It isn't the tree's any more
+    CHECK(tree.selection() == nullptr);
+    CHECK(b.row().focusEnabled());
+}
+
+TEST_CASE("Reentrancy: a tree node freed as its collapse selects it", "[reentrancy]") {
+    F     fixture;
+    auto &tree = fixture.window->appContainer().add<Tree>();
+    auto &a    = tree.node("a");
+    auto &kid  = a.node("a1");
+    auto &b    = tree.node("b");
+    a.expanded(true);
+    fixture.layout();
+    tree.select(&kid.row());
+    const std::weak_ptr<Div> removed = a.weak_from_this();
+    tree.onSelectionChange([&tree, &a](const TreeNode *node) {
+        if (node == &a) {
+            tree.remove(a);
+        }
+    });
+    a.expanded(false);
+    CHECK(removed.expired());
+    CHECK(tree.selection() == nullptr);
+    CHECK(b.row().focusEnabled());
+}
+
+TEST_CASE("Reentrancy: a sidebar item removed as a key makes it current leaves the sidebar reachable by Tab", "[reentrancy]") {
+    F     fixture;
+    auto &sidebar = fixture.window->appContainer().add<Sidebar>();
+    auto &section = sidebar.section("S");
+    auto &first   = section.item("a");
+    auto &second  = section.item("b");
+    fixture.layout();
+    fixture.key(Key::TAB);
+    fixture.key(Key::DOWN);
+    REQUIRE(second.hasFocus());
+    sidebar.onChange([&](const SidebarItem *item) {
+        if (item == &second) {
+            section.remove(second);
+        }
+    });
+    fixture.key(Key::ENTER);
+    CHECK(sidebar.current() == nullptr);
+    fixture.key(Key::TAB);
+    CHECK(fixture.window->focusedDiv() == &first);
+}
+
+TEST_CASE("Reentrancy: list removes itself on selection change (keys)", "[reentrancy]") {
+    F     fixture;
+    auto &parent = fixture.window->appContainer().add<Div>();
+    auto &list   = parent.add<List>();
+    list.row("a");
+    list.row("b");
+    fixture.layout();
+    fixture.key(Key::TAB);
+    const std::weak_ptr<Div> removed = list.weak_from_this();
+    list.onSelectionChange([&parent, &list](ListRow *) { parent.remove(list); });
+    fixture.key(Key::DOWN);
+    CHECK(removed.expired());
 }
 
 TEST_CASE("Reentrancy: list removes itself on selection change (click)", "[reentrancy]") {
