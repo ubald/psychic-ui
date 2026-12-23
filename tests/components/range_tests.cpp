@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <psychic-ui/Div.hpp>
 #include <psychic-ui/components/Label.hpp>
 #include <psychic-ui/components/NumberStepper.hpp>
@@ -13,6 +14,7 @@
 
 using namespace psychic_ui;
 using namespace psychic_ui_tests;
+using Catch::Matchers::WithinAbs;
 
 namespace {
     /**
@@ -120,6 +122,89 @@ TEST_CASE("Range: sync sets the value without emitting changed while the user ed
     CHECK(fixture.changes.size() == 1);
     CHECK(fixture.starts == 1); // The keys don't drag
     CHECK(fixture.ends == 1);
+}
+
+TEST_CASE("Range: the arrows move an integer range by its step", "[components][inputs][range][keyboard]") {
+    auto             window = std::make_shared<TestWindow>();
+    FakeSystemWindow systemWindow{window, 800, 600};
+    auto            &range = window->appContainer().add<Range<int>>().range(0, 10).step(1).value(5);
+    systemWindow.layout();
+    window->requestFocus(&range, true);
+
+    window->handleKeyPress(Key::RIGHT, Mod{});
+    CHECK(range.value() == 6);
+    window->handleKeyPress(Key::UP, Mod{});
+    CHECK(range.value() == 7);
+    window->handleKeyPress(Key::LEFT, Mod{});
+    window->handleKeyPress(Key::DOWN, Mod{});
+    CHECK(range.value() == 5);
+
+    range.step(2);
+    window->handleKeyPress(Key::RIGHT, Mod{});
+    CHECK(range.value() == 7);
+
+    range.step(0); // Still moves, by one
+    window->handleKeyPress(Key::RIGHT, Mod{});
+    CHECK(range.value() == 8);
+
+    range.range(0, 1000).step(5).value(500);
+    window->handleKeyPress(Key::RIGHT, Mod{.shift = true}); // Ten steps
+    CHECK(range.value() == 550);
+    range.value(998);
+    window->handleKeyPress(Key::RIGHT, Mod{});
+    CHECK(range.value() == 1000); // Clamped
+}
+
+TEST_CASE("Range: the arrows don't wrap an unsigned range around", "[components][inputs][range][keyboard]") {
+    auto             window = std::make_shared<TestWindow>();
+    FakeSystemWindow systemWindow{window, 800, 600};
+    auto            &range = window->appContainer().add<Range<unsigned int>>(0u, 10u, 1u, nullptr);
+    systemWindow.layout();
+    window->requestFocus(&range, true);
+    window->handleKeyPress(Key::LEFT, Mod{.shift = true});
+    CHECK(range.value() == 0u);
+    window->handleKeyPress(Key::LEFT, Mod{});
+    CHECK(range.value() == 0u);
+}
+
+TEST_CASE("Range: the arrows move a floating point range by its step, else by a hundredth of it", "[components][inputs][range][keyboard]") {
+    auto             window = std::make_shared<TestWindow>();
+    FakeSystemWindow systemWindow{window, 800, 600};
+    auto            &range = window->appContainer().add<Range<float>>(0.0f, 200.0f, 100.0f, nullptr);
+    systemWindow.layout();
+    window->requestFocus(&range, true);
+
+    window->handleKeyPress(Key::RIGHT, Mod{}); // No step was set
+    CHECK_THAT(range.value(), WithinAbs(102.0, 0.001));
+    window->handleKeyPress(Key::LEFT, Mod{.shift = true});
+    CHECK_THAT(range.value(), WithinAbs(82.0, 0.001));
+
+    range.step(0.5f).value(100.0f);
+    window->handleKeyPress(Key::RIGHT, Mod{});
+    CHECK_THAT(range.value(), WithinAbs(100.5, 0.001));
+    window->handleKeyPress(Key::LEFT, Mod{.shift = true});
+    CHECK_THAT(range.value(), WithinAbs(95.5, 0.001));
+}
+
+TEST_CASE("Range: the arrows move a logarithmic range in proportion, whatever its step", "[components][inputs][range][keyboard]") {
+    auto             window = std::make_shared<TestWindow>();
+    FakeSystemWindow systemWindow{window, 800, 600};
+    auto            &range = window->appContainer().add<Range<float>>(20.0f, 20000.0f, 1000.0f, nullptr)
+                                  .mode(RangeMode::Logarithmic).step(1.0f);
+    systemWindow.layout();
+    window->requestFocus(&range, true);
+    const float before = range.getLinearPercentage();
+    window->handleKeyPress(Key::RIGHT, Mod{});
+    CHECK_THAT(range.getLinearPercentage(), WithinAbs(before + 0.01, 0.0001));
+
+    // An integer one moves by one where a hundredth rounds back to the same value
+    auto &integer = window->appContainer().add<Range<int>>(0, 10, 5, nullptr).mode(RangeMode::Logarithmic);
+    systemWindow.layout();
+    window->requestFocus(&integer, true);
+    window->handleKeyPress(Key::RIGHT, Mod{});
+    CHECK(integer.value() == 6);
+    window->handleKeyPress(Key::LEFT, Mod{});
+    CHECK(integer.value() == 5);
 }
 
 TEST_CASE("Range: a drag emits its start and its end once", "[components][inputs][range]") {
