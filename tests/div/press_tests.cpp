@@ -23,8 +23,8 @@ namespace {
     };
 }
 
-// C3: Div::handleMouseRelease returns early for a hidden div, so it never hears the release of its press
-TEST_CASE("C3: a div hidden mid-press hears the release and stops being pressed", "[div][events][mouse][!shouldfail]") {
+// C3: a div hidden since its press still hears its release
+TEST_CASE("C3: a div hidden mid-press hears the release and stops being pressed", "[div][events][mouse]") {
     Presses fixture;
     auto   &row = fixture.window->appContainer().add<Div>().position(Position::Absolute).left(0).top(0).width(400).height(100).direction(Direction::Row);
     auto   &a   = row.add<Div>().width(100).height(100);

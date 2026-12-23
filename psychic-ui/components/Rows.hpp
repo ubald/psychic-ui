@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <vector>
 #include "psychic-ui/Div.hpp"
 
@@ -11,7 +12,7 @@ namespace psychic_ui {
      *
      * A row a RowGroup (List, DataGrid, Tree) selects: the `selected` class while it is its group's selection.
      * Clicking it selects it. Only one row of a group is in the Tab order at a time (the selection, else the first
-     * row): Tab enters the group once, then the arrows move along it.
+     * row, among those the keyboard reaches): Tab enters the group once, then the arrows move along it.
      */
     class SelectableRow : public Div {
     public:
@@ -72,8 +73,9 @@ namespace psychic_ui {
      * @class RowGroup
      *
      * What List, DataGrid, Tree and Sidebar share: a single selection among their rows (SelectableRow descendants),
-     * and the keyboard, with a single row in the Tab order (the selection, else the first). Up and Down move the
-     * focus and the selection to the previous or next row, Home and End to the first and last, Space selects the
+     * and the keyboard, with a single row in the Tab order (the selection, else the first). It skips the rows that
+     * are disabled, hidden or not displayed, by themselves or by what holds them in the group (`reaches`).
+     * Up and Down move the focus and the selection to the previous or next row, Home and End to the first and last, Space selects the
      * focused row; the row moved to is scrolled into view in the nearest scrolling ancestor. A group whose
      * selection doesn't follow the focus (`selectionFollowsFocus`, a sidebar) only moves the focus, and its Tab stop
      * goes back to the selection once the focus leaves it. A subclass emits its own typed signal from
@@ -148,6 +150,12 @@ namespace psychic_ui {
         virtual bool handleRowKey(SelectableRow *row, Key key, Mod mod);
 
         /**
+         * Whether the keyboard can go to a row, one of our descendants: it and what holds it, up to us, are enabled,
+         * visible and displayed (what Window::focusables asks)
+         */
+        bool reaches(const SelectableRow &row) const;
+
+        /**
          * Focus a row (as the keyboard does: with a visible ring), select it (when the selection follows the focus)
          * and scroll it into view
          */
@@ -160,9 +168,16 @@ namespace psychic_ui {
         void rowAdded(SelectableRow *row);
 
         /**
-         * Put a single row in the Tab order: this one, else `restingTabStop()`, else the first row
+         * Put a single row in the Tab order: this one, else `restingTabStop()`, else the first row, these two only
+         * if the keyboard reaches them
          */
         void updateTabStop(SelectableRow *row = nullptr);
+
+        /**
+         * Rows are hidden, shown, disabled or removed without telling us: when Tab looks for its next stop, the Tab
+         * stop goes to a row it reaches (back to the resting one when it can, unless the focus is in the group)
+         */
+        void updateTabStops() override;
 
         /**
          * The row the Tab stop goes back to: the selection (a sidebar's collapsed parent in place of its current
@@ -174,6 +189,13 @@ namespace psychic_ui {
          * A row is going away: it can't stay selected
          */
         void forget(SelectableRow *row);
+
+        /**
+         * Whether a row is still in its group after a selection handler ran, which may have removed, and so freed,
+         * either of them: ask before using them again. When only the row left, it is no longer the selection, and
+         * the Tab stop goes to a row that stays.
+         */
+        static bool stillIn(const std::weak_ptr<Div> &group, const std::weak_ptr<Div> &row);
 
         /**
          * Put rows back in a container in a new order (the same rows), keeping the selection and the focus

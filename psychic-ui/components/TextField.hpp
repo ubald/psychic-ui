@@ -33,7 +33,9 @@ namespace psychic_ui {
         std::string text() const { return _editing.utf8(); }
 
         /**
-         * Set the text, the caret at its start (`changed` is for edits only)
+         * Set the text, the caret at its start (`changed` is for edits only). The text it has already changes nothing,
+         * the selection stays. Set while an edit is being told (from its own `onChange`, to upper-case or filter what
+         * is typed), the caret stays where one types (`TextEditing::reviseText`).
          */
         template<class Self>
         Self &text(this Self &self, const std::string &text) {
@@ -78,6 +80,7 @@ namespace psychic_ui {
         TextEditing _editing{};
         bool        _revealCaret{false}; // Until the next layout: an edit changed the text, the view isn't laid out yet
         bool        _textInput{false};   // Whether we started the window's text input and haven't stopped it yet
+        bool        _telling{false};     // While `textEdited` runs: a text set then revises the edit
         ScopedSlot  _onMouseMove{};      // On the window, only while selecting with the mouse
 
         /**

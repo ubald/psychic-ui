@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 #include <unicode/unistr.h>
 #include "include/core/SkRect.h"
 #include "psychic-ui/Window.hpp"
@@ -32,6 +33,23 @@ namespace psychic_ui {
 
         private:
             Window *_window;
+        };
+
+        /**
+         * Sets a flag for its lifetime, whatever the handlers throw, then gives it back its value (edits nest)
+         */
+        class Telling final {
+        public:
+            explicit Telling(bool &flag) : _flag(flag), _before(std::exchange(flag, true)) {}
+            ~Telling() { _flag = _before; }
+            Telling(const Telling &) = delete;
+            Telling &operator=(const Telling &) = delete;
+            Telling(Telling &&) = delete;
+            Telling &operator=(Telling &&) = delete;
+
+        private:
+            bool &_flag;
+            bool _before;
         };
 
         /**
@@ -85,10 +103,11 @@ namespace psychic_ui {
     }
 
     void TextFieldBase::updateText(const std::string &text) {
-        if (has(_editing.setText(icu::UnicodeString::fromUTF8(text)), TextEditing::Edit::Text)) {
+        const icu::UnicodeString str = icu::UnicodeString::fromUTF8(text);
+        if (has(_telling ? _editing.reviseText(str) : _editing.setText(str), TextEditing::Edit::Text)) {
             show();
             textChanged();
-            _revealCaret = true; // At its start
+            _revealCaret = true;
         }
     }
 
@@ -157,6 +176,7 @@ namespace psychic_ui {
         if (edited) {
             textChanged();
             const auto keepAlive = weak_from_this().lock(); // A handler may remove this field from its parent
+            const Telling telling{_telling};
             textEdited();
         }
     }
