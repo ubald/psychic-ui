@@ -388,7 +388,7 @@ namespace psychic_ui {
             case Key::LEFT:
                 if (item && !item->items().empty() && item->expanded()) {
                     item->expanded(false);
-                } else if (item && item->parentItem()) {
+                } else if (item && item->parentItem() && reaches(*item->parentItem())) {
                     moveTo(item->parentItem());
                 }
                 return true;

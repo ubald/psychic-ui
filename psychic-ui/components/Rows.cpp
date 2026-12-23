@@ -199,10 +199,13 @@ namespace psychic_ui {
     void RowGroup::updateTabStop(SelectableRow *row) {
         if (!row) {
             row = restingTabStop();
+            if (row && !reaches(*row)) {
+                row = nullptr;
+            }
         }
         if (!row) {
             const auto all = rows();
-            const auto it  = std::ranges::find_if(all, [](SelectableRow *r) { return r->enabled(); });
+            const auto it  = std::ranges::find_if(all, [this](const SelectableRow *r) { return reaches(*r); });
             if (it != all.end()) {
                 row = *it;
             } else if (!all.empty()) {
@@ -222,6 +225,26 @@ namespace psychic_ui {
         }
     }
 
+    void RowGroup::updateTabStops() {
+        if (!hasFocus() || !_tabStop || !reaches(*_tabStop)) {
+            updateTabStop();
+        }
+    }
+
+    bool RowGroup::reaches(const SelectableRow &row) const {
+        for (const Div *div = &row; div != this; div = div->parent()) {
+            if (!div) {
+                return false; // It left with what held it, which didn't tell us
+            }
+            // The inline display wins over any rule: read it first, a node that just expanded isn't styled yet
+            const Display display = div->style().has(Property::display) ? div->style().display() : div->computedStyle().display();
+            if (!div->enabled() || !div->visible() || display == Display::None) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     void RowGroup::forget(SelectableRow *row) {
         if (_reordering) {
             return;
@@ -231,7 +254,7 @@ namespace psychic_ui {
             selectionUpdated();
         }
         if (_tabStop == row) {
-            _tabStop = nullptr; // Another one takes its place when one is next needed
+            _tabStop = nullptr; // Another one takes its place when Tab next looks for it (updateTabStops)
         }
     }
 
@@ -257,7 +280,9 @@ namespace psychic_ui {
 
     bool RowGroup::handleRowKey(SelectableRow *row, const Key key, const Mod /*mod*/) {
         auto all = rows();
-        std::erase_if(all, [row](SelectableRow *other) { return other != row && (!other->enabled() || !other->visible()); });
+        // Up and Down go from the row's place, even if it was hidden or disabled meanwhile
+        const SelectableRow *from = key == Key::UP || key == Key::DOWN ? row : nullptr;
+        std::erase_if(all, [this, from](const SelectableRow *other) { return other != from && !reaches(*other); });
         if (all.empty()) {
             return false;
         }

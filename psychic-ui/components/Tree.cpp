@@ -316,14 +316,19 @@ namespace psychic_ui {
                         if (!node->expanded()) {
                             node->expanded(true);
                         } else {
-                            moveTo(&node->nodes().front()->row());
+                            // The first child the keyboard reaches
+                            const auto children = node->nodes();
+                            const auto child    = std::ranges::find_if(children, [this](const TreeNode *n) { return reaches(n->row()); });
+                            if (child != children.end()) {
+                                moveTo(&(*child)->row());
+                            }
                         }
                     }
                     return true;
                 case Key::LEFT:
                     if (node->hasChildren() && node->expanded()) {
                         node->expanded(false);
-                    } else if (const TreeNode *parent = node->parentNode()) {
+                    } else if (const TreeNode *parent = node->parentNode(); parent && reaches(parent->row())) {
                         moveTo(&parent->row());
                     }
                     return true;
