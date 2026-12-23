@@ -12,6 +12,9 @@
 #include "include/core/SkImageInfo.h"
 #include "include/core/SkPixmap.h"
 #include "include/core/SkSurface.h"
+#include <psychic-ui/psychic-ui.hpp>
+#include <psychic-ui/text/TextEditing.hpp>
+#include <psychic-ui/text/TextGeometry.hpp>
 #include <psychic-ui/text/TextLayout.hpp>
 #include <psychic-ui/style/StyleManager.hpp>
 #include <psychic-ui/Div.hpp>
@@ -360,6 +363,224 @@ TEST_CASE("Text layout caret rectangles, hit testing and selections", "[text]") 
         canvas->clear(SK_ColorWHITE);
         layout.paintSelection(canvas, 10.0f, 10.0f, 4, 4, SK_ColorRED, SK_ColorBLACK);
         CHECK(pixmap.getColor(11, middleY) == SK_ColorWHITE);
+    }
+}
+
+// Only relations between carets: without a font that has Hebrew the letters are missing glyphs, as wide as any other
+TEST_CASE("Text layout carets in right-to-left text", "[text][rtl]") {
+    auto       styleManager = makeStyleManager();
+    TextLayout layout{};
+    layout.setStyle(layoutStyle(styleManager));
+    layout.setMultiline(true);
+
+    auto setText = [&](const char16_t *text, float width = 400.0f) {
+        layout.setText(icu::UnicodeString(text));
+        layout.layout(width);
+    };
+    auto x      = [&](unsigned int index) { return layout.caretRect(index).fLeft; };
+    auto lineOf = [&](unsigned int index) { return static_cast<unsigned int>(layout.caretRect(index).fTop / LINE_HEIGHT); };
+    // Hit testing just inside the glyph on that side of a caret finds the caret back
+    auto hit = [&](unsigned int index, float side) {
+        const SkRect caret = layout.caretRect(index);
+        return layout.indexAt(caret.fLeft + side, caret.centerY());
+    };
+
+    SECTION("the first caret is at the right edge, the last at the left one") {
+        for (const bool multiline: {true, false}) {
+            layout.setMultiline(multiline);
+            setText(u"\u05D0\u05D1\u05D2");
+            CHECK(x(0) == Approx(layout.maxContentWidth()).margin(0.5));
+            CHECK(x(3) == Approx(0.0f).margin(0.5));
+            for (unsigned int i = 0; i <= 3; ++i) {
+                CAPTURE(multiline, i);
+                if (i > 0) {
+                    CHECK(x(i) < x(i - 1));
+                }
+                CHECK(hit(i, 0.0f) == i);
+                CHECK(hit(i, i == 3 ? 0.5f : -0.5f) == i);
+            }
+        }
+    }
+
+    SECTION("mixed text starting left to right") {
+        setText(u"ab\u05D0\u05D1\u05D2");
+        CHECK(x(0) == 0.0f);
+        CHECK(x(1) > x(0));
+        CHECK(x(2) > x(1));
+        // The letters go right to left from the line's end, the last caret back beside the "b"
+        CHECK(x(3) > x(4));
+        CHECK(x(4) > x(5));
+        CHECK(x(5) == Approx(x(2)).margin(0.5));
+        CHECK(hit(0, 0.5f) == 0);
+        CHECK(hit(1, 0.5f) == 1);
+        CHECK(hit(3, 0.5f) == 3);
+        CHECK(hit(4, 0.5f) == 4);
+        CHECK(hit(5, 0.5f) == 5);
+    }
+
+    SECTION("mixed text starting right to left") {
+        setText(u"\u05D0\u05D1\u05D2ab");
+        // The line's left edge is the end of the letters, their start is beside the "a"
+        CHECK(x(0) > x(1));
+        CHECK(x(1) > x(2));
+        CHECK(x(2) > x(3));
+        CHECK(x(3) == Approx(0.0f).margin(0.5));
+        CHECK(x(4) > x(0));
+        CHECK(x(5) > x(4));
+        CHECK(x(5) == Approx(layout.maxContentWidth()).margin(0.5));
+        CHECK(hit(0, -0.5f) == 0);
+        CHECK(hit(1, -0.5f) == 1);
+        CHECK(hit(2, -0.5f) == 2);
+        CHECK(hit(3, 0.5f) == 3);
+        CHECK(hit(4, 0.5f) == 4);
+        CHECK(hit(5, 0.5f) == 5);
+    }
+
+    SECTION("the start of a line after a line return") {
+        setText(u"ab\n\u05D0\u05D1\u05D2\ncd");
+        CHECK(lineOf(3) == 1);
+        CHECK(x(3) > x(4));
+        CHECK(x(4) > x(5));
+        CHECK(x(5) > x(6));
+        CHECK(x(6) == Approx(0.0f).margin(0.5));
+        CHECK(hit(3, -0.5f) == 3);
+        CHECK(lineOf(7) == 2);
+        CHECK(x(7) == 0.0f);
+    }
+
+    SECTION("the start of a line after a soft wrap") {
+        const icu::UnicodeString word{u"\u05D0\u05D1\u05D2\u05D3"};
+        layout.setText(word);
+        const float width = layout.maxContentWidth();
+        layout.setText(word + u" " + word);
+        layout.layout(width * 1.5f);
+        REQUIRE(layout.lineCountAt(width * 1.5f) == 2);
+        for (const unsigned int start: {0u, 5u}) {
+            CAPTURE(start);
+            CHECK(lineOf(start) == (start == 0 ? 0 : 1));
+            CHECK(x(start) == Approx(width).margin(1));
+            CHECK(x(start + 4) == Approx(0.0f).margin(0.5));
+            CHECK(hit(start, -0.5f) == start);
+        }
+    }
+
+    SECTION("a line starting with a number among right-to-left letters") {
+        const icu::UnicodeString letters{u"\u05D0\u05D1\u05D2\u05D3\u05D4\u05D5"};
+        const icu::UnicodeString first = letters + u"\u05D0\u05D1"; // Longer, so the number doesn't fit after it
+        const icu::UnicodeString second = icu::UnicodeString{u"12 "} + letters;
+        layout.setText(first);
+        const float firstWidth = layout.maxContentWidth();
+        layout.setText(second);
+        const float width = std::max(firstWidth, layout.maxContentWidth()) + 1.0f;
+        layout.setText(first + u" " + second);
+        layout.layout(width);
+        REQUIRE(layout.lineCountAt(width) == 2);
+        REQUIRE(lineOf(9) == 1);
+        // The number reads left to right, at the right of the letters after it
+        CHECK(x(9) > x(13));
+        CHECK(x(9) < x(10));
+        CHECK(x(10) < x(11));
+        CHECK(hit(9, 0.5f) == 9);
+    }
+
+    SECTION("an empty line has its caret at its start, whatever is around it") {
+        setText(u"\u05D0\u05D1\n\n\u05D2\u05D3\n");
+        CHECK(lineOf(3) == 1);
+        CHECK(x(3) == 0.0f);
+        CHECK(hit(3, 0.0f) == 3);
+        CHECK(lineOf(4) == 2);
+        CHECK(x(4) > x(5));
+        CHECK(lineOf(7) == 3);
+        CHECK(x(7) == 0.0f);
+    }
+
+    SECTION("aligned to the right") {
+        auto style = layoutStyle(styleManager);
+        style.align = TextAlign::Right;
+        layout.setStyle(style);
+        setText(u"\u05D0\u05D1\u05D2");
+        CHECK(x(0) == Approx(400.0f).margin(0.5));
+        CHECK(x(3) == Approx(400.0f - layout.maxContentWidth()).margin(1));
+    }
+}
+
+TEST_CASE("Home and End go to the start and the end of a line of right-to-left text", "[text][rtl][editing-model]") {
+    auto       styleManager = makeStyleManager();
+    TextLayout layout{};
+    layout.setStyle(layoutStyle(styleManager));
+    layout.setMultiline(true);
+
+    struct Geometry final : TextGeometry {
+        explicit Geometry(TextLayout &layout) : layout(&layout) {}
+
+        [[nodiscard]] SkRect caretRect(unsigned int index) const override { return layout->caretRect(index); }
+        [[nodiscard]] unsigned int indexAt(float x, float y) const override { return layout->indexAt(x, y); }
+
+        TextLayout *layout;
+    };
+    const Geometry geometry{layout};
+    TextEditing    editing{};
+    editing.setMultiline(true);
+
+    // From every index of a line, Home goes to its start and End to its end
+    auto checkLine = [&](unsigned int start, unsigned int end) {
+        for (unsigned int i = start; i <= end; ++i) {
+            CAPTURE(start, end, i);
+            editing.select(i, i);
+            editing.move(TextEditing::Direction::Backward, TextEditing::Unit::LineEdge, false, geometry);
+            CHECK(editing.caret() == start);
+            editing.select(i, i);
+            editing.move(TextEditing::Direction::Forward, TextEditing::Unit::LineEdge, false, geometry);
+            CHECK(editing.caret() == end);
+        }
+    };
+    auto setText = [&](const icu::UnicodeString &text, float width = 400.0f) {
+        editing.setText(text);
+        layout.setText(text);
+        layout.layout(width);
+    };
+
+    SECTION("right to left") {
+        setText(u"\u05D0\u05D1\u05D2");
+        checkLine(0, 3);
+    }
+
+    SECTION("mixed") {
+        setText(u"ab\u05D0\u05D1\u05D2");
+        checkLine(0, 5);
+        setText(u"\u05D0\u05D1\u05D2ab");
+        checkLine(0, 5);
+    }
+
+    SECTION("lines ended by line returns, some empty") {
+        setText(u"ab\n\u05D0\u05D1\u05D2\n\ncd");
+        checkLine(0, 2);
+        checkLine(3, 6);
+        checkLine(7, 7);
+        checkLine(8, 10);
+    }
+
+    SECTION("wrapped lines, the first one's end before the space it wrapped at") {
+        for (const char16_t *letters: {u"\u05D0\u05D1\u05D2\u05D3", u"abcd"}) {
+            const icu::UnicodeString word{letters};
+            setText(word);
+            const float width = layout.maxContentWidth() * 1.5f;
+            setText(word + u" " + word, width);
+            REQUIRE(layout.lineCountAt(width) == 2);
+            checkLine(0, 4);
+            checkLine(5, 9);
+        }
+    }
+
+    SECTION("a line return of two characters isn't split") {
+        setText(u"\u05D0\u05D1\r\ncd");
+        checkLine(0, 2);
+        checkLine(4, 6);
+    }
+
+    SECTION("no text") {
+        setText(u"");
+        checkLine(0, 0);
     }
 }
 

@@ -337,12 +337,16 @@ namespace psychic_ui {
         auto                  *paragraph = laidOut();
         const tl::LineMetrics &line      = lineAt(index);
         auto                   x         = static_cast<float>(line.fLeft);
+        tl::Paragraph::GlyphInfo glyph{};
         if (index > line.fStartIndex) {
             // After the grapheme before the caret
-            tl::Paragraph::GlyphInfo glyph{};
             if (paragraph->getGlyphInfoAtUTF16Offset(index - 1, &glyph)) {
                 x = glyph.fDirection == tl::TextDirection::kRtl ? glyph.fGraphemeLayoutBounds.fLeft : glyph.fGraphemeLayoutBounds.fRight;
             }
+        } else if (paragraph->getGlyphInfoAtUTF16Offset(index, &glyph) && glyph.fGraphemeClusterTextRange.width() > 0) {
+            // Before the line's first grapheme, which isn't at its left when it is right-to-left, or a number before
+            // right-to-left letters. Skia fills nothing in for one without a box (an empty line's line return).
+            x = glyph.fDirection == tl::TextDirection::kRtl ? glyph.fGraphemeLayoutBounds.fRight : glyph.fGraphemeLayoutBounds.fLeft;
         }
         const float top = static_cast<float>(&line - _lines.data()) * _style.lineHeight;
         return SkRect::MakeLTRB(x, top, x, top + _style.lineHeight);
