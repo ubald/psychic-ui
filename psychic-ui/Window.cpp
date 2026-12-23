@@ -799,6 +799,9 @@ namespace psychic_ui {
     }
 
     Menu &Window::openMenu(const std::shared_ptr<Menu> &menu) {
+        if (!menu) { // Before the open one closes
+            throw std::invalid_argument("Window: opening no menu");
+        }
         closeMenu();
         std::erase_if(_menuSlots, [](const auto &entry) { return !entry.second.connected(); }); // Menus destroyed open
         if (!menu->isOpen()) {

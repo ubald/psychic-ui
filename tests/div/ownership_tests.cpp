@@ -42,6 +42,18 @@ TEST_CASE("A child added again to its parent moves among its siblings", "[div][c
     CHECK(b->parent() == parent.get());
 }
 
+TEST_CASE("Adding no child throws and leaves the parent as it was", "[div][children]") {
+    auto        parent = std::make_shared<Div>();
+    const auto &first  = parent->add<Div>();
+    const auto &last   = parent->add<Div>();
+    CHECK_THROWS_AS(parent->add(std::shared_ptr<Div>{}), std::invalid_argument);
+    CHECK_THROWS_AS(parent->add(0, std::shared_ptr<Div>{}), std::invalid_argument);
+    CHECK_THROWS_AS(parent->add(2, std::shared_ptr<Div>{}), std::invalid_argument);
+    REQUIRE(parent->childCount() == 2);
+    CHECK(parent->childIndex(&first) == 0);
+    CHECK(parent->childIndex(&last) == 1);
+}
+
 namespace {
     /**
      * Takes a sibling out of their parent with it when it leaves, as a SidebarItem does with its nested items
