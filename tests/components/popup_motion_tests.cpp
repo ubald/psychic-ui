@@ -14,6 +14,7 @@
 #include <psychic-ui/components/Menu.hpp>
 #include <psychic-ui/components/MenuButton.hpp> // IWYU pragma: keep: a MenuButton passed as a Div, which include-cleaner misses
 #include <psychic-ui/components/Select.hpp>
+#include <psychic-ui/components/Splitter.hpp>
 #include <psychic-ui/components/Toast.hpp>
 #include <psychic-ui/components/Tooltip.hpp>
 #include <psychic-ui/psychic-ui.hpp>
@@ -157,6 +158,77 @@ TEST_CASE("A tooltip enters from a few pixels toward its anchor", "[popup-motion
     fixture.frame(1000ms + Window::tooltipDelay + motion.medium);
     CHECK(opacityOf(*tooltip) == 1.0f);
     CHECK(tooltip->computedStyle().translateY().value == 0.0f);
+}
+
+namespace {
+    /**
+     * A tooltip that counts its `laidOut` calls
+     */
+    struct CountingTooltip : Tooltip {
+        using Tooltip::Tooltip;
+        int laidOuts{0};
+
+    protected:
+        void laidOut() override {
+            ++laidOuts;
+            Tooltip::laidOut();
+        }
+    };
+}
+
+TEST_CASE("A popup enters from its side of where a splitter's correction puts its anchor", "[popup-motion][tooltip][splitter]") {
+    Motions   fixture{};
+    Splitter &splitter = fixture.window->appContainer().add<Splitter>();
+    splitter.width(800).height(100).shrink(0).position(500).minimum(SplitterPane::Second, 300);
+    Div &anchor = splitter.second().add<Div>();
+    anchor.width(40).height(20);
+    fixture.frame(0ms);
+
+    // The first layout leaves the anchor at 500, with room for the tooltip on its left only; the splitter's correction
+    // puts it at 200, with room on its right
+    auto &tooltip = fixture.window->overlay().open<CountingTooltip>("Tip");
+    tooltip.width(300).anchor(anchor).side(Side::Right);
+    splitter.width(500);
+    fixture.window->updateStylesAndLayout();
+    REQUIRE(splitter.second().x() == 200);
+
+    CHECK(tooltip.x() >= 240);
+    CHECK(tooltip.placedSide() == Side::Right);
+    CHECK(hasClass(tooltip, "side-right"));
+    CHECK_FALSE(hasClass(tooltip, "side-left"));
+    CHECK_FALSE(hasClass(tooltip, "entering"));
+    CHECK(tooltip.laidOuts == 1);
+    CHECK(tooltip.computedStyle().transformOriginX().value == 0.0f);
+    CHECK(tooltip.computedStyle().translateX().value < 0.0f); // From its anchor, on its left
+    CHECK(tooltip.transitioning(P::translateX));
+
+    fixture.frame(motion.medium);
+    fixture.frame(motion.medium * 2);
+    CHECK(tooltip.laidOuts == 1);
+    CHECK(tooltip.computedStyle().translateX().value == 0.0f);
+    CHECK_FALSE(fixture.window->needsFrame());
+}
+
+TEST_CASE("A menu follows its anchor in the frame a div beside it leaves", "[popup-motion][menu]") {
+    Motions     fixture{};
+    const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, fixture.second);
+    fixture.frame(0ms);
+    fixture.frame(motion.medium);
+    const int before = fixture.second.x();
+    REQUIRE(menu.x() == before);
+
+    fixture.first.transition(P::opacity, Timing{100ms}).opacity(0);
+    fixture.window->updateStylesAndLayout();
+    fixture.first.exit("leaving", [&fixture]() { fixture.bar.remove(fixture.first); });
+    fixture.frame(motion.medium + 50ms);
+    REQUIRE(fixture.bar.children().size() == 2);
+
+    fixture.window->updateAnimations(motion.medium + 200ms);
+    fixture.window->updateStylesAndLayout();
+    REQUIRE(fixture.bar.children().size() == 1);
+    CHECK(fixture.second.x() < before);
+    CHECK(menu.x() == fixture.second.x());
+    CHECK_FALSE(fixture.window->needsFrame());
 }
 
 TEST_CASE("A dialog's scrim fades in and its panel scales up", "[popup-motion][dialog]") {

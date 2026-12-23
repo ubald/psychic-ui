@@ -100,9 +100,8 @@ namespace psychic_ui {
         /**
          * Place the anchored popups beside their anchors (closing those whose anchor left the window; those leaving
          * stay where they are), then call `laidOut` on those laid out for the first time
-         * @return Whether one moved, so that the layout must run again
          */
-        bool place();
+        void place();
 
         /**
          * A press at this point (window coordinates) is about to be dispatched: close the popups it is outside of

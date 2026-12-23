@@ -442,29 +442,44 @@ namespace psychic_ui {
 
         // Then the layout, at the window's current size: the root has no width or height of its own,
         // it fills the size given here
-        const int  width  = windowWidth();
-        const int  height = windowHeight();
-        bool       laidOut = false;
-        const auto layout  = [this, width, height, &laidOut](const bool force) {
-            if (force || YGNodeIsDirty(_yogaNode) || width != _width || height != _height) {
-                laidOut = true;
-                #ifdef DEBUG_LAYOUT
-                if (debugLayout) {
-                    std::cout << "Layout dirty!\n";
-                }
-                #endif
-                YGNodeCalculateLayout(_yogaNode, static_cast<float>(width), static_cast<float>(height), YGDirectionLTR);
-                layoutUpdated();
+        const int  width   = windowWidth();
+        const int  height  = windowHeight();
+        int        layouts = 0; // Run in this frame
+        const auto layout  = [this, width, height, &layouts, &styles]() {
+            if (!YGNodeIsDirty(_yogaNode) && (layouts > 0 || (width == _width && height == _height))) {
+                return false;
             }
+            ++layouts;
+            #ifdef DEBUG_LAYOUT
+            if (debugLayout) {
+                std::cout << "Layout dirty!\n";
+            }
+            #endif
+            YGNodeCalculateLayout(_yogaNode, static_cast<float>(width), static_cast<float>(height), YGDirectionLTR);
+            layoutUpdated();
+            // `layoutUpdated` callbacks can ask for another layout (a splitter fitting its panes in its new room)
+            styles();
+            return true;
+        };
+        // Until nothing asks for another, or the frame ran its share
+        const auto settle = [&layouts, &layout]() {
+            const int before = layouts;
+            while (layouts < maxLayoutPasses && layout()) {}
+            return layouts > before;
+        };
+        // Popups go beside their anchors, which needs both laid out: then their new places (and sides) are styled
+        // and laid out (the popups are absolute, so the rest of the tree is cached), and they are placed again when
+        // that changed anything
+        const auto place = [this, &styles, &settle]() {
+            do {
+                _overlay->place();
+                styles();
+            } while (settle());
         };
 
         styles();
-        layout(false);
-
-        // Popups go beside their anchors, which needs both laid out: then their new places (and sides) are styled
-        // and laid out (the popups are absolute, so the rest of the tree is cached)
-        const bool placed = _overlay->place();
-        styles();
+        settle();
+        place();
 
         // What has its starting class was styled and laid out with it, and placed: it lets it go, and transitions
         // from it, before its first paint
@@ -475,10 +490,15 @@ namespace psychic_ui {
         // The exits whose transitions are over leave
         settleExits();
 
-        layout(placed);
+        // What that changed can move the popups' anchors
+        if (settle()) {
+            place();
+        }
+        // Out of layouts: the popups' last places are laid out all the same, what else is left waits for the next frame
+        layout();
 
         // What moved slides from where it was painted (layout transitions), before the paint
-        if (laidOut) {
+        if (layouts > 0) {
             slideLayout();
             // What started or stopped sliding has its `sliding` class styled for this paint (paint only)
             styles();
