@@ -1,3 +1,4 @@
+#include <chrono>
 #include <memory>
 #include <string>
 #include <typeinfo>
@@ -289,6 +290,30 @@ TEST_CASE("Desk skins: touch switches to touch sizes, and back", "[skins][desk][
     CHECK(range.getHeight() == 18);
     CHECK(thumb->computedStyle().display() == Display::None);
     CHECK(button.computedStyle().hitSlop() == 0);
+}
+
+TEST_CASE("Desk skins: the first tap clicks the button it landed on", "[skins][desk][touch]") {
+    using namespace std::chrono_literals;
+    Fixture fixture;
+    std::vector<std::string> clicked{};
+    auto &column = fixture.window->appContainer().add<Div>().column().alignItems(Align::Start);
+    auto &erase  = column.add<Button>("Erase").onClick([&] { clicked.emplace_back("Erase"); });
+    auto &cancel = column.add<Button>("Cancel").onClick([&] { clicked.emplace_back("Cancel"); });
+    fixture.layout();
+    REQUIRE(erase.getHeight() == 24);
+
+    // A frame is drawn while the finger is down
+    const auto x = static_cast<float>(cancel.x() + 10);
+    const auto y = static_cast<float>(cancel.y() + 6);
+    fixture.window->handleTouchPress(x, y, 1s);
+    fixture.layout();
+    fixture.window->handleTouchRelease(x, y, 1s + 100ms);
+    CHECK(clicked == std::vector<std::string>{"Cancel"});
+
+    // Then the buttons grow
+    CHECK(fixture.window->needsFrame());
+    fixture.layout();
+    CHECK(erase.getHeight() == 40);
 }
 
 TEST_CASE("Desk skins: the sidebar widens by touch", "[skins][desk][touch]") {
