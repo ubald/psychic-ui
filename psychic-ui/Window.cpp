@@ -2053,6 +2053,7 @@ namespace psychic_ui {
         if (!div->enabled() || !div->visible() || div->computedStyle().display() == Display::None) {
             return;
         }
+        div->updateTabStops();
         if (div->focusEnabled()) {
             list.push_back(div);
         }

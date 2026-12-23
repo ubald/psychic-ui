@@ -1015,6 +1015,12 @@ namespace psychic_ui {
          */
         virtual void enabledChanged() {}
 
+        /**
+         * Called as the window lists the divs Tab stops at, before it reads this one's children: a container with
+         * a single one of them in the Tab order (a RowGroup) checks here that it can still take the focus
+         */
+        virtual void updateTabStops() {}
+
         // endregion
 
         int                               _depth{0};
