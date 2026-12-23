@@ -1,8 +1,14 @@
 #pragma once
 
+#include <algorithm>
+#include <cstddef>
+#include <functional>
+#include <iterator>
+#include <memory>
 #include <utility>
-#include "include/core/SkCanvas.h"
+#include <vector>
 #include "psychic-ui/Div.hpp"
+#include "psychic-ui/Window.hpp"
 
 namespace psychic_ui {
 
@@ -17,7 +23,8 @@ namespace psychic_ui {
         const ContainerData &data() const;
 
         /**
-         * Replace the data: the children are rebuilt before the next paint
+         * Replace the data: the children are rebuilt by the next style pass, so before the next frame's layout (or
+         * when it is added to a window)
          */
         template<class Self>
         Self &data(this Self &self, const ContainerData &data) {
@@ -29,7 +36,7 @@ namespace psychic_ui {
 
     protected:
         virtual void updateData(const ContainerData &data);
-        void render(SkCanvas *canvas) override;
+        void styleUpdated() override;
         ContainerData _data{};
         DivCallback   _getDiv{nullptr};
         bool          _dataChanged{true};
@@ -38,6 +45,9 @@ namespace psychic_ui {
         using Div::add;
         using Div::remove;
         using Div::removeAll;
+
+    private:
+        void buildChildren();
     };
 
     template<class T>
@@ -58,23 +68,44 @@ namespace psychic_ui {
         if (data != _data) {
             _data = data;
             _dataChanged = true;
+            invalidateStyle(); // The style pass builds the children; an idle window needs a frame for it
+        }
+    }
+
+    // Built here rather than in the constructor, which a subclass whose factory is called hasn't followed yet, nor when
+    // the data is set, maybe by the click of a child it replaces
+    template<class T>
+    void DataContainer<T>::styleUpdated() {
+        Div::styleUpdated();
+        if (_dataChanged) {
+            buildChildren();
         }
     }
 
     template<class T>
-    void DataContainer<T>::render(SkCanvas *canvas) {
-        if (_dataChanged) {
-            removeAll();
-            for (const auto &item: _data) {
-                auto div = _getDiv(item);
-                if (div) {
-                    add(div);
-                }
+    void DataContainer<T>::buildChildren() {
+        Window     *win     = window();
+        const bool visible  = win && win->focusVisible();
+        const auto focused  = std::ranges::find_if(_children, [](const auto &child) { return child->hasFocus(); });
+        const bool hadFocus = focused != _children.end();
+        const auto place    = static_cast<std::size_t>(std::distance(_children.begin(), focused));
+
+        removeAll(); // The focus of a child comes to us
+        _dataChanged = false;
+        for (const auto &item: _data) {
+            auto div = _getDiv(item);
+            if (div) {
+                add(div);
             }
-            _dataChanged = false;
+            if (_dataChanged) {
+                return; // Replaced by the callback: the next style pass starts over
+            }
         }
 
-        Div::render(canvas);
+        // The child that takes the place of the focused one takes its focus, unless it went elsewhere meanwhile
+        if (win && hadFocus && place < _children.size() && win->focusedDiv() == this) {
+            win->requestFocus(_children[place].get(), visible);
+        }
     }
 
 

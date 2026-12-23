@@ -116,28 +116,46 @@ namespace psychic_ui {
     }
 
     bool StyleSelector::matches(const Div *component) const {
-        return matches(component, false);
+        // Parts joined by `>` form a run, which matches on consecutive divs or moves up as a whole. The nearest place
+        // where a run matches leaves the most ancestors to the runs before it, so only the current run is ever tried
+        // again: at worst, each run is tried once on each ancestor.
+        const StyleSelector *part     = this;
+        const Div           *div      = component;
+        const StyleSelector *runPart  = nullptr; // Where the current run starts, none for ours: it can't move up
+        const Div           *runStart = nullptr;
+
+        // Without enough ancestors left for the rest of the selector, moving up doesn't help
+        while (div && div->depth() >= part->_depth) {
+            if (part->matchesAlone(div)) {
+                part = part->_next.get();
+                if (!part) {
+                    return true;
+                }
+                div = div->parent();
+                if (!part->_direct) {
+                    runPart  = part;
+                    runStart = div;
+                }
+            } else if (runPart) {
+                part = runPart;
+                div  = runStart = runStart->parent();
+            } else {
+                return false;
+            }
+        }
+        return false;
     }
 
-    #define parentMatches expand && parent && !_direct && matches(parent, true)
-
-    bool StyleSelector::matches(const Div *component, bool expand) const {
-        // Exclude rules that go deeper than us from the start
-        if (component->depth() < _depth) {
-            return false;
-        }
-
-        const Div *parent = component->parent();
-
+    bool StyleSelector::matchesAlone(const Div *component) const {
         // Match id
         if ((!_id.empty() && component->id() != _id) && (component->internalId() != _id)) {
-            return parentMatches;
+            return false;
         }
 
         // Match tag
         if (!_tag.empty()
             && std::find(component->tags().cbegin(), component->tags().cend(), _tag) == component->tags().cend()) {
-            return parentMatches;
+            return false;
         }
 
         // Match classes
@@ -151,7 +169,7 @@ namespace psychic_ui {
                 ) != component->classNames().cend();
             }
         )) {
-            return parentMatches;
+            return false;
         }
 
         // Match pseudo
@@ -193,16 +211,9 @@ namespace psychic_ui {
                 return false; // Just to remove the warning...
             }
         )) {
-            return parentMatches;
+            return false;
         }
 
-        // If we are still here it means the first selector level matched us
-        // We have to check if it has a parent selector that matches our parent.
-        if (_next) {
-            return parent && _next->matches(parent, true);
-        }
-
-        // Well it's a success!
         return true;
     }
 

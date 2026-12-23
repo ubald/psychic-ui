@@ -791,11 +791,18 @@ namespace psychic_ui {
         // What moves gets there now
         const std::vector<std::weak_ptr<Animation>> scheduled = std::move(_scheduledAnimations);
         _scheduledAnimations.clear();
+        bool ended = false;
         for (const auto &weak: scheduled) {
             if (const auto animation = weak.lock(); animation && animation->_scheduledIn == this) {
                 animation->_scheduledIn = nullptr;
                 animation->finish();
+                ended = true;
             }
+        }
+        // Nothing animates any more to bring the frame that paints the ends, and where the exits that waited for these
+        // transitions leave (`settleExits`)
+        if (ended) {
+            requestFrame();
         }
     }
 
