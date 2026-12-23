@@ -534,6 +534,70 @@ TEST_CASE("The window says when it needs a frame, and how long it may sleep", "[
     CHECK(window->untilNextFrame(15s) == std::nullopt);
 }
 
+TEST_CASE("Turning on reduced motion asks for the frame that shows where what moved ended", "[animation][frames][reduced-motion]") {
+    struct Mover : Div {
+        Animated<float> offset{this, 0.0f, Timing{100ms}};
+    };
+
+    auto window = std::make_shared<psychic_ui_tests::TestWindow>();
+    window->reducedMotion(false);
+    psychic_ui_tests::FakeSystemWindow system{window};
+    auto &mover = window->appContainer().add<Mover>();
+    mover.size(10, 10).opacity(1.0f).transition({P::opacity, P::backgroundColor}, Timing{100ms});
+    window->styleManager()->style(".leaving").backgroundColor(rgb(0xFF0000));
+    const auto frame = [&](const std::chrono::nanoseconds time) {
+        window->updateAnimations(time);
+        window->updateStylesAndLayout();
+    };
+    frame(0ms);
+    frame(1000ms);
+    REQUIRE(window->untilNextFrame(1000ms) == std::nullopt);
+    system.wakes = 0;
+
+    // It wakes the loop, and one frame is enough: the window idles after it
+    const auto reduce = [&]() {
+        frame(1050ms);
+        REQUIRE(window->animating());
+        REQUIRE(system.wakes == 0);
+        window->reducedMotion(true);
+        CHECK_FALSE(window->animating());
+        CHECK(system.wakes == 1);
+        CHECK(window->untilNextFrame(1050ms) == 0ns);
+        frame(1050ms);
+        CHECK(window->untilNextFrame(1050ms) == std::nullopt);
+        CHECK(system.wakes == 1);
+    };
+
+    SECTION("An Animated") {
+        mover.offset.to(10.0f);
+        reduce();
+        CHECK(mover.offset.value() == 10.0f);
+    }
+
+    SECTION("A style transition") {
+        mover.opacity(0.5f);
+        reduce();
+        CHECK(mover.computedStyle().opacity() == 0.5f);
+    }
+
+    SECTION("A div leaving") {
+        const auto keep = mover.shared_from_this();
+        mover.exit("leaving", [&]() { window->appContainer().remove(mover); });
+        REQUIRE(mover.exiting());
+        reduce();
+        CHECK_FALSE(mover.exiting());
+        CHECK(mover.parent() == nullptr);
+    }
+
+    SECTION("Nothing moved: an idle window stays idle") {
+        window->reducedMotion(true);
+        window->reducedMotion(true); // Again
+        window->reducedMotion(false);
+        CHECK(system.wakes == 0);
+        CHECK(window->untilNextFrame(1000ms) == std::nullopt);
+    }
+}
+
 TEST_CASE("A switch's thumb springs to its side", "[animation][switch]") {
     auto window = std::make_shared<psychic_ui_tests::TestWindow>();
     window->reducedMotion(false);
