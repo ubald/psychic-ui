@@ -101,7 +101,7 @@ namespace psychic_ui {
     }
 
     void NumberStepper::stepBy(const int count) {
-        if (!_enabled) {
+        if (!editable()) {
             return;
         }
         // Rounded to the decimals shown, so that steps of 0.1 don't drift; a step they can't show (0.5 with no
@@ -116,7 +116,7 @@ namespace psychic_ui {
     }
 
     MouseEventStatus NumberStepper::handleMouseScroll(const MouseEvent &event) {
-        if (_enabled && hasFocus() && event.scrollY != 0 && boundsContains(event.x, event.y)) {
+        if (editable() && hasFocus() && event.scrollY != 0 && boundsContains(event.x, event.y)) {
             const auto keepAlive = weak_from_this().lock(); // A handler may remove this stepper from its parent
             commit();
             stepBy(event.scrollY > 0 ? 1 : -1);
@@ -126,6 +126,9 @@ namespace psychic_ui {
     }
 
     void NumberStepper::commit() {
+        if (!editable()) {
+            return; // Nothing was typed: the value stays, even one with more decimals than are shown
+        }
         std::string typed = text();
         // A typographic minus, as the field may show it, is a minus
         for (std::size_t at = typed.find("−"); at != std::string::npos; at = typed.find("−")) {
@@ -162,11 +165,14 @@ namespace psychic_ui {
             apply(_editing.select(end, end));
         }
         if (_skin) {
-            _skin->setBounds(_enabled && _value > _min, _enabled && _value < _max);
+            _skin->setBounds(editable() && _value > _min, editable() && _value < _max);
         }
     }
 
     bool NumberStepper::fieldKey(const Key key, const Mod mod) {
+        if (!editable()) {
+            return false; // Editing keeps those that move the caret or copy, the others go to the app
+        }
         const int steps = mod.shift ? 10 : 1;
         switch (key) {
             case Key::UP:
@@ -201,7 +207,7 @@ namespace psychic_ui {
         }
         commit();
         stepBy(part == NumberStepperSkin::Part::Increment ? 1 : -1);
-        return true;
+        return true; // Read-only too: a press on a button isn't one on the text
     }
 
     void NumberStepper::skinChanged() {
@@ -214,7 +220,12 @@ namespace psychic_ui {
         refresh();
     }
 
+    void NumberStepper::readOnlyChanged() {
+        TextField::readOnlyChanged();
+        refresh();
+    }
+
     bool NumberStepper::takesEscape() const {
-        return _enabled && text() != valueString();
+        return editable() && text() != valueString();
     }
 }
