@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -20,6 +21,7 @@
 #include "include/core/SkMaskFilter.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPath.h"
+#include "include/core/SkPathBuilder.h"
 #include "include/core/SkPoint.h"
 #include "include/core/SkRRect.h"
 #include "include/core/SkRect.h"
@@ -109,6 +111,18 @@ namespace psychic_ui {
                     return pick(P::borderBottomColor, style.borderBottomColor(), P::borderVerticalColor, style.borderVerticalColor());
             }
             return std::nullopt;
+        }
+
+        // Left, top, right, bottom
+        using SideColors = std::array<std::optional<Color>, 4>;
+
+        SideColors sideBorderColors(const Style &style) {
+            return {
+                sideBorderColor(style, BorderSide::Left),
+                sideBorderColor(style, BorderSide::Top),
+                sideBorderColor(style, BorderSide::Right),
+                sideBorderColor(style, BorderSide::Bottom)
+            };
         }
     }
 
@@ -1345,12 +1359,21 @@ namespace psychic_ui {
             // Equal sides: the layout's width, whether `border` or the sides set it
             const float width      = _borderLeft;
             const float halfBorder = width / 2;
-            if (_drawRoundRect && _drawComplexBorders) {
-                // Unequal sides: the background under the whole border box, the sides over it along the rounded outline
+
+            // From the computed style at each paint, so that a side's color in a transition counts as what it is now.
+            // One stroke paints equal sides of one color: theirs, or the default when nothing sets one
+            const SideColors sideColors  = sideBorderColors(_computedStyle);
+            const Color      strokeColor = sideColors.front().value_or(_computedStyle.borderColor());
+            const bool       ownColors   = _drawBorder && std::ranges::any_of(sideColors, [&](const auto &color) {
+                return color != sideColors.front();
+            });
+
+            if (_drawComplexBorders ? _drawRoundRect : ownColors) {
+                // The background under the whole border box, the sides over it along its outline
                 if (_drawBackground) {
                     canvas->drawRRect(_roundRect, paint);
                 }
-                drawRoundedSides(canvas);
+                drawSides(canvas);
 
             } else if (_drawComplexRoundRect) {
                 SkRRect roundRect = _roundRect;
@@ -1364,7 +1387,7 @@ namespace psychic_ui {
 
                 if (_drawBorder) {
                     paint.setStyle(SkPaint::kStroke_Style);
-                    paint.setColor(_computedStyle.borderColor().argb());
+                    paint.setColor(strokeColor.argb());
                     paint.setStrokeWidth(width);
                     canvas->drawRRect(roundRect, paint);
                 }
@@ -1378,7 +1401,7 @@ namespace psychic_ui {
                         canvas->drawRoundRect(inset, _radiusTopLeft, _radiusTopLeft, paint);
                     }
                     paint.setStyle(SkPaint::kStroke_Style);
-                    paint.setColor(_computedStyle.borderColor().argb());
+                    paint.setColor(strokeColor.argb());
                     paint.setStrokeWidth(width);
                     canvas->drawRoundRect(inset, _radiusTopLeft, _radiusTopLeft, paint);
                 }
@@ -1390,7 +1413,7 @@ namespace psychic_ui {
                 if (_drawBorder && !_drawComplexBorders) {
                     const SkRect inset = _rect.makeInset(halfBorder, halfBorder);
                     paint.setStyle(SkPaint::kStroke_Style);
-                    paint.setColor(_computedStyle.borderColor().argb());
+                    paint.setColor(strokeColor.argb());
                     paint.setStrokeWidth(width);
                     canvas->drawRect(inset, paint);
                 }
@@ -1431,7 +1454,7 @@ namespace psychic_ui {
         line(_borderBottom, BorderSide::Bottom, SkPoint::Make(_rect.left() - overhang, bottom), SkPoint::Make(_rect.right() + overhang, bottom));
     }
 
-    void Div::drawRoundedSides(SkCanvas *canvas) const {
+    void Div::drawSides(SkCanvas *canvas) const {
         // As CSS: the border is the band between the rounded border box and the padding box, whose corners' radii are
         // the border box's less the two sides' widths (elliptical when they differ), so a side thins out along a corner
         const SkRect inner = SkRect::MakeLTRB(
@@ -1465,13 +1488,8 @@ namespace psychic_ui {
         };
 
         // Left, top, right, bottom
-        const std::array<float, 4>                widths{_borderLeft, _borderTop, _borderRight, _borderBottom};
-        const std::array<std::optional<Color>, 4> colors{
-            sideBorderColor(_computedStyle, BorderSide::Left),
-            sideBorderColor(_computedStyle, BorderSide::Top),
-            sideBorderColor(_computedStyle, BorderSide::Right),
-            sideBorderColor(_computedStyle, BorderSide::Bottom)
-        };
+        const std::array<float, 4> widths{_borderLeft, _borderTop, _borderRight, _borderBottom};
+        SideColors                 colors = sideBorderColors(_computedStyle);
 
         // One color for every side that has a width: the whole band at once
         std::optional<Color> shared;
@@ -1494,47 +1512,46 @@ namespace psychic_ui {
             return;
         }
 
-        // Each side in its color, clipped to its part of the band: two sides with widths meet on the line from the
-        // outer corner to the inner one, as CSS's; beside a side without one, the corner is the side's whole
-        const auto end = [](float sideWidth, float neighbourWidth, SkPoint outer, SkPoint innerCorner, SkVector along, float cornerRadius) {
-            if (neighbourWidth > 0) {
-                return innerCorner;
-            }
-            return outer + (along * std::max(cornerRadius, sideWidth)); // Along the neighbour's edge, past the curve
+        // Each color clipped to its sides' parts of the band: two sides meet on the line from the outer corner through
+        // the inner one, as CSS's, which goes on past a rounded corner's curve, until it meets another corner's (there
+        // the parts share out the whole box); beside a side without a width, the corner is the side's whole
+        const auto across = [](float length, float both) {
+            return both > 0 ? length / both : std::numeric_limits<float>::max();
         };
-        const SkPoint topLeft = SkPoint::Make(_rect.left(), _rect.top());
-        const SkPoint topRight = SkPoint::Make(_rect.right(), _rect.top());
+        const float reach = std::min(
+            across(_rect.width(), _borderLeft + _borderRight),
+            across(_rect.height(), _borderTop + _borderBottom)
+        );
+        const float left   = _rect.left() + (_borderLeft * reach);
+        const float top    = _rect.top() + (_borderTop * reach);
+        const float right  = _rect.right() - (_borderRight * reach);
+        const float bottom = _rect.bottom() - (_borderBottom * reach);
+
+        const SkPoint topLeft     = SkPoint::Make(_rect.left(), _rect.top());
+        const SkPoint topRight    = SkPoint::Make(_rect.right(), _rect.top());
         const SkPoint bottomRight = SkPoint::Make(_rect.right(), _rect.bottom());
-        const SkPoint bottomLeft = SkPoint::Make(_rect.left(), _rect.bottom());
-        const SkPoint innerTopLeft = SkPoint::Make(inner.left(), inner.top());
-        const SkPoint innerTopRight = SkPoint::Make(inner.right(), inner.top());
-        const SkPoint innerBottomRight = SkPoint::Make(inner.right(), inner.bottom());
-        const SkPoint innerBottomLeft = SkPoint::Make(inner.left(), inner.bottom());
+        const SkPoint bottomLeft  = SkPoint::Make(_rect.left(), _rect.bottom());
         const std::array<std::array<SkPoint, 4>, 4> parts{{
-            {topLeft,
-             end(_borderLeft, _borderTop, topLeft, innerTopLeft, {1, 0}, _radiusTopLeft),
-             end(_borderLeft, _borderBottom, bottomLeft, innerBottomLeft, {1, 0}, _radiusBottomLeft),
-             bottomLeft},
-            {topLeft,
-             end(_borderTop, _borderLeft, topLeft, innerTopLeft, {0, 1}, _radiusTopLeft),
-             end(_borderTop, _borderRight, topRight, innerTopRight, {0, 1}, _radiusTopRight),
-             topRight},
-            {topRight,
-             end(_borderRight, _borderTop, topRight, innerTopRight, {-1, 0}, _radiusTopRight),
-             end(_borderRight, _borderBottom, bottomRight, innerBottomRight, {-1, 0}, _radiusBottomRight),
-             bottomRight},
-            {bottomLeft,
-             end(_borderBottom, _borderLeft, bottomLeft, innerBottomLeft, {0, -1}, _radiusBottomLeft),
-             end(_borderBottom, _borderRight, bottomRight, innerBottomRight, {0, -1}, _radiusBottomRight),
-             bottomRight}
+            {topLeft, SkPoint::Make(left, top), SkPoint::Make(left, bottom), bottomLeft},
+            {topLeft, SkPoint::Make(left, top), SkPoint::Make(right, top), topRight},
+            {topRight, SkPoint::Make(right, top), SkPoint::Make(right, bottom), bottomRight},
+            {bottomLeft, SkPoint::Make(left, bottom), SkPoint::Make(right, bottom), bottomRight}
         }};
         for (std::size_t i = 0; i < parts.size(); ++i) {
-            const std::optional<Color> &color = colors.at(i);
+            const std::optional<Color> color = colors.at(i);
             if (widths.at(i) <= 0 || !color) {
                 continue;
             }
+            // The sides of one color at once, so that no seam shows between them
+            SkPathBuilder clip;
+            for (std::size_t j = i; j < parts.size(); ++j) {
+                if (widths.at(j) > 0 && colors.at(j) == color) {
+                    clip.addPolygon(parts.at(j), true);
+                    colors.at(j).reset();
+                }
+            }
             canvas->save();
-            canvas->clipPath(SkPath::Polygon(parts.at(i), true), _computedStyle.antiAlias());
+            canvas->clipPath(clip.detach(), _computedStyle.antiAlias());
             band(*color);
             canvas->restore();
         }
