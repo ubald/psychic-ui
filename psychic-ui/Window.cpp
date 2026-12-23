@@ -853,7 +853,7 @@ namespace psychic_ui {
          * found the way the mouse events are dispatched. The overlay is only on the path where a popup takes the
          * mouse, or everywhere under a modal popup.
          */
-        bool hitPath(const Overlay &overlay, Div *div, float x, float y, std::vector<Div *> &path);
+        bool hitPath(const Overlay &overlay, Div *div, float x, float y, std::vector<Div *> &path, bool hover = false);
     }
 
     Div *Window::tooltipTargetAt(const float x, const float y) {
@@ -1061,9 +1061,12 @@ namespace psychic_ui {
 
         /**
          * The divs a press at this point (in `div`'s parent's coordinates) goes through, outermost first,
-         * found the way the mouse events are dispatched
+         * found the way the mouse events are dispatched. With `hover`, as moves are rather than presses: a div that
+         * ignores the mouse, with nothing under the point in it that takes it, lets what is behind it have it.
          */
-        bool hitPath(const Overlay &overlay, Div *div, const float x, const float y, std::vector<Div *> &path) {
+        bool hitPath(
+            const Overlay &overlay, Div *div, const float x, const float y, std::vector<Div *> &path, const bool hover
+        ) {
             if (!div->visible() || !div->boundsContains(x, y)) {
                 return false;
             }
@@ -1075,7 +1078,7 @@ namespace psychic_ui {
                 path.push_back(div);
                 for (const auto &popup: std::views::reverse(overlay.allPopups())) {
                     if ((popup->mouseEnabled() || popup->mouseChildren())
-                        && hitPath(overlay, popup.get(), localX, localY, path)) {
+                        && hitPath(overlay, popup.get(), localX, localY, path, hover)) {
                         return true;
                     }
                     if (popup->modal()) {
@@ -1086,15 +1089,20 @@ namespace psychic_ui {
                 return false;
             }
             path.push_back(div);
+            bool hit = !hover || div->mouseEnabled();
             if (div->mouseChildren()) {
                 const auto &children = div->children();
                 for (const auto &child: std::views::reverse(children)) {
-                    if (hitPath(overlay, child.get(), localX, localY, path)) {
+                    if (hitPath(overlay, child.get(), localX, localY, path, hover)) {
+                        hit = true;
                         break;
                     }
                 }
             }
-            return true;
+            if (!hit) {
+                path.pop_back();
+            }
+            return hit;
         }
     }
 
@@ -1465,6 +1473,42 @@ namespace psychic_ui {
 
     namespace {
         /**
+         * Whether the div, or one around it, is leaving (`Div::exit`)
+         */
+        bool leaving(const Div &div) {
+            for (const Div *around = &div; around; around = around->parent()) {
+                if (around->exiting()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * Whether a drag can start from the div, or drop on it: it gets the mouse, and it isn't disabled, hidden or
+         * leaving, nor inside a div that is
+         */
+        bool takesDrags(const Div &div) {
+            if (!div.visible() || !div.enabled() || !div.mouseEnabled() || div.inert() || leaving(div)) {
+                return false;
+            }
+            for (const Div *around = div.parent(); around; around = around->parent()) {
+                if (!around->mouseChildren()) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /**
+         * Whether a live drag lost its source: out of the window, or on its way out. One that is disabled or ignores
+         * the mouse meanwhile goes on: the window has the pointer by then.
+         */
+        bool sourceGone(const std::shared_ptr<Div> &source, const Window *window) {
+            return !source || source->window() != window || leaving(*source);
+        }
+
+        /**
          * The visible and enabled divs with a drop target, from `div` down, their ancestors up to it too
          */
         void dropTargets(Div &div, std::vector<std::shared_ptr<Div>> &targets) {
@@ -1501,7 +1545,7 @@ namespace psychic_ui {
         }
         std::vector<Div *> path{};
         hitPath(*_overlay, this, press.x, press.y, path);
-        Div *source = deepest(path, [](const Div *div) { return div->dragSource() && div->enabled() && !div->inert(); });
+        Div *source = deepest(path, [](const Div *div) { return div->dragSource() && takesDrags(*div); });
         // A control inside the source keeps its press
         if (source && std::any_of(std::next(std::ranges::find(path, source)), path.end(), [](const Div *div) {
                 return takesPresses(*div);
@@ -1525,7 +1569,7 @@ namespace psychic_ui {
         if (_dragAndDrop.state() == DragAndDrop::State::Idle) {
             return false;
         }
-        if (const auto source = _dragAndDrop.source(); !source || source->window() != this) {
+        if (sourceGone(_dragAndDrop.source(), this)) {
             // A source gone from the window ends its drag, or starts none
             cancelDrag();
             return false;
@@ -1535,8 +1579,8 @@ namespace psychic_ui {
             dragOver(x, y);
             return true;
         }
-        if (_dragAndDrop.source()->inert()) {
-            cancelDrag(); // Its container was disabled or hidden since the press
+        if (!takesDrags(*_dragAndDrop.source())) {
+            cancelDrag(); // It, or its container, was disabled, hidden or taken from the mouse since the press
             return false;
         }
         if (!_dragAndDrop.move(x, y)) {
@@ -1552,7 +1596,7 @@ namespace psychic_ui {
     bool Window::dragRelease(const float x, const float y) {
         if (!_dragAndDrop.active()) {
             _dragAndDrop.release(x, y); // Disarms
-        } else if (const auto source = _dragAndDrop.source(); !source || source->window() != this) {
+        } else if (sourceGone(_dragAndDrop.source(), this)) {
             cancelDrag();
         } else {
             _dragAndDrop.move(x, y);
@@ -1578,10 +1622,10 @@ namespace psychic_ui {
         dropTargets(*this, targets);
         for (const auto &target: targets) {
             if (target->dropTarget()(*payload)) {
-                target->addClassName(dropTargetClass);
                 _dropTargets.push_back(target);
             }
         }
+        markDropTargets();
 
         // What it carries shows at the pointer
         _dragPreview = std::make_shared<DragPreview>(*payload);
@@ -1591,16 +1635,29 @@ namespace psychic_ui {
         source->dragStarted.emit(dragEvent(*source, *payload));
     }
 
+    void Window::markDropTargets() {
+        for (const auto &weak: _dropTargets) {
+            if (const auto target = weak.lock()) {
+                if (takesDrags(*target)) {
+                    target->addClassName(dropTargetClass);
+                } else {
+                    target->removeClassName(dropTargetClass);
+                }
+            }
+        }
+    }
+
     void Window::dragOver(const float x, const float y) {
+        markDropTargets(); // Some may have started or stopped taking the mouse, or be leaving
         if (_dragPreview) {
             _dragPreview->pointer(x, y, _dragAndDrop.inputMode());
             requestFrame();
         }
         const auto         payload = _dragPayload;
         std::vector<Div *> path{};
-        hitPath(*_overlay, this, x, y, path);
+        hitPath(*_overlay, this, x, y, path, true);
         Div *deepestTarget = deepest(path, [&payload](const Div *div) {
-            return div->dropTarget() && div->enabled() && !div->inert() && div->dropTarget()(*payload);
+            return div->dropTarget() && takesDrags(*div) && div->dropTarget()(*payload);
         });
         const auto found   = deepestTarget ? deepestTarget->weak_from_this().lock() : nullptr;
         const auto current = _dragAndDrop.target();
@@ -1659,7 +1716,7 @@ namespace psychic_ui {
         if (target) {
             target->removeClassName(dragOverClass);
             if (target->window() == this) {
-                if (drop) {
+                if (drop && takesDrags(*target)) { // Its last `dragMoved` may have changed that
                     accepted = true;
                     target->dropped.emit(dragEvent(*target, *payload));
                 } else {

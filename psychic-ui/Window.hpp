@@ -445,7 +445,9 @@ namespace psychic_ui {
          * release before the divs do (no hover changes, no `mouseMoved`, no click from the press): the deepest div
          * under the pointer whose `dropTarget` accepts the payload gets `dragEntered`, `dragMoved` and `dragExited`,
          * and `dropped` on the release, then the source gets `dragEnded`. Escape and the window losing the focus
-         * cancel it, and so does another button's press, which goes nowhere.
+         * cancel it, and so does another button's press, which goes nowhere. A div that doesn't get the mouse
+         * (`mouseEnabled`, its ancestors' `mouseChildren`) or is leaving (`Div::exit`) is neither a source nor a
+         * target; a source that starts leaving cancels its drag.
          */
         const DragAndDrop &dragAndDrop() const { return _dragAndDrop; }
 
@@ -983,7 +985,7 @@ namespace psychic_ui {
 
         DragAndDrop                       _dragAndDrop{};
         std::shared_ptr<const DragPayload> _dragPayload{};  // The live drag's, kept alive through its signals
-        std::vector<std::weak_ptr<Div>>   _dropTargets{};   // With the `drop-target` class
+        std::vector<std::weak_ptr<Div>>   _dropTargets{};   // Those that accept its payload
         Cursor                            _cursorBeforeDrag{Cursor::Arrow};
         bool                              _dragClickCancelled{false}; // The left press started a drag: no click
         std::shared_ptr<DragPreview>      _dragPreview{};   // Open while a drag lasts
@@ -1009,6 +1011,11 @@ namespace psychic_ui {
          * The drag just started: marks the source and the targets, then tells the source
          */
         void dragBegin();
+
+        /**
+         * Marks the targets that accept the payload, those that can take a drop now
+         */
+        void markDropTargets();
 
         /**
          * Finds the target under the pointer, and tells the one left and the one reached
