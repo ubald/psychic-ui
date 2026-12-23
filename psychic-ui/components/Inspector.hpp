@@ -12,7 +12,7 @@ namespace psychic_ui {
      *
      * A label/value row of an inspector section: the `.name` (a fixed width, muted; not `.label`, which would also
      * match the labels of what the value holds), then the `.value`, which shows its text (`.text`) or holds what is
-     * added to `value()` (a check box, a badge, a field)
+     * added to `value()` (a check box, a badge, a field). The label is centred vertically on the value.
      */
     class InspectorField : public Div {
     public:

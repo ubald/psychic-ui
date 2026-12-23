@@ -265,23 +265,31 @@ namespace psychic_ui {
         return _children;
     }
 
-    void Div::insertChild(unsigned int index, std::shared_ptr<Div> child) {
+    void Div::insertChild(std::optional<unsigned int> index, std::shared_ptr<Div> child) {
         if (!child) {
             throw std::invalid_argument("Div: adding no child");
         }
-        Div *const former = child->_parent;
-        if (index > childCount() - (former == this ? 1 : 0)) {
-            throw std::out_of_range("Div: adding a child past the end of the children");
+        constexpr auto pastTheEnd = "Div: adding a child past the end of the children";
+        Div *const     former     = child->_parent;
+        if (index && *index > childCount() - (former == this ? 1 : 0)) {
+            throw std::out_of_range(pastTheEnd);
         }
         if (former) {
+            const auto place = (unsigned int) former->childIndex(child);
             former->remove(*child); // Moved: it leaves its parent first (we hold it meanwhile)
+            // Its `removed()` may have taken siblings out with it (a SidebarItem's nested items): fewer are left
+            if (index && *index > childCount()) {
+                former->insertChild(std::min(place, former->childCount()), std::move(child));
+                throw std::out_of_range(pastTheEnd);
+            }
         }
+        const unsigned int position = index.value_or(childCount());
         // The current first/last children may lose their :first-child/:last-child state
         invalidateEndChildrenStyle();
         // Insert before setting the parent so that the child's first style pass sees its index
         Div *added = child.get();
-        _children.insert(_children.cbegin() + index, std::move(child));
-        YGNodeInsertChild(_yogaNode, added->_yogaNode, index);
+        _children.insert(_children.cbegin() + position, std::move(child));
+        YGNodeInsertChild(_yogaNode, added->_yogaNode, position);
         added->setParent(this);
     }
 
@@ -1095,8 +1103,10 @@ namespace psychic_ui {
             canvas->translate(-originX, -originY);
         }
 
+        // Out of the clip: skipped with its children. Their bounds, not its own box: children overflow it (the rows of a
+        // scroller's content, which shrinks to the viewport, past its first page)
         const float outset = 1.0f + _paintOutset;
-        if (canvas->quickReject(_rect.makeOutset(outset, outset))) {
+        if (canvas->quickReject(_boundsRect.makeOutset(outset, outset))) {
             return;
         }
 
@@ -1766,8 +1776,11 @@ namespace psychic_ui {
             }
         }
 
-        if (_mouseEnabled && ret != MouseEventStatus::Handled && clicked.hasSubscriptions()) {
-            clicked.emit(local);
+        // Disabled, we take the click without telling anyone: it is not for what is underneath either
+        if (_mouseEnabled && ret != MouseEventStatus::Handled && (!_enabled || clicked.hasSubscriptions())) {
+            if (_enabled) {
+                clicked.emit(local);
+            }
             ret = MouseEventStatus::Handled;
         }
 
@@ -1801,8 +1814,11 @@ namespace psychic_ui {
             }
         }
 
-        if (_mouseEnabled && ret != MouseEventStatus::Handled && doubleClicked.hasSubscriptions()) {
-            doubleClicked.emit(local);
+        // Disabled, as in handleClick
+        if (_mouseEnabled && ret != MouseEventStatus::Handled && (!_enabled || doubleClicked.hasSubscriptions())) {
+            if (_enabled) {
+                doubleClicked.emit(local);
+            }
             ret = MouseEventStatus::Handled;
         }
 
@@ -1923,7 +1939,10 @@ namespace psychic_ui {
             }
             mouseMoved.emit(local);
             if (!handled && isOver && ret != MouseEventStatus::Handled) {
-                window()->setCursor(_computedStyle.cursor());
+                // Its own handlers may have taken it out of the window: it has no cursor to show then
+                if (Window *w = window()) {
+                    w->setCursor(_computedStyle.cursor());
+                }
                 ret = MouseEventStatus::Handled;
             } else if (isOver) {
                 ret = MouseEventStatus::Over;
@@ -1949,32 +1968,19 @@ namespace psychic_ui {
     }
 
     void Div::scroll(const double scrollX, const double scrollY) {
-        bool moved = false;
-
-        if (_width < _boundsRight - _boundsLeft) {
-            const int clampedX = std::min(
-                0, std::max(
-                    _width - (_boundsRight - _boundsLeft),
-                    _scrollX + ((int) std::ceil(scrollX) * 2)
-                ));
-
-            moved |= _scrollX != clampedX;
-            _scrollX = clampedX;
+        _wheelRemainderX += scrollX * wheelStep;
+        _wheelRemainderY += scrollY * wheelStep;
+        const double stepX = std::trunc(_wheelRemainderX);
+        const double stepY = std::trunc(_wheelRemainderY);
+        _wheelRemainderX -= stepX;
+        _wheelRemainderY -= stepY;
+        if (stepX == 0 && stepY == 0) {
+            return;
         }
-
-        if (_height < _boundsBottom - _boundsTop) {
-            const int clampedY = std::min(
-                0, std::max(
-                    _height - (_boundsBottom - _boundsTop),
-                    _scrollY + ((int) std::ceil(scrollY) * 2)
-                ));
-
-            moved |= _scrollY != clampedY;
-            _scrollY = clampedY;
-        }
-
-        if (moved) {
-            scrolled.emit(_scrollX, _scrollY);
+        if (!scrollBy(static_cast<int>(stepX), static_cast<int>(stepY))) {
+            // At the end of the content: what was left over doesn't carry into a turn the other way
+            _wheelRemainderX = 0.0;
+            _wheelRemainderY = 0.0;
         }
     }
 

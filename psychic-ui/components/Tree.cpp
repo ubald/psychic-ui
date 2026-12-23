@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <iterator>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -36,10 +38,15 @@ namespace psychic_ui {
         _icon = &add<Icon>();
         _icon->addClassName("icon")
              .display(Display::None);
-        _label = &add<Label>();
-        _label->addClassName("label")
-              .grow(1)
-              .shrink(1);
+        auto &text = add<Div>();
+        text.addClassName("text")
+            .grow(1)
+            .shrink(1);
+        _label = &text.add<Label>();
+        _label->addClassName("label");
+        _secondary = &text.add<Label>();
+        _secondary->addClassName("secondary")
+                  .display(Display::None);
         _trailing = &add<Label>();
         _trailing->addClassName("trailing")
                  .display(Display::None);
@@ -51,6 +58,20 @@ namespace psychic_ui {
                 }
             }
         );
+    }
+
+    Div &TreeRow::leading() {
+        if (!_leading) {
+            // After the icon, before the text
+            const auto index = static_cast<unsigned int>(std::distance(
+                _children.begin(), std::ranges::find_if(_children, [this](const auto &child) {
+                    return child.get() == _icon;
+                }))) + 1;
+            _leading = &add(index, std::make_shared<Div>());
+            _leading->addClassName("leading")
+                    .shrink(0);
+        }
+        return *_leading;
     }
 
     // endregion
@@ -118,6 +139,11 @@ namespace psychic_ui {
     void TreeNode::updateIcon(const std::string_view icon) {
         _row->_icon->name(icon)
                    .display(icon.empty() ? Display::None : Display::Flex);
+    }
+
+    void TreeNode::updateSecondary(const std::string &secondary) {
+        _row->_secondary->text(secondary)
+                        .display(secondary.empty() ? Display::None : Display::Flex);
     }
 
     void TreeNode::updateTrailing(const std::string &trailing) {

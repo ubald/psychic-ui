@@ -85,7 +85,12 @@ namespace psychic_ui {
         if (x - offset < 1.0f) {
             offset = x - 1.0f;
         }
-        _offsetX = std::clamp(offset, 0.0f, std::max(0.0f, std::ceil(_textLayout.maxContentWidth()) + 1.0f - width));
+        _offsetX = clampedOffset(offset);
+    }
+
+    float Text::clampedOffset(const float offset) {
+        // Within the text, and its caret's bar at the end: none when the line fits
+        return std::clamp(offset, 0.0f, std::max(0.0f, std::ceil(_textLayout.maxContentWidth()) + 1.0f - _paddedRect.width()));
     }
 
     std::pair<unsigned int, unsigned int> Text::selection() const {
@@ -140,6 +145,11 @@ namespace psychic_ui {
     void Text::layoutUpdated() {
         Div::layoutUpdated();
         _textLayout.layout(_paddedRect.width());
+        // A scroll is kept only as far as the line still overflows at the new width: once it fits, the line shows
+        // where its alignment puts it
+        if (!_multiline) {
+            _offsetX = clampedOffset(_offsetX);
+        }
         // One line of static text that doesn't fit is cut after the last character that fits whole (textOverflow's
         // Clip; Ellipsis is the layout's own)
         const bool cut = !_multiline && _computedStyle.textOverflow() == TextOverflow::Clip;

@@ -112,6 +112,11 @@ namespace psychic_ui {
         virtual void textEdited() {}
 
         /**
+         * Called when `readOnly(bool)` changes whether edits are refused
+         */
+        virtual void readOnlyChanged() {}
+
+        /**
          * Show what an edit changed, then tell (`textEdited`) when the text changed, once the field is consistent
          */
         void apply(TextEditing::Edit edit);

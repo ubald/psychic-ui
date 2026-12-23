@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <set>
 #include <span>
@@ -19,7 +20,9 @@
 #include <psychic-ui/components/Icon.hpp>
 #include <psychic-ui/components/Inspector.hpp>
 #include <psychic-ui/components/Kbd.hpp>
+#include <psychic-ui/components/Label.hpp>
 #include <psychic-ui/components/List.hpp>
+#include <psychic-ui/components/NumberStepper.hpp>
 #include <psychic-ui/components/Tree.hpp>
 #include <psychic-ui/skins/pivotal/PivotalAvatarSkin.hpp>
 #include <psychic-ui/themes/palette.hpp>
@@ -490,6 +493,51 @@ TEST_CASE("Tree: a subtree built apart joins the tree", "[components][tree]") {
     CHECK(fixture.tree.selectedNode() == &color);
 }
 
+TEST_CASE("Tree: a row's secondary text goes under its label, and an app's view can lead it", "[components][tree]") {
+    TreeFixture fixture;
+    const auto part = [](TreeNode *node, const std::string &name) -> Div * {
+        Div *found = nullptr;
+        const std::function<void(Div &)> visit = [&](Div &div) {
+            for (const auto &child: div.children()) {
+                if (child->classNames().contains(name)) {
+                    found = child.get();
+                }
+                visit(*child);
+            }
+        };
+        visit(node->row());
+        return found;
+    };
+    const auto at = [](const Div *div) {
+        int x = 0;
+        int y = 0;
+        div->localToGlobal(x, y);
+        return std::pair{x, y};
+    };
+
+    const int height = fixture.readme->row().getHeight();
+    fixture.readme->secondary("12 kB");
+    auto &swatch = fixture.readme->icon("").row().leading().add<Div>().width(20).height(20);
+    fixture.layout();
+
+    Div *label     = part(fixture.readme, "label");
+    Div *secondary = part(fixture.readme, "secondary");
+    REQUIRE(label);
+    REQUIRE(secondary);
+    CHECK(static_cast<Label *>(secondary)->text() == "12 kB");
+    CHECK(at(secondary).second >= at(label).second + label->getHeight());
+    CHECK(at(secondary).first == at(label).first);
+    CHECK(fixture.readme->row().getHeight() >= label->getHeight() + secondary->getHeight());
+    // The view leads: after the chevron's column, before the text
+    CHECK(at(&swatch).first >= at(part(fixture.readme, "disclosure")).first + part(fixture.readme, "disclosure")->getWidth());
+    CHECK(at(&swatch).first + swatch.getWidth() <= at(label).first);
+    CHECK(&fixture.readme->row().leading() == swatch.parent());
+
+    fixture.readme->secondary("");
+    fixture.layout();
+    CHECK(fixture.readme->row().getHeight() == height);
+}
+
 // endregion
 
 // region Inspector, badges, chips, avatars, keys, empty states
@@ -515,6 +563,25 @@ TEST_CASE("Inspector: sections of label and value fields", "[components][inspect
     loop.value().localToGlobal(loopX, dummy);
     CHECK(durationX == loopX);
     CHECK(duration.children()[0]->getWidth() == 104);
+}
+
+TEST_CASE("Inspector: a label is centred on its value's height", "[components][inspector]") {
+    Fixture fixture;
+    auto &inspector = fixture.window->appContainer().add<Inspector>().width(360);
+    auto &field     = inspector.section("Position").field("X");
+    auto &stepper   = field.value().add<NumberStepper>(0.0);
+    stepper.grow(1);
+    fixture.layout();
+
+    const Div &label   = *field.children()[0];
+    const auto centreY = [](const Div &div) {
+        int x = 0;
+        int y = 0;
+        div.localToGlobal(x, y);
+        return static_cast<float>(y) + (static_cast<float>(div.getHeight()) / 2.0f);
+    };
+    REQUIRE(stepper.getHeight() > label.getHeight());
+    CHECK(std::abs(centreY(label) - centreY(stepper)) <= 0.5f);
 }
 
 TEST_CASE("Badges, status dots and chips take their tone's class", "[components][badge]") {

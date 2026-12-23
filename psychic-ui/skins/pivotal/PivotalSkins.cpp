@@ -1362,7 +1362,7 @@ namespace psychic_ui {
 
         text(rule("TreeRow"), t.base, t.regular, s)
             .gap(metrics.space(1.5f))
-            .height(s.rowSm)
+            .minHeight(s.rowSm) // Taller with a secondary line
             .paddingLeft(metrics.space(1))
             .paddingRight(metrics.space(2))
             .border(metrics.border)
@@ -1389,6 +1389,11 @@ namespace psychic_ui {
         rule("TreeRow .icon").color(palette.textMuted);
         rule("TreeRow.selected .icon").color(palette.text);
         text(rule("TreeRow .trailing"), t.xs, t.regular, s).color(palette.textMuted);
+        rule("TreeRow .leading")
+            .direction(Direction::Row)
+            .alignItems(Align::Center)
+            .color(palette.textMuted);
+        text(rule("TreeRow .secondary"), t.xs, t.regular, s).color(palette.textMuted);
 
         // An inspector: a panel on the surface layer, sections between hairlines, fields in two columns
         text(rule("Inspector"), t.sm, t.regular, s)

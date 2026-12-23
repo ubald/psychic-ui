@@ -42,6 +42,64 @@ TEST_CASE("A child added again to its parent moves among its siblings", "[div][c
     CHECK(b->parent() == parent.get());
 }
 
+namespace {
+    /**
+     * Takes a sibling out of their parent with it when it leaves, as a SidebarItem does with its nested items
+     */
+    class Leader: public Div {
+    public:
+        std::shared_ptr<Div> follower{std::make_shared<Div>()};
+
+    protected:
+        void removed() override {
+            if (Div *container = follower->parent()) {
+                container->remove(*follower);
+            }
+            Div::removed();
+        }
+    };
+}
+
+TEST_CASE("A child whose sibling leaves with it moves within its parent", "[div][children]") {
+    auto  parent = std::make_shared<Div>();
+    auto &first  = parent->add<Div>();
+    auto  leader = std::make_shared<Leader>();
+    parent->add(leader);
+    parent->add(leader->follower);
+    auto &last = parent->add<Div>();
+
+    SECTION("last") {
+        parent->add(leader);
+        REQUIRE(parent->childCount() == 3);
+        CHECK(parent->childIndex(&first) == 0);
+        CHECK(parent->childIndex(&last) == 1);
+        CHECK(parent->childIndex(leader) == 2);
+    }
+
+    SECTION("at an index among those that stay") {
+        parent->add(2, leader);
+        REQUIRE(parent->childCount() == 3);
+        CHECK(parent->childIndex(&last) == 1);
+        CHECK(parent->childIndex(leader) == 2);
+    }
+
+    SECTION("past the end of those that stay: it goes back where it was") {
+        CHECK_THROWS_AS(parent->add(3, leader), std::out_of_range);
+        REQUIRE(parent->childCount() == 3);
+        CHECK(leader->parent() == parent.get());
+        CHECK(parent->childIndex(&first) == 0);
+        CHECK(parent->childIndex(leader) == 1);
+        CHECK(parent->childIndex(&last) == 2);
+    }
+
+    SECTION("past the end from the start: nothing moves") {
+        CHECK_THROWS_AS(parent->add(4, leader), std::out_of_range);
+        REQUIRE(parent->childCount() == 4);
+        CHECK(parent->childIndex(leader) == 1);
+        CHECK(parent->childIndex(leader->follower) == 2);
+    }
+}
+
 // M12: Div and Observer were polymorphic without a virtual destructor; only make_shared<Concrete> kept deleting
 // through a base pointer safe
 TEST_CASE("M12: Div has a virtual destructor", "[div]") {

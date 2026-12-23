@@ -15,7 +15,8 @@ namespace psychic_ui {
      * @class TreeRow
      *
      * A tree node's row, as the sidebar's: an `.indent` a step per level, the `.disclosure` chevron (its column kept
-     * on leaves, so that icons line up across levels), the node's `.icon`, its `.label` and `.trailing` text
+     * on leaves, so that icons line up across levels), the node's `.icon` (or what `leading()` holds), its text
+     * (`.text`: the `.label` and, under it, the `.secondary` text) and `.trailing` text
      */
     class TreeRow : public SelectableRow {
     public:
@@ -29,16 +30,24 @@ namespace psychic_ui {
          */
         TreeNode &node() const { return *_node; }
 
+        /**
+         * The `.leading` part, after the icon, made when first needed: for a view of the app's to lead the row in
+         * place of a registered icon (give the node no icon then)
+         */
+        Div &leading();
+
     protected:
         friend class TreeNode;
 
         TreeNode *_node; // Our parent, which made us
 
-        // Children: our child list owns them
+        // Descendants: our child lists own them; the leading part is made when first needed
         Div   *_indent{nullptr};
         Icon  *_disclosure{nullptr};
         Icon  *_icon{nullptr};
+        Div   *_leading{nullptr};
         Label *_label{nullptr};
+        Label *_secondary{nullptr};
         Label *_trailing{nullptr};
     };
 
@@ -97,6 +106,15 @@ namespace psychic_ui {
         }
 
         /**
+         * Smaller muted text under the label; "" for none
+         */
+        template<class Self>
+        Self &secondary(this Self &self, const std::string &secondary) {
+            static_cast<TreeNode &>(self).updateSecondary(secondary);
+            return self;
+        }
+
+        /**
          * Small muted text at the end of the row (a count); "" for none
          */
         template<class Self>
@@ -133,6 +151,7 @@ namespace psychic_ui {
 
         void updateLabel(const std::string &label);
         void updateIcon(std::string_view icon);
+        void updateSecondary(const std::string &secondary);
         void updateTrailing(const std::string &trailing);
         void updateExpanded(bool expanded);
 
