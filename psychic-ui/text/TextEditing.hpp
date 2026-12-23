@@ -75,9 +75,16 @@ namespace psychic_ui {
         std::string utf8() const;
 
         /**
-         * Replace the text, the caret at its start
+         * Replace the text, the caret at its start; the text it has already changes nothing, the selection stays
          */
         Edit setText(const icu::UnicodeString &text);
+
+        /**
+         * Replace the text with what was made of it (upper-cased, filtered, formatted), the caret staying where one
+         * types: before the same following text (whatever its case), else at the same index, clamped to the text and
+         * to a grapheme's start. The text it has already changes nothing, the selection stays.
+         */
+        Edit reviseText(const icu::UnicodeString &text);
 
         unsigned int anchor() const { return _anchor; }
         unsigned int caret() const { return _caret; }
