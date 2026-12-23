@@ -33,11 +33,15 @@ namespace psychic_ui {
         // region Animations
 
         bool TweenAnimation::advance(const std::chrono::nanoseconds now) {
-            const bool running = tween.advance(now);
+            if (const auto div = owner.lock(); div && div->window() != _scheduledIn) {
+                finish(); // Nothing shows it here any more: it doesn't keep this window awake
+                return false;
+            }
+            tween.advance(now);
             if (update) {
                 update(tween.value());
             }
-            return running;
+            return tween.running(); // `update` may have ended it
         }
 
         void TweenAnimation::finish() {
@@ -58,6 +62,7 @@ namespace psychic_ui {
             }
             if (animation->tween.running() || animation->tween.value() != target) {
                 animation->tween.retarget(target, timing, window->animationClock());
+                animation->owner = owner->weak_from_this();
                 window->startAnimation(animation);
             }
         }
@@ -422,6 +427,10 @@ namespace psychic_ui {
                 // The tween ends (or jumps) as the window advances it: the class goes with it
                 _layoutSlide->offset->update = [weak = weak_from_this()](const Channels &) {
                     if (const auto div = weak.lock()) {
+                        // The last layout skipped it: it isn't displayed, or something around it isn't
+                        if (const Window *w = div->window(); w && div->_layoutSlide->pass != w->_slidePass) {
+                            div->_layoutSlide->offset->tween.jump(Channels{});
+                        }
                         div->updateSlidingClass();
                     }
                 };
@@ -440,7 +449,11 @@ namespace psychic_ui {
                 const float fromX = slide.x + paintedX + walk.paintedX - x - walk.offsetX;
                 const float fromY = slide.y + paintedY + walk.paintedY - y - walk.offsetY;
                 if (std::abs(fromX - paintedX) > 0.01f || std::abs(fromY - paintedY) > 0.01f) {
-                    tween.jump(Channels{fromX, fromY});
+                    if (walk.timing->keepsVelocity()) {
+                        tween.shift(Channels{fromX - paintedX, fromY - paintedY}); // It turns at the speed it has
+                    } else {
+                        tween.jump(Channels{fromX, fromY});
+                    }
                     detail::startTween(this, slide.offset, Channels{}, *walk.timing);
                 }
             }

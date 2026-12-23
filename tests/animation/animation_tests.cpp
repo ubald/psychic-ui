@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -308,6 +309,43 @@ TEST_CASE("Div::animate calls back each frame and ends with its div", "[animatio
     scene.window->updateAnimations(150ms);
     CHECK(seen.size() == 1);
     CHECK_FALSE(scene.window->animating());
+}
+
+TEST_CASE("Animated and Div::animate go to their end once their div has left the window", "[animation][animated][animate]") {
+    Scene scene;
+    const auto         other = std::make_shared<MotionWindow>();
+    const auto         keep = scene.box->shared_from_this();
+    std::vector<float> seen{};
+    Animated<float>    value{scene.box, 0.0f, Timing{100ms, Ease::Linear}};
+    scene.window->updateAnimations(0ms);
+    value.to(10.0f);
+    scene.box->animate(0.0f, 1.0f, Timing{100ms, Ease::Linear}, [&seen](float t) { seen.push_back(t); });
+    scene.window->updateAnimations(20ms);
+    REQUIRE(seen.back() == Approx(0.2f));
+
+    // Removed and added back between two frames (rows sorted): they go on
+    scene.window->appContainer().remove(*scene.box);
+    scene.window->appContainer().add(keep);
+    scene.window->updateAnimations(50ms);
+    CHECK(value.value() == Approx(5.0f));
+    CHECK(seen.back() == Approx(0.5f));
+
+    SECTION("Removed") {
+        scene.window->appContainer().remove(*scene.box);
+    }
+    SECTION("Moved to another window") {
+        other->appContainer().add(keep);
+    }
+    const std::size_t calls = seen.size();
+    CHECK(seen.back() == Approx(0.5f)); // Not called while it is being removed
+    scene.window->updateAnimations(60ms);
+    CHECK(value.value() == 10.0f);
+    CHECK_FALSE(value.animating());
+    CHECK(seen.size() == calls + 1);
+    CHECK(seen.back() == 1.0f);
+    CHECK_FALSE(scene.window->animating());
+    scene.window->updateAnimations(70ms);
+    CHECK(seen.size() == calls + 1);
 }
 
 // endregion

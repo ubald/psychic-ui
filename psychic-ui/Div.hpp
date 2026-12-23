@@ -336,7 +336,9 @@ namespace psychic_ui {
         /**
          * Move a number from `from` to `target` with a timing, calling `update` with each value (in
          * `Window::updateAnimations`, once per frame, the last time with `target`). Fire and forget: it ends with this
-         * div, or when it gets there. At once when the div isn't in a window or the window reduces motion.
+         * div, or when it gets there. At once when the div isn't in a window or the window reduces motion; when the
+         * div leaves the window on the way, `update` gets `target` in that window's next `updateAnimations`, and
+         * nothing after (it goes on if the div is back by then: rows sorted).
          *
          *     div.animate(0.0f, 1.0f, Timing{150ms, Ease::Out}, [this](float t) { _reveal = t; });
          */
@@ -389,11 +391,11 @@ namespace psychic_ui {
         /**
          * Where it is painted from where its layout puts it, as it slides there: a layout transition, its parent's
          * `layoutTransition` (FLIP). After a layout that moved it in the window, scrolling aside, it is painted from
-         * where it was (from where it was painted, when it was sliding already) and the offset goes to 0 with that
-         * timing; Yoga runs once. Composed with its `translateX`/`translateY`, painting only (hit testing finds it at
-         * its layout place). Nothing slides on its first layout in that container (an added child appears in place,
-         * and so does one shown again), on a window resize, with new rules (a theme, a density, a skin set) or with
-         * reduced motion. Its size doesn't animate.
+         * where it was (from where it was painted, when it was sliding already, at the speed it had if the timing is a
+         * spring) and the offset goes to 0 with that timing; Yoga runs once. Composed with its
+         * `translateX`/`translateY`, painting only (hit testing finds it at its layout place). Nothing slides on its
+         * first layout in that container (an added child appears in place, and so does one shown again), on a window
+         * resize, with new rules (a theme, a density, a skin set) or with reduced motion. Its size doesn't animate.
          */
         float layoutOffsetX() const;
         float layoutOffsetY() const;

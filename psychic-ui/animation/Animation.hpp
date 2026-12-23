@@ -35,19 +35,23 @@ namespace psychic_ui {
          */
         virtual void finish() = 0;
 
+    protected:
+        Window *_scheduledIn{nullptr}; // The window ticking it
+
     private:
         friend class Window;
-        Window *_scheduledIn{nullptr}; // The window ticking it
     };
 
     namespace detail {
         /**
-         * A tween the window ticks, for `Animated` and `Div::animate`
+         * A tween the window ticks, for `Animated`, `Div::animate` and the layout transitions. It goes to its end at
+         * once when its owner has left that window.
          */
         class TweenAnimation : public Animation {
         public:
             Tween                      tween{};
             std::function<void(const Channels &)> update{}; // Called with each new value
+            std::weak_ptr<Div>         owner{};  // The div it was started for
 
             bool advance(std::chrono::nanoseconds now) override;
             void finish() override;
@@ -71,8 +75,9 @@ namespace psychic_ui {
      *     float y = _offset.value();   // In draw()
      *
      * Its owner's window advances it every frame (`Window::updateAnimations`) and draws while it moves. It jumps when
-     * its owner isn't in a window, or the window reduces motion. It ends with its owner, the window only holds it
-     * weakly.
+     * its owner isn't in a window, or the window reduces motion; when its owner leaves the window on the way, it goes to
+     * its target with that window's next `updateAnimations` (it goes on if its owner is back by then). It ends with its
+     * owner, the window only holds it weakly.
      */
     template<Interpolable T>
     class Animated {
