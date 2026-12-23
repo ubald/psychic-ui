@@ -373,15 +373,15 @@ namespace psychic_ui {
         const float scale = _pinchScale > 0 ? pinch.scale / _pinchScale : 1.0f;
         _pinchScale       = pinch.scale;
         #endif
-        const float panX = _mouseX - _pinchX;
-        const float panY = _mouseY - _pinchY;
+        const float panX = _scale.toLogical(_mouseX - _pinchX);
+        const float panY = _scale.toLogical(_mouseY - _pinchY);
         _pinchX          = _mouseX;
         _pinchY          = _mouseY;
         if (scale > 0) {
             // Around the mouse
             _window->handleZoom({
-                .x = _mouseX, .y = _mouseY, .scale = scale, .panX = panX, .panY = panY, .source = InputMode::Pointer,
-                .modifiers = mapMods(SDL_GetModState())
+                .x = _scale.toLogical(_mouseX), .y = _scale.toLogical(_mouseY), .scale = scale, .panX = panX, .panY = panY,
+                .source = InputMode::Pointer, .modifiers = mapMods(SDL_GetModState())
             });
         }
     }
@@ -424,11 +424,11 @@ namespace psychic_ui {
             return;
         }
         _penButtons = down ? (_penButtons | bit) : (_penButtons & ~bit);
-        _mouseX     = _scale.toLogical(x);
-        _mouseY     = _scale.toLogical(y);
+        _mouseX     = x;
+        _mouseY     = y;
         _window->handleMouseButtonChange({
-            .x = _mouseX, .y = _mouseY, .button = button, .down = down, .modifiers = mapMods(SDL_GetModState()),
-            .source = InputMode::Pen
+            .x = _scale.toLogical(_mouseX), .y = _scale.toLogical(_mouseY), .button = button, .down = down,
+            .modifiers = mapMods(SDL_GetModState()), .source = InputMode::Pen
         });
     }
 
@@ -543,8 +543,8 @@ namespace psychic_ui {
                 }
                 // A real mouse moved: back to the pointer density
                 _window->handleInputModeChange(InputMode::Pointer);
-                _mouseX = _scale.toLogical(event.motion.x);
-                _mouseY = _scale.toLogical(event.motion.y);
+                _mouseX = event.motion.x;
+                _mouseY = event.motion.y;
 
                 if (_dragging) {
                     float mouseX = 0;
@@ -557,7 +557,9 @@ namespace psychic_ui {
                     );
                 }
 
-                _window->handleMouseMove({.x = _mouseX, .y = _mouseY, .modifiers = mapMods(SDL_GetModState())}, false);
+                _window->handleMouseMove({
+                    .x = _scale.toLogical(_mouseX), .y = _scale.toLogical(_mouseY), .modifiers = mapMods(SDL_GetModState())
+                }, false);
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -568,12 +570,12 @@ namespace psychic_ui {
                 }
                 _window->handleInputModeChange(InputMode::Pointer);
                 const bool down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-                _mouseX = _scale.toLogical(event.button.x);
-                _mouseY = _scale.toLogical(event.button.y);
+                _mouseX = event.button.x;
+                _mouseY = event.button.y;
                 // SDL counts the clicks with the system's double click time and distance
                 _window->handleMouseButtonChange({
-                    .x = _mouseX, .y = _mouseY, .button = button, .down = down, .modifiers = mapMods(SDL_GetModState()),
-                    .clickCount = event.button.clicks
+                    .x = _scale.toLogical(_mouseX), .y = _scale.toLogical(_mouseY), .button = button, .down = down,
+                    .modifiers = mapMods(SDL_GetModState()), .clickCount = event.button.clicks
                 });
                 break;
             }
@@ -644,10 +646,11 @@ namespace psychic_ui {
 
             case SDL_EVENT_PEN_MOTION:
                 _window->handleInputModeChange(InputMode::Pen);
-                _mouseX = _scale.toLogical(event.pmotion.x);
-                _mouseY = _scale.toLogical(event.pmotion.y);
+                _mouseX = event.pmotion.x;
+                _mouseY = event.pmotion.y;
                 _window->handleMouseMove({
-                    .x = _mouseX, .y = _mouseY, .modifiers = mapMods(SDL_GetModState()), .source = InputMode::Pen
+                    .x = _scale.toLogical(_mouseX), .y = _scale.toLogical(_mouseY), .modifiers = mapMods(SDL_GetModState()),
+                    .source = InputMode::Pen
                 }, false);
                 break;
 

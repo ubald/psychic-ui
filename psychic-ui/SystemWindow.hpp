@@ -142,6 +142,10 @@ namespace psychic_ui {
 
         int    _stencilBits{8};
         int    _samples{0};
+        /**
+         * Where the mouse last was, in the platform's window units: the display scale can change while it's still, so
+         * the adapters convert it to logical units each time they use it
+         */
         float  _mouseX{0};
         float  _mouseY{0};
         int    _x{0};

@@ -384,6 +384,48 @@ TEST_CASE("SDL3: pinch events zoom around the pointer", "[backend][sdl3][zoom]")
     CHECK(zooms[1].panY == 0);
 }
 
+TEST_CASE("SDL3: after a scale change, a pinch zooms around a still mouse where it is", "[backend][sdl3][scale][zoom]") {
+    SDL3Fixture sdl;
+    auto &div = sdl.window->appContainer().add<Div>();
+    div.width(100.0f).height(100.0f);
+    sdl.layout();
+
+    std::vector<ZoomEvent> zooms{};
+    div.onZoom([&](const ZoomEvent &event) { zooms.push_back(event); });
+
+    auto pinch = [&](SDL_EventType type, float scale) {
+        auto event           = sdl.event(type);
+        event.pinch.scale    = scale;
+        event.pinch.windowID = SDL_GetWindowID(sdl.sdlWindow);
+        sdl.adapter->handleEvent(event);
+    };
+    sdl.mouse(SDL_EVENT_MOUSE_MOTION, 80.0f, 60.0f, 0);
+    pinch(SDL_EVENT_PINCH_BEGIN, 0.0f);
+
+    // As on X11, where window units are pixels: a pinch event has no position of its own
+    sdl.adapter->scale = WindowScale::fromDisplay(1.0f, 2.0f);
+    sdl.adapter->handleEvent(sdl.event(SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED));
+    sdl.layout();
+    pinch(SDL_EVENT_PINCH_UPDATE, 1.2f);
+    REQUIRE(zooms.size() == 1);
+    CHECK(zooms[0].windowX == 40);
+    CHECK(zooms[0].windowY == 30);
+    CHECK(zooms[0].panX == 0);
+    CHECK(zooms[0].panY == 0);
+
+    // The scale changing isn't the mouse moving; the mouse moving still pans
+    sdl.adapter->scale = WindowScale{};
+    sdl.adapter->handleEvent(sdl.event(SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED));
+    sdl.layout();
+    sdl.mouse(SDL_EVENT_MOUSE_MOTION, 84.0f, 58.0f, 0);
+    pinch(SDL_EVENT_PINCH_UPDATE, 1.3f);
+    REQUIRE(zooms.size() == 2);
+    CHECK(zooms[1].windowX == 84);
+    CHECK(zooms[1].windowY == 58);
+    CHECK(zooms[1].panX == 4);
+    CHECK(zooms[1].panY == -2);
+}
+
 TEST_CASE("SDL3: a pinch that names no window goes to the one under the mouse", "[backend][sdl3][zoom]") {
     SDL3Fixture sdl;
     auto        pinch = sdl.event(SDL_EVENT_PINCH_UPDATE);
