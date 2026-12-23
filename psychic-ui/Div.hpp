@@ -426,6 +426,12 @@ namespace psychic_ui {
         }
 
         /**
+         * Whether a div around this one is disabled, hidden or not displayed: whatever its own state, it then isn't
+         * pressed, clicked or dragged and doesn't take the focus. How it looks doesn't change.
+         */
+        bool inert() const;
+
+        /**
          * Held down by a mouse button while enabled (`:pressed` in stylesheets), whatever a subclass adds to `active()`
          */
         bool pressed() const;
@@ -979,6 +985,12 @@ namespace psychic_ui {
         std::vector<std::shared_ptr<Div>> childrenTopmostFirst() const;
 
         /**
+         * Release, without a click, what is still pressed in a div disabled or hidden since: its drag ends
+         * @param event In the parent's content coordinates
+         */
+        void releaseInert(const MouseEvent &event);
+
+        /**
          * Invalidate the style of the first and last children, whose :first-child/:last-child state
          * changes when children are added or removed
          */
@@ -1002,6 +1014,12 @@ namespace psychic_ui {
          * Called when `enabled(bool)` changes the enabled state
          */
         virtual void enabledChanged() {}
+
+        /**
+         * Called as the window lists the divs Tab stops at, before it reads this one's children: a container with
+         * a single one of them in the Tab order (a RowGroup) checks here that it can still take the focus
+         */
+        virtual void updateTabStops() {}
 
         // endregion
 

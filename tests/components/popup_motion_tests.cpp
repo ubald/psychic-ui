@@ -374,6 +374,106 @@ TEST_CASE("Hovering back onto a submenu's row while it leaves brings it back", "
     CHECK(fixture.inOverlay() == 2);
 }
 
+TEST_CASE("A submenu closed from the keyboard reopens while it leaves", "[popup-motion][menu][keyboard]") {
+    Motions fixture{};
+    int     chosen = 0;
+    Menu   &menu   = fixture.window->openMenu(
+        {
+            Menu::item("Recent", {Menu::item("A", [&]() { chosen = 1; }), Menu::item("B", []() {})}),
+            Menu::item("Export", {Menu::item("C", [&]() { chosen = 2; })}),
+        },
+        fixture.first
+    );
+    fixture.frame(0ms);
+    fixture.frame(motion.medium);
+    const auto key = [&](const Key k) { fixture.window->handleKeyPress(k, Mod{}); };
+
+    key(Key::DOWN);
+    key(Key::RIGHT);
+    fixture.frame(2 * motion.medium);
+    fixture.frame(3 * motion.medium);
+    const Menu *sub = menu.submenu();
+    REQUIRE(sub != nullptr);
+    REQUIRE(fixture.window->focusedDiv() == sub);
+
+    const auto t = std::chrono::nanoseconds{3 * motion.medium} + motion.fast / 2;
+    // Closed by itself, not by its menu, then halfway through its exit
+    const auto leave = [&](const Key k) {
+        key(k);
+        CHECK(menu.submenu() == nullptr);
+        CHECK(fixture.window->focusedDiv() == &menu);
+        fixture.frame(t);
+        REQUIRE(sub->exiting());
+        REQUIRE(fixture.inOverlay() == 2);
+    };
+    // The same one is back, for good
+    const auto back = [&]() {
+        CHECK(menu.submenu() == sub);
+        CHECK(sub->isOpen());
+        fixture.frame(t); // Its transitions head back from here
+        fixture.frame(t + motion.medium);
+        CHECK(opacityOf(*sub) == 1.0f);
+        CHECK(fixture.inOverlay() == 2);
+    };
+
+    SECTION("Left, then Right") {
+        leave(Key::LEFT);
+        key(Key::RIGHT);
+        back();
+        CHECK(fixture.window->focusedDiv() == sub);
+        key(Key::ENTER);
+        CHECK(chosen == 1);
+    }
+
+    SECTION("Escape, then Right") {
+        leave(Key::ESCAPE);
+        key(Key::RIGHT);
+        back();
+        CHECK(fixture.window->focusedDiv() == sub);
+        key(Key::ENTER);
+        CHECK(chosen == 1);
+    }
+
+    SECTION("Left, then the mouse onto its row") {
+        leave(Key::LEFT);
+        fixture.hover(*menu.rows()[0]);
+        back();
+        CHECK(fixture.window->focusedDiv() == &menu); // Hovering leaves the focus
+    }
+
+    SECTION("Left, then another row's submenu") {
+        leave(Key::LEFT);
+        key(Key::DOWN);
+        key(Key::RIGHT);
+        const Menu *other = menu.submenu();
+        REQUIRE(other != nullptr);
+        CHECK(other != sub);
+        CHECK(sub->exiting()); // Still on its way out
+        CHECK(fixture.window->focusedDiv() == other);
+        fixture.frame(t + motion.medium);
+        CHECK(fixture.inOverlay() == 2); // The first one is gone
+        CHECK(menu.submenu() == other);
+        key(Key::ENTER);
+        CHECK(chosen == 2);
+    }
+}
+
+TEST_CASE("A submenu's row lets go of its highlight while the submenu leaves", "[popup-motion][menu]") {
+    Motions     fixture{};
+    const Menu &menu = fixture.window->openMenu({Menu::item("Recent", {Menu::item("A", []() {})})}, fixture.first);
+    fixture.frame(0ms);
+    fixture.frame(motion.medium);
+    fixture.hover(*menu.rows()[0]);
+    fixture.frame(2 * motion.medium);
+    fixture.frame(3 * motion.medium);
+    REQUIRE(menu.submenu() != nullptr);
+
+    fixture.window->handleKeyPress(Key::ESCAPE, Mod{});
+    REQUIRE(fixture.inOverlay() == 2);
+    fixture.moveTo(790, 590); // Off the menu
+    CHECK(menu.highlighted() == -1);
+}
+
 TEST_CASE("The tooltip of the same div comes back while it fades out", "[popup-motion][tooltip]") {
     Motions fixture{};
     fixture.first.tooltip("First");

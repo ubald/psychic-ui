@@ -107,12 +107,13 @@ namespace psychic_ui {
 
         /**
          * Pushes an event of `wakeEventType()`, which ends an `SDL_WaitEvent`: a host that waits for events
-         * draws when it gets one (the adapter ignores it)
+         * draws when it gets one (the adapter ignores it). It goes straight to the queue: SDL's event filter and
+         * event watches don't see it.
          */
         void wake() override;
 
         /**
-         * The event type `wake` pushes, registered with SDL on first use
+         * The event type `wake` pushes, registered with SDL on first use (the first adapter's construction)
          */
         static Uint32 wakeEventType();
 
@@ -156,6 +157,11 @@ namespace psychic_ui {
 
         SDL_Window    *_sdlWindow{nullptr};
         SDL_GLContext _glContext{nullptr};
+
+        /**
+         * The window's id, for `wake`: SDL only gives it out on the main thread
+         */
+        SDL_WindowID _windowID{0};
 
         /**
          * System cursors, indexed by `Cursor`

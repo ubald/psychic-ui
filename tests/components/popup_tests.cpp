@@ -492,6 +492,75 @@ TEST_CASE("Submenus open by hover, Right and Enter, and close by Left and Escape
     }
 }
 
+TEST_CASE("A disabled submenu doesn't open", "[popup][menu][keyboard]") {
+    Popups fixture{};
+    int  chosen = 0;
+    auto more = Menu::item("More", {Menu::item("Deep", [&]() { chosen = 1; })});
+
+    SECTION("hovered, then Right and Enter") {
+        more->enabled = false;
+        const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {}), more}, fixture.first);
+        fixture.layout();
+        fixture.hover(*menu.rows()[1]);
+        CHECK(menu.highlighted() == -1);
+        CHECK_FALSE(menu.rows()[1]->selected());
+        fixture.key(Key::RIGHT);
+        CHECK(menu.submenu() == nullptr);
+        fixture.key(Key::ENTER);
+        CHECK(chosen == 0);
+        CHECK(fixture.popupCount() == 1);
+    }
+
+    SECTION("disabled once highlighted") {
+        const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {}), more}, fixture.first);
+        fixture.layout();
+        fixture.key(Key::END);
+        REQUIRE(menu.highlighted() == 1);
+        menu.rows()[1]->enabled(false);
+        fixture.key(Key::RIGHT);
+        CHECK(menu.submenu() == nullptr);
+        CHECK(fixture.popupCount() == 1);
+    }
+}
+
+TEST_CASE("Hovering a disabled row closes another's submenu, and the arrows go on from it", "[popup][menu][keyboard]") {
+    Popups fixture{};
+    auto disabled = Menu::item("Disabled", []() {});
+    disabled->enabled = false;
+    const Menu &menu = fixture.window->openMenu(
+        {
+            Menu::item("One", []() {}),
+            Menu::item("More", {Menu::item("Deep", []() {})}),
+            disabled,
+            Menu::item("Four", []() {}),
+        }, fixture.first
+    );
+    fixture.layout();
+    fixture.hover(*menu.rows()[1]);
+    REQUIRE(menu.submenu() != nullptr);
+    fixture.hover(*menu.rows()[2]);
+    CHECK(menu.submenu() == nullptr);
+    CHECK(fixture.popupCount() == 1);
+    CHECK(menu.highlighted() == -1);
+    CHECK_FALSE(menu.rows()[1]->selected());
+
+    SECTION("down") {
+        fixture.key(Key::DOWN);
+        CHECK(menu.highlighted() == 3);
+    }
+
+    SECTION("up") {
+        fixture.key(Key::UP);
+        CHECK(menu.highlighted() == 1);
+    }
+
+    SECTION("from the first row once the mouse has left it") {
+        fixture.moveTo(790, 590);
+        fixture.key(Key::DOWN);
+        CHECK(menu.highlighted() == 0);
+    }
+}
+
 TEST_CASE("A submenu flips to the left at the window's right edge", "[popup][menu]") {
     Popups fixture{};
     fixture.bar.justify(Justify::End);
