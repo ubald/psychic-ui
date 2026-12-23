@@ -632,6 +632,126 @@ TEST_CASE("NumberStepper: disabled, it refuses input", "[components][inputs][ste
     CHECK(changes.empty());
 }
 
+// UB-84: the keys, the wheel, the buttons and leaving the field changed a read-only stepper
+TEST_CASE("NumberStepper: read-only, only code changes it", "[components][inputs][stepper]") {
+    Inputs fixture;
+    auto &stepper = fixture.column.add<NumberStepper>(1.75).range(0, 10).decimals(0).readOnly(true);
+    std::vector<double> changes{};
+    stepper.onChange([&](double value) { changes.push_back(value); });
+    std::vector<Key> bubbled{};
+    fixture.window->onKeyPress([&](Key key, Mod) { bubbled.push_back(key); });
+    fixture.layout();
+    const Div &minus = *part<Div>(stepper, "decrement");
+    const Div &plus  = *part<Div>(stepper, "increment");
+    CHECK_FALSE(minus.enabled());
+    CHECK_FALSE(plus.enabled());
+
+    fixture.tab();
+    REQUIRE(stepper.hasFocus()); // To select and copy its text
+    fixture.key(Key::UP);
+    fixture.key(Key::DOWN, Mod{.shift = true});
+    fixture.key(Key::ENTER);
+    fixture.key(Key::ESCAPE);
+    fixture.type("9");
+    CHECK(bubbled == std::vector<Key>{Key::ENTER, Key::ESCAPE}); // Of no use to it, as in any read-only field
+    fixture.click(plus);
+    fixture.click(minus);
+    CHECK(stepper.hasFocus());
+    stepper.stepBy(1); // A step is the user's, as when disabled
+    CHECK(stepper.value() == 1.75);
+    CHECK(stepper.text() == "2");
+    CHECK(changes.empty());
+
+    // From code, it changes
+    stepper.value(4);
+    CHECK(stepper.value() == 4);
+    CHECK(stepper.text() == "4");
+    CHECK(changes == std::vector<double>{4});
+    stepper.sync(6);
+    CHECK(stepper.value() == 6);
+    CHECK(stepper.text() == "6");
+    CHECK(changes == std::vector<double>{4});
+    CHECK_FALSE(minus.enabled());
+    CHECK_FALSE(plus.enabled());
+}
+
+TEST_CASE("NumberStepper: read-only, leaving it doesn't round its value to the decimals shown", "[components][inputs][stepper]") {
+    Inputs fixture;
+    auto &stepper = fixture.column.add<NumberStepper>(1.75).decimals(0).readOnly(true);
+    fixture.column.add<Switch>(); // Somewhere for Tab to go next
+    int changes = 0;
+    stepper.onChange([&] { ++changes; });
+    fixture.layout();
+    fixture.tab();
+    REQUIRE(stepper.hasFocus());
+    fixture.tab();
+    REQUIRE_FALSE(stepper.hasFocus());
+    CHECK(stepper.value() == 1.75);
+    CHECK(stepper.text() == "2");
+    CHECK(changes == 0);
+}
+
+TEST_CASE("NumberStepper: read-only, the wheel scrolls what is around it", "[components][inputs][stepper]") {
+    Inputs fixture;
+    auto &viewport = fixture.column.add<Div>().size(200, 60).overflow(Overflow::Scroll);
+    auto &stepper  = viewport.add<NumberStepper>(5).readOnly(true).shrink(0);
+    viewport.add<Div>().size(100, 400).shrink(0);
+    int scrolls = 0;
+    viewport.onScroll([&] { ++scrolls; });
+    fixture.layout();
+    fixture.window->requestFocus(&stepper, true);
+    REQUIRE(stepper.hasFocus());
+    const auto [x, y] = Inputs::center(stepper);
+    fixture.window->handleMouseScroll({.x = static_cast<float>(x), .y = static_cast<float>(y), .scrollY = -1});
+    fixture.layout();
+    CHECK(stepper.value() == 5);
+    CHECK(scrolls == 1);
+}
+
+TEST_CASE("NumberStepper: turning read-only on and off", "[components][inputs][stepper]") {
+    Inputs fixture;
+    auto &stepper = fixture.column.add<NumberStepper>(0).range(0, 2);
+    fixture.layout();
+    const Div &minus = *part<Div>(stepper, "decrement");
+    const Div &plus  = *part<Div>(stepper, "increment");
+    CHECK_FALSE(minus.enabled()); // At the minimum
+    CHECK(plus.enabled());
+
+    stepper.readOnly(true);
+    CHECK_FALSE(minus.enabled());
+    CHECK_FALSE(plus.enabled());
+    stepper.value(2);
+    stepper.readOnly(false); // At the maximum now
+    CHECK(minus.enabled());
+    CHECK_FALSE(plus.enabled());
+
+    fixture.tab();
+    REQUIRE(stepper.hasFocus());
+    fixture.key(Key::DOWN);
+    CHECK(stepper.value() == 1);
+    CHECK(minus.enabled());
+    CHECK(plus.enabled());
+
+    // What was being typed is given up, as it is when the stepper is disabled
+    stepper.text("");
+    fixture.type("2");
+    REQUIRE(stepper.takesEscape());
+    stepper.readOnly(true);
+    CHECK(stepper.text() == "1");
+    CHECK_FALSE(stepper.takesEscape());
+    CHECK(stepper.value() == 1);
+
+    // Enabled again, it is still read-only
+    stepper.enabled(false).enabled(true);
+    CHECK_FALSE(minus.enabled());
+    CHECK_FALSE(plus.enabled());
+
+    stepper.readOnly(false);
+    fixture.layout();
+    fixture.click(plus);
+    CHECK(stepper.value() == 2);
+}
+
 TEST_CASE("NumberStepper: decimal steps don't drift", "[components][inputs][stepper]") {
     Inputs fixture;
     auto &stepper = fixture.column.add<NumberStepper>().step(0.1);
