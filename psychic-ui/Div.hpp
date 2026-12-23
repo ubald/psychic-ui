@@ -7,6 +7,7 @@
 #include <utility>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <unordered_set>
@@ -166,7 +167,8 @@ namespace psychic_ui {
         /**
          * Add an existing child at index (in document order), at most childCount(): std::out_of_range past it,
          * std::invalid_argument for no child. A child that has a parent leaves it first (this one too: the index is
-         * then among the other children), as the DOM moves a node.
+         * then among the other children), as the DOM moves a node. What leaves along with it (a SidebarItem's nested
+         * items) isn't among them: past the end of what stays, the child goes back where it was before the throw.
          * @return The child
          */
         template<class T>
@@ -184,8 +186,9 @@ namespace psychic_ui {
         template<class T>
         requires std::derived_from<T, Div>
         T &add(std::shared_ptr<T> child) {
-            const unsigned int index = child && child->parent() == this ? childCount() - 1 : childCount();
-            return add(index, std::move(child));
+            T &ref = *child;
+            insertChild(std::nullopt, std::move(child));
+            return ref;
         }
 
         /**
@@ -973,8 +976,9 @@ namespace psychic_ui {
 
         /**
          * Insert a child in both the children and the Yoga node, then parent it (which styles it)
+         * @param index Where, as `add(index, child)` takes it; last without one
          */
-        void insertChild(unsigned int index, std::shared_ptr<Div> child);
+        void insertChild(std::optional<unsigned int> index, std::shared_ptr<Div> child);
 
         // region Implementation of the chainable setters
 
