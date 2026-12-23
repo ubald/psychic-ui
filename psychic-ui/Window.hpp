@@ -714,7 +714,7 @@ namespace psychic_ui {
         /**
          * A key or a character from the system window. Escape closes the topmost popup and Tab moves the focus
          * first; otherwise it bubbles up the focus path, deepest first, until a handler returns true (it used it),
-         * not past the topmost popup that traps the focus: up to the window's own handlers, which also get it when
+         * not past an open popup that traps the focus: up to the window's own handlers, which also get it when
          * nothing has the focus, so that the app's shortcuts work wherever the focus is.
          * @return Whether something used it
          */
