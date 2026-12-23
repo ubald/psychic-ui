@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include "psychic-ui/psychic-ui.hpp"
 #include "psychic-ui/Component.hpp"
 #include "psychic-ui/Skin.hpp"
@@ -46,8 +47,9 @@ namespace psychic_ui {
      *
      * A number with − and + on either side: the buttons, Up and Down (Shift for ten steps), and the mouse wheel
      * while it has the focus step it; typing a number and pressing Enter (or leaving the field) sets it, Escape
-     * gives the typed text up. The value stays within `min()` and `max()`, and what is typed or stepped is rounded
-     * to the decimals shown; a button at its bound is disabled. There is no press-and-hold repeat (no timer yet):
+     * gives the typed text up; a text that wasn't edited leaves the value as it is. The value stays within `min()`
+     * and `max()`, and what is typed or stepped is rounded to the decimals shown, within the bounds they can show
+     * (at most 1 for a maximum of 1.75 without decimals); a button at its bound is disabled. There is no press-and-hold repeat (no timer yet):
      * holding Up or Down repeats instead. Read-only (`readOnly(true)`), only `value(v)`, `sync(v)` and the range
      * change it, and both buttons are disabled; its text can still be selected and copied. Its skin shows the
      * buttons (`.decrement`, `.increment`) and the text (`.value`), and says which button a press is on.
@@ -173,8 +175,18 @@ namespace psychic_ui {
         double scale() const;
 
         /**
+         * The first and last values of the range that the decimals can show, or the range itself when there is none
+         */
+        std::pair<double, double> shownBounds() const;
+
+        /**
+         * This value rounded to the decimals shown, within `shownBounds()`
+         */
+        double toShown(double value) const;
+
+        /**
          * Set the value from what was typed, rounded to the decimals shown, or show the value again if it isn't a
-         * number
+         * number; does nothing when the text is the value shown, not edited or put back
          */
         void commit();
 

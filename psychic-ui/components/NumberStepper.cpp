@@ -5,6 +5,7 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -100,15 +101,35 @@ namespace psychic_ui {
         return std::pow(10.0, _decimals >= 0 ? _decimals : decimalsOf(_step));
     }
 
+    std::pair<double, double> NumberStepper::shownBounds() const {
+        // A bound the decimals show stays itself, whatever its binary fraction (0.29 * 100 is a little less than 29)
+        constexpr double tolerance = 1e-6;
+        const double     scale     = this->scale();
+        const double     min       = std::max(std::ceil(_min * scale - tolerance) / scale, _min);
+        const double     max       = std::min(std::floor(_max * scale + tolerance) / scale, _max);
+        return min <= max ? std::pair{min, max} : std::pair{_min, _max};
+    }
+
+    double NumberStepper::toShown(const double value) const {
+        const double scale    = this->scale();
+        const auto [min, max] = shownBounds();
+        return std::clamp(std::round(value * scale) / scale, min, max);
+    }
+
     void NumberStepper::stepBy(const int count) {
         if (!editable()) {
             return;
         }
+        // From the value shown, which may be rounded
+        const std::string shown = valueString();
+        double            from  = _value;
+        std::from_chars(shown.data(), shown.data() + shown.size(), from);
         // Rounded to the decimals shown, so that steps of 0.1 don't drift; a step they can't show (0.5 with no
         // decimals) would round back to where it started, so it is one of their units at least
-        const double scale = this->scale();
-        const double step  = std::max(_step, 1.0 / scale);
-        updateValue(std::round((_value + count * step) * scale) / scale);
+        const double step = std::max(_step, 1.0 / scale());
+        const double next = toShown(from + count * step);
+        // A value past the bounds that can be shown (set by code) doesn't go down with a step up, nor up with one down
+        updateValue((next - _value) * count < 0 ? _value : next);
     }
 
     std::string NumberStepper::valueString() const {
@@ -126,10 +147,10 @@ namespace psychic_ui {
     }
 
     void NumberStepper::commit() {
-        if (!editable()) {
+        std::string typed = text();
+        if (!editable() || typed == valueString()) {
             return; // Nothing was typed: the value stays, even one with more decimals than are shown
         }
-        std::string typed = text();
         // A typographic minus, as the field may show it, is a minus
         for (std::size_t at = typed.find("−"); at != std::string::npos; at = typed.find("−")) {
             typed.replace(at, 3, "-");
@@ -152,9 +173,7 @@ namespace psychic_ui {
             refresh();
             return;
         }
-        // The value is what the field shows
-        const double scale = this->scale();
-        updateValue(std::round(value * scale) / scale);
+        updateValue(toShown(value)); // The value is what the field shows
     }
 
     void NumberStepper::refresh() {
@@ -165,7 +184,8 @@ namespace psychic_ui {
             apply(_editing.select(end, end));
         }
         if (_skin) {
-            _skin->setBounds(editable() && _value > _min, editable() && _value < _max);
+            const auto [min, max] = shownBounds();
+            _skin->setBounds(editable() && _value > min, editable() && _value < max);
         }
     }
 
