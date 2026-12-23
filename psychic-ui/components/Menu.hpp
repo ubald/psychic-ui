@@ -199,7 +199,8 @@ namespace psychic_ui {
         int highlighted() const { return _highlighted; }
 
         /**
-         * Highlight a row (-1 for none). With `openSubmenu`, a submenu row opens its submenu, as hovering does.
+         * Highlight a row (-1 for none, as a disabled row does, though the arrows go on from it). With `openSubmenu`,
+         * a submenu row opens its submenu, as hovering does.
          */
         void highlight(int index, bool openSubmenu = false);
 
@@ -233,6 +234,7 @@ namespace psychic_ui {
         std::vector<MenuButton *> _rows{};      // Children: our child list owns them
         std::vector<MenuItem *>   _rowItems{};  // Each row's item, from `_items`
         int                       _highlighted{-1};
+        int                       _moveFrom{-1}; // Where the arrows go on from: the highlighted row, or a disabled one hovered
         std::weak_ptr<Menu>       _submenu{};
         int                       _submenuRow{-1};
         std::weak_ptr<Menu>       _closedSubmenu{};     // The last one closed, while it fades out

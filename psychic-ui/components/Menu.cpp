@@ -60,7 +60,7 @@ namespace psychic_ui {
             row.onMouseExit(
                 [this, index]() {
                     // A submenu's row stays highlighted while its submenu is open
-                    if (_highlighted == index && !submenu()) {
+                    if (_moveFrom == index && !submenu()) {
                         highlight(-1);
                     }
                 }
@@ -103,14 +103,16 @@ namespace psychic_ui {
         if (index < -1 || std::cmp_greater_equal(index, _rows.size())) {
             return;
         }
-        _highlighted = index;
+        // A disabled row isn't highlighted, but the arrows go on from it
+        _moveFrom    = index;
+        _highlighted = index >= 0 && _rows[index]->enabled() ? index : -1;
         for (std::size_t i = 0; i < _rows.size(); ++i) {
-            _rows[i]->selected(std::cmp_equal(i, index));
+            _rows[i]->selected(std::cmp_equal(i, _highlighted));
         }
         if (!openSubmenu) {
             return;
         }
-        if (index >= 0 && _rows[index]->enabled() && dynamic_cast<const SubMenuItem *>(_rows[index]->menuItem())) {
+        if (_highlighted >= 0 && dynamic_cast<const SubMenuItem *>(_rows[index]->menuItem())) {
             this->openSubmenu(index, false);
         } else {
             closeSubmenu();
@@ -122,7 +124,7 @@ namespace psychic_ui {
         if (count == 0) {
             return;
         }
-        int index = _highlighted;
+        int index = _moveFrom;
         for (int tries = 0; tries < count; ++tries) {
             if (index < 0) {
                 index = step > 0 ? 0 : count - 1;
@@ -139,7 +141,7 @@ namespace psychic_ui {
     void Menu::openSubmenu(const int index, const bool focus) {
         auto *row = _rows[index];
         const auto *sub = dynamic_cast<const SubMenuItem *>(row->menuItem());
-        if (!sub) {
+        if (!sub || !row->enabled()) {
             return;
         }
         Window *w = window();
@@ -270,11 +272,11 @@ namespace psychic_ui {
                 move(-1);
                 return true;
             case Key::HOME:
-                _highlighted = -1;
+                _moveFrom = -1;
                 move(1);
                 return true;
             case Key::END:
-                _highlighted = -1;
+                _moveFrom = -1;
                 move(-1);
                 return true;
             case Key::RIGHT:
