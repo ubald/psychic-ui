@@ -87,25 +87,28 @@ No preset but `windows` sets a generator, so it stays CMake's default (Make), no
 - Windows builds with clang-cl (for Skia and everything else; MSVC's `cl` is not a goal) from Visual Studio's Build
   Tools 2026 with the "Desktop development with C++" workload and "C++ Clang tools for Windows" (they bring CMake,
   Ninja, vcpkg and the Windows SDK), plus Python 3 (`winget install Python.Python.3.13`; the `python.exe` in
-  `WindowsApps` is the Store's stub). From a Developer prompt (`vcvars64.bat`, which sets `VCPKG_ROOT` and
-  `VCINSTALLDIR`): `cmake --preset windows`, `cmake --build --preset windows`, `ctest --preset windows`. The `windows`
-  preset (only offered on a Windows host) is `debug` with Ninja, `clang-cl` for C and C++, vcpkg's toolchain file and
-  its community triplet `x64-windows-static-md-release`: `vcpkg.json` (with a pinned `builtin-baseline`; other platforms
-  never read it) brings ICU and HarfBuzz as static libraries, release builds only, installed into
-  `<build dir>/vcpkg_installed` on the first configure, so executables need no DLLs beside them (ICU's data, linked in,
-  adds about 30 MB to each). So every target links the release dynamic runtime (`CMAKE_MSVC_RUNTIME_LIBRARY`
-  `MultiThreadedDLL`, in Debug too) and Skia gets `/MD` in its `extra_cflags`: Skia's gn sets no runtime and clang-cl's
-  default is the static one, and an object built against another runtime than its neighbours' fails to link (LNK2038).
-  Skia's gn gets no `cc`/`cxx` there but `clang_win` (the LLVM root holding `bin/clang-cl.exe`) and, from the Developer
-  prompt's environment when it is set, `win_vc`, `win_toolchain_version`, `win_sdk` and `win_sdk_version`
-  (`VCINSTALLDIR`, `VCToolsVersion`, `WindowsSdkDir`, `WindowsSDKVersion`; else gn finds Visual Studio with vswhere and
-  takes the highest versions), so Skia compiles against the same STL and SDK as CMake, and no `extra_ldflags`; its
-  libraries are `skia.lib` and so on, fonts come from DirectWrite (`SkFontMgr_New_DirectWrite`), no FreeType or
-  Fontconfig. The library is static only (`PSYCHIC_UI_SHARED`, below). A project that embeds psychic-ui on Windows lists
-  `icu` and `harfbuzz` in its own `vcpkg.json` (vcpkg only reads the top-level manifest) and uses the release dynamic
-  runtime and a release-only triplet (`x64-windows-static-md-release`: a triplet that builds debug libraries too links
-  `/MDd` ICU and HarfBuzz in Debug next to `/MD` Skia, LNK2038). CLion: a Visual Studio toolchain on the Build Tools,
-  architecture `amd64`, and the `windows` preset enabled in CMake's profiles. CI doesn't build Windows.
+  `WindowsApps` is the Store's stub). `tools/windows/setup.ps1` installs both with winget, the Build Tools with the
+  components `.vsconfig` lists (`-WhatIf` only says what it would install; `-Doxygen` and `-Node`, for Prettier, add
+  those); a component the build comes to need goes in `.vsconfig`. From a Developer prompt (`vcvars64.bat`, which sets
+  `VCPKG_ROOT` and `VCINSTALLDIR`): `cmake --preset windows`, `cmake --build --preset windows`,
+  `ctest --preset windows`. The `windows` preset (only offered on a Windows host) is `debug` with Ninja, `clang-cl` for
+  C and C++, vcpkg's toolchain file and its community triplet `x64-windows-static-md-release`: `vcpkg.json` (with a
+  pinned `builtin-baseline`; other platforms never read it) brings ICU and HarfBuzz as static libraries, release builds
+  only, installed into `<build dir>/vcpkg_installed` on the first configure, so executables need no DLLs beside them
+  (ICU's data, linked in, adds about 30 MB to each). So every target links the release dynamic runtime
+  (`CMAKE_MSVC_RUNTIME_LIBRARY` `MultiThreadedDLL`, in Debug too) and Skia gets `/MD` in its `extra_cflags`: Skia's gn
+  sets no runtime and clang-cl's default is the static one, and an object built against another runtime than its
+  neighbours' fails to link (LNK2038). Skia's gn gets no `cc`/`cxx` there but `clang_win` (the LLVM root holding
+  `bin/clang-cl.exe`) and, from the Developer prompt's environment when it is set, `win_vc`, `win_toolchain_version`,
+  `win_sdk` and `win_sdk_version` (`VCINSTALLDIR`, `VCToolsVersion`, `WindowsSdkDir`, `WindowsSDKVersion`; else gn finds
+  Visual Studio with vswhere and takes the highest versions), so Skia compiles against the same STL and SDK as CMake,
+  and no `extra_ldflags`; its libraries are `skia.lib` and so on, fonts come from DirectWrite
+  (`SkFontMgr_New_DirectWrite`), no FreeType or Fontconfig. The library is static only (`PSYCHIC_UI_SHARED`, below). A
+  project that embeds psychic-ui on Windows lists `icu` and `harfbuzz` in its own `vcpkg.json` (vcpkg only reads the
+  top-level manifest) and uses the release dynamic runtime and a release-only triplet (`x64-windows-static-md-release`:
+  a triplet that builds debug libraries too links `/MDd` ICU and HarfBuzz in Debug next to `/MD` Skia, LNK2038). CLion:
+  a Visual Studio toolchain on the Build Tools, architecture `amd64`, and the `windows` preset enabled in CMake's
+  profiles. CI doesn't build Windows.
 - Non-Debug shared builds strip the library after linking; use the `debug` preset when debugging.
 - `make doc` generates Doxygen docs when Doxygen is installed; the `doc` target only exists when psychic-ui is the
   top-level project. It writes `docs/html/`, which git ignores: the API reference isn't committed,

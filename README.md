@@ -230,8 +230,9 @@ cmake --build --preset debug -j"$(nproc)"
 - **Linux**: Skia uses the system's ICU, HarfBuzz, FreeType and Fontconfig. SDL3 and GLFW are used when installed and
   downloaded otherwise. A Nix flake provides a ready dev shell (`nix develop`, or direnv), but nothing requires it.
 - **macOS**: the same, with ICU and HarfBuzz from Homebrew.
-- **Windows**: clang-cl from Visual Studio's Build Tools, with ICU and HarfBuzz from vcpkg. From a Developer prompt:
-  `cmake --preset windows`, `cmake --build --preset windows`, `ctest --preset windows`.
+- **Windows**: clang-cl from Visual Studio's Build Tools, with ICU and HarfBuzz from vcpkg.
+  `powershell -ExecutionPolicy Bypass -File tools\windows\setup.ps1` installs the tools with winget. From a Developer
+  prompt: `cmake --preset windows`, `cmake --build --preset windows`, `ctest --preset windows`.
 - `-DPSYCHIC_UI_SKIA_DIR=<dir>` links an already built Skia instead of building one (for instance another build
   directory's `extlib/skia/build`).
 
