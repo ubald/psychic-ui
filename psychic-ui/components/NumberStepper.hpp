@@ -49,10 +49,11 @@ namespace psychic_ui {
      * while it has the focus step it; typing a number and pressing Enter (or leaving the field) sets it, Escape
      * gives the typed text up; a text that wasn't edited leaves the value as it is. The value stays within `min()`
      * and `max()`, and what is typed or stepped is rounded to the decimals shown, within the bounds they can show
-     * (at most 1 for a maximum of 1.75 without decimals); a button at its bound is disabled. There is no press-and-hold repeat (no timer yet):
-     * holding Up or Down repeats instead. Read-only (`readOnly(true)`), only `value(v)`, `sync(v)` and the range
-     * change it, and both buttons are disabled; its text can still be selected and copied. Its skin shows the
-     * buttons (`.decrement`, `.increment`) and the text (`.value`), and says which button a press is on.
+     * (at most 1 for a maximum of 1.75 without decimals); a button at its bound is disabled. There is no
+     * press-and-hold repeat (no timer yet): holding Up or Down repeats instead. Read-only (`readOnly(true)`), only
+     * `value(v)`, `sync(v)` and the range change it, and both buttons are disabled; its text can still be selected
+     * and copied. Its skin shows the buttons (`.decrement`, `.increment`) and the text (`.value`), and says which
+     * button a press is on.
      */
     class NumberStepper : public TextField<NumberStepperSkin> {
     public:
