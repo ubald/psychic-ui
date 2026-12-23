@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -22,9 +23,6 @@
 namespace psychic_ui {
 
     namespace {
-        // Past any line's edge, for the line edge moves
-        constexpr float far = 1.0e9f;
-
         using Create = icu::BreakIterator *(*)(const icu::Locale &, UErrorCode &);
 
         /**
@@ -174,13 +172,15 @@ namespace psychic_ui {
                 return forward ? length() : 0;
 
             case Unit::LineEdge: {
-                const SkRect       caret = geometry.caretRect(_caret);
-                const unsigned int edge  = geometry.indexAt(forward ? far : -far, caret.centerY());
-                if (forward && edge > _caret && geometry.caretRect(edge).fTop != caret.fTop) {
-                    // A wrapped line's end is the next line's start: stop before the space it wrapped at
-                    return previousGrapheme(edge);
+                // The first or last index on the caret's line, not what is at its left or right: right-to-left text
+                // starts at the right. Carets only go down as their index grows.
+                const float top = geometry.caretRect(_caret).fTop;
+                if (!forward) {
+                    return *std::ranges::partition_point(std::views::iota(0u, _caret), [&](unsigned int index) { return geometry.caretRect(index).fTop < top; });
                 }
-                return edge;
+                const unsigned int next = *std::ranges::partition_point(std::views::iota(_caret, length() + 1), [&](unsigned int index) { return geometry.caretRect(index).fTop <= top; });
+                // Before what ends the line: its line return, or the space it wrapped at
+                return next > length() ? length() : previousGrapheme(next);
             }
 
             case Unit::Line: {
@@ -325,8 +325,14 @@ namespace psychic_ui {
                 return key == Key::X ? insert(icu::UnicodeString{}) : Edit::None;
             }
 
-            case Key::V:
-                return command ? insert(icu::UnicodeString::fromUTF8(clipboard.clipboardText())) : Edit::None;
+            case Key::V: {
+                if (!command) {
+                    return Edit::None;
+                }
+                // Nothing to paste (an empty clipboard, or one without text): inserting it would erase the selection
+                const std::string pasted = clipboard.clipboardText();
+                return pasted.empty() ? Edit::None : insert(icu::UnicodeString::fromUTF8(pasted));
+            }
 
             case Key::HOME:
             case Key::END:

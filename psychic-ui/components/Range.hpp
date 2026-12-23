@@ -77,6 +77,11 @@ namespace psychic_ui {
             PSYCHIC_UI_EVENT(onDragEnd, dragEnded)
 
         protected:
+            /**
+             * Move the value by this many steps, as the arrows do
+             */
+            virtual void stepBy(int steps) = 0;
+
             ScopedSlot _onMouseMove{}; // On the window, only while dragging
 
             /**
@@ -146,9 +151,14 @@ namespace psychic_ui {
 
         T step() const;
 
+        /**
+         * How far an arrow moves a linear range (ten times that with Shift): an integer one by at least 1, and a
+         * floating point one by a hundredth of the range until this is set. A logarithmic range always moves by a
+         * hundredth of its track.
+         */
         template<class Self>
         Self &step(this Self &self, T step) {
-            static_cast<Range &>(self)._step = step;
+            static_cast<Range &>(self).updateStep(step);
             return self;
         }
 
@@ -201,14 +211,18 @@ namespace psychic_ui {
         T         _min{0};
         T         _max{1};
         T         _step{0};
+        bool      _stepSet{false}; // By `step(s)`: the default doesn't follow the range's size
         T         _value{0};
         std::function<std::string(T)> _format{};
         void checkRange();
         void updateRange(T min, T max);
         void updateMin(T min);
         void updateMax(T max);
+        void updateStep(T step);
         void updateValue(T value, bool emit = true);
         void updateFormat(std::function<std::string(T)> format);
+        void stepBy(int steps) override;
+        T valueForLinearPercentage(float percent) const;
         float getPercentageFor(T value) const;
         float getLinearPercentageFor(T value) const;
         float nearestValidValue(T value, T interval) const;
@@ -305,6 +319,30 @@ namespace psychic_ui {
     }
 
     template<class T>
+    void Range<T>::updateStep(const T step) {
+        _step    = step;
+        _stepSet = true;
+    }
+
+    template<class T>
+    void Range<T>::stepBy(const int steps) {
+        // In double and clamped before the conversion, so that an unsigned value doesn't wrap around
+        const auto movedBy = [this](const double distance) {
+            return static_cast<T>(std::clamp(static_cast<double>(_value) + distance, static_cast<double>(_min), static_cast<double>(_max)));
+        };
+        if (_mode == RangeMode::Linear && (std::is_integral_v<T> || (_stepSet && _step > 0))) {
+            const double step = std::is_integral_v<T> ? std::max(static_cast<double>(_step), 1.0) : static_cast<double>(_step);
+            updateValue(movedBy(steps * step));
+            return;
+        }
+        T value = valueForLinearPercentage(std::clamp(getLinearPercentage() + (static_cast<float>(steps) * 0.01f), 0.0f, 1.0f));
+        if (std::is_integral_v<T> && value == _value) { // Rounded back to where it was
+            value = movedBy(steps < 0 ? -1.0 : 1.0);
+        }
+        updateValue(value);
+    }
+
+    template<class T>
     T Range<T>::value() const {
         return _value;
     }
@@ -338,6 +376,11 @@ namespace psychic_ui {
 
     template<class T>
     void Range<T>::setLinearPercentage(const float percent) {
+        updateValue(valueForLinearPercentage(percent));
+    }
+
+    template<class T>
+    T Range<T>::valueForLinearPercentage(const float percent) const {
         float fraction = percent;
         switch (_mode) {
             case RangeMode::Logarithmic:
@@ -351,7 +394,7 @@ namespace psychic_ui {
         }
         // In double, so a Range<double> keeps its precision
         const double value = (fraction * (static_cast<double>(_max) - static_cast<double>(_min))) + static_cast<double>(_min);
-        updateValue(static_cast<T>(std::is_floating_point_v<T> ? value : std::round(value)));
+        return static_cast<T>(std::is_floating_point_v<T> ? value : std::round(value));
     }
 
     template<class T>
