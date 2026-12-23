@@ -393,32 +393,33 @@ lives in `namespace psychic_ui`.
   init, one SDL window and GL context per `Window`, the loop. There is no application interface; embedding hosts have no
   application object. A system window detaches from its `Window` in its destructor, with its context still current.
 - **Frames and idling**: nothing redraws by itself. A window says what it needs: `needsFrame()` (a frame was asked for
-  with `requestFrame()` — the first one, a resize, a visibility change, `Div::scrollTo`, or app code whose `draw` reads
-  something that changed without input —, tasks posted and not run yet, dirty styles, rules changed since it last
-  applied them (`StyleManager::invalidated` asks every window sharing the manager for a frame), a dirty Yoga root, a new
-  window size, or `animating()`: tweens, transitions or a fling), `nextFrameTime()` (the soonest timer on the
-  `gestureTime()` clock: a tooltip's delay, its warm time, a toast's timeout, a long press; "now" for one that starts
-  counting with the next frame) and `untilNextFrame(now)` (zero, the time to that timer, or nullopt: only input can
-  change anything). `requestFrame()` may come from another thread: the first one after a frame calls
-  `SystemWindow::wake()`, which queues an SDL user event (`SDL3SystemWindow::wakeEventType()`; with `SDL_PeepEvents`, as
-  `SDL_PushEvent` would run the host's event watches on that thread) or posts GLFW's empty event. `requestFrame` holds a
-  lock around `wake()` that a system window detaching waits for, so `wake()` only signals the loop: it never calls the
-  window or waits for the UI thread. `post(task)` (from any thread, the other call allowed off the UI thread; the UI
-  stays single-threaded) queues a `std::function<void()>` under a mutex and calls `requestFrame()`; `runPosted()`, first
-  in `drawAll`, runs the queue in posting order outside the lock (a task posted meanwhile waits for the next frame; when
-  one throws, the rest of its batch goes back to the front of the queue and the exception propagates). `needsFrame()`
-  reads the queue's own flag, since the layout clears the request after `runPosted` and a post in between would
-  otherwise go unseen. A hidden window (`windowVisible()` false, after `setWindowVisible(false)` or `close()`; not when
-  minimized) doesn't draw, so it doesn't run its posts until it draws again: producers posting to one should stop or
-  coalesce. A task must not capture a `shared_ptr` to the window (the queue would keep it alive: a cycle), but a
-  `weak_ptr` or a raw pointer whose lifetime the caller guarantees. Tasks still queued when the window is destroyed are
-  destroyed without running: stop posting before destroying the window. `SDL3Application::run` draws a window after any
-  event for it and while `untilNextFrame` is zero, and otherwise sleeps in `SDL_WaitEvent`, or `SDL_WaitEventTimeout`
-  until the soonest timer of the visible windows (rounded up to a millisecond); live resizes still draw from the event
-  watch, and the system theme change marks every window. GLFW owns no loop: `example/glfw-host` shows a host waiting
-  with `glfwWaitEvents`/`glfwWaitEventsTimeout` from `untilNextFrame`. Toasts don't count the time since the last update
-  when the mouse is over the stack now or was then, since frames stop while nothing changes and the mouse leaving brings
-  the next one. There is no caret blink (nothing else needs frames).
+  with `requestFrame()` — the first one, a resize, a visibility change, `Div::scrollTo`, `reducedMotion(true)` ending
+  what moves, or app code whose `draw` reads something that changed without input —, tasks posted and not run yet, dirty
+  styles, rules changed since it last applied them (`StyleManager::invalidated` asks every window sharing the manager
+  for a frame), a dirty Yoga root, a new window size, or `animating()`: tweens, transitions or a fling),
+  `nextFrameTime()` (the soonest timer on the `gestureTime()` clock: a tooltip's delay, its warm time, a toast's
+  timeout, a long press; "now" for one that starts counting with the next frame) and `untilNextFrame(now)` (zero, the
+  time to that timer, or nullopt: only input can change anything). `requestFrame()` may come from another thread: the
+  first one after a frame calls `SystemWindow::wake()`, which queues an SDL user event
+  (`SDL3SystemWindow::wakeEventType()`; with `SDL_PeepEvents`, as `SDL_PushEvent` would run the host's event watches on
+  that thread) or posts GLFW's empty event. `requestFrame` holds a lock around `wake()` that a system window detaching
+  waits for, so `wake()` only signals the loop: it never calls the window or waits for the UI thread. `post(task)` (from
+  any thread, the other call allowed off the UI thread; the UI stays single-threaded) queues a `std::function<void()>`
+  under a mutex and calls `requestFrame()`; `runPosted()`, first in `drawAll`, runs the queue in posting order outside
+  the lock (a task posted meanwhile waits for the next frame; when one throws, the rest of its batch goes back to the
+  front of the queue and the exception propagates). `needsFrame()` reads the queue's own flag, since the layout clears
+  the request after `runPosted` and a post in between would otherwise go unseen. A hidden window (`windowVisible()`
+  false, after `setWindowVisible(false)` or `close()`; not when minimized) doesn't draw, so it doesn't run its posts
+  until it draws again: producers posting to one should stop or coalesce. A task must not capture a `shared_ptr` to the
+  window (the queue would keep it alive: a cycle), but a `weak_ptr` or a raw pointer whose lifetime the caller
+  guarantees. Tasks still queued when the window is destroyed are destroyed without running: stop posting before
+  destroying the window. `SDL3Application::run` draws a window after any event for it and while `untilNextFrame` is
+  zero, and otherwise sleeps in `SDL_WaitEvent`, or `SDL_WaitEventTimeout` until the soonest timer of the visible
+  windows (rounded up to a millisecond); live resizes still draw from the event watch, and the system theme change marks
+  every window. GLFW owns no loop: `example/glfw-host` shows a host waiting with
+  `glfwWaitEvents`/`glfwWaitEventsTimeout` from `untilNextFrame`. Toasts don't count the time since the last update when
+  the mouse is over the stack now or was then, since frames stop while nothing changes and the mouse leaving brings the
+  next one. There is no caret blink (nothing else needs frames).
 - **Animation** (`psychic-ui/animation/`): a `Timing` is a duration along an `Ease` (a cubic Bézier, CSS's:
   `Ease::Linear`, `Standard` (CSS's `ease`), `In`, `Out`, `InOut`, or
   `Ease{.x1 = ..., .y1 = ..., .x2 = ..., .y2 = ...}`), a `Spring` (`stiffness`, `damping`, `mass`; `Spring::Gentle`

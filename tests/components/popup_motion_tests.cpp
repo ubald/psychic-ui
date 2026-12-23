@@ -572,4 +572,58 @@ TEST_CASE("With reduced motion, popups and toasts open and close at once", "[pop
     CHECK(fixture.inOverlay() == 1);
 }
 
+TEST_CASE("Turning on reduced motion between frames wakes the window, so that what leaves goes", "[popup-motion][reduced-motion][frames]") {
+    Motions    fixture{};
+    const auto t = std::chrono::nanoseconds{motion.medium};
+    // One frame at `time`, once: `Motions::frame` lays out twice
+    const auto once = [&](const std::chrono::nanoseconds time) {
+        fixture.window->updatePopups(time);
+        fixture.window->updateAnimations(time);
+        fixture.window->updateStylesAndLayout();
+    };
+    // Midway out, reduce motion while the loop waits: one frame removes it, then the window idles
+    const auto reduce = [&](const Div &leaving) {
+        fixture.frame(t);
+        fixture.frame(t + motion.fast / 2);
+        REQUIRE(leaving.exiting());
+        REQUIRE(leaving.parent() != nullptr);
+        fixture.systemWindow.wakes = 0;
+        fixture.window->reducedMotion(true);
+        CHECK(fixture.systemWindow.wakes == 1);
+        CHECK(fixture.window->untilNextFrame(t + motion.fast / 2) == 0ns);
+        once(t + motion.fast / 2);
+        CHECK_FALSE(leaving.exiting());
+        CHECK(leaving.parent() == nullptr);
+        CHECK(fixture.window->untilNextFrame(t + motion.fast / 2) == std::nullopt);
+        CHECK(fixture.systemWindow.wakes == 1);
+    };
+
+    SECTION("A menu") {
+        Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, fixture.first);
+        const auto keep = menu.shared_from_this();
+        fixture.frame(0ms);
+        fixture.frame(t);
+        menu.close();
+        reduce(menu);
+    }
+
+    SECTION("A dialog") {
+        auto &dialog = fixture.window->overlay().open<Dialog>("Rename");
+        const auto keep = dialog.shared_from_this();
+        fixture.frame(0ms);
+        fixture.frame(t);
+        dialog.close();
+        reduce(dialog);
+    }
+
+    SECTION("A toast") {
+        Toast &toast = fixture.window->toast({.title = "Saved", .timeout = 0s});
+        const auto keep = toast.shared_from_this();
+        fixture.frame(0ms);
+        fixture.frame(t);
+        toast.dismiss();
+        reduce(toast);
+    }
+}
+
 // endregion
