@@ -59,6 +59,7 @@ namespace psychic_ui {
         _rulesByTag.clear();
         _otherRules.clear();
         _universal = nullptr;
+        ++_clearedGeneration;
         invalidate();
     }
 

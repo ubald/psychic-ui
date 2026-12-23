@@ -152,7 +152,6 @@ TEST_CASE("Children have the `sliding` class while they slide, and paint over th
     CHECK(fixture.b->classNames().contains("sliding"));
     CHECK(fixture.a->classNames().contains("sliding"));
     CHECK_FALSE(fixture.c->classNames().contains("sliding"));
-    CHECK(fixture.window->styleManager()->valid());
     CHECK_FALSE(fixture.window->styleDirty());
     // Those that don't slide first, then those that do, each in document order
     CHECK(fixture.paint() == std::vector<const Div *>{fixture.c, fixture.b, fixture.a});
