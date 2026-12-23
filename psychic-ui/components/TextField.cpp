@@ -61,9 +61,10 @@ namespace psychic_ui {
         );
         focused.subscribe(
             [this] {
-                if (Window *window = this->window(); window && editable()) {
-                    window->startTextInput();
-                }
+                // Focused again while it is on (a press on the field), ask again: the on-screen keyboard may have been
+                // dismissed
+                _textInput = false;
+                updateTextInput();
                 show();
                 revealCaret();
             }
@@ -71,9 +72,7 @@ namespace psychic_ui {
         blurred.subscribe(
             [this] {
                 _onMouseMove.disconnect();
-                if (Window *window = this->window(); window && editable()) {
-                    window->stopTextInput();
-                }
+                updateTextInput();
                 show();
             }
         );
@@ -96,9 +95,7 @@ namespace psychic_ui {
     void TextFieldBase::updateReadOnly(const bool readOnly) {
         if (_editing.readOnly() != readOnly) {
             _editing.setReadOnly(readOnly);
-            if (Window *window = this->window(); window && hasFocus() && _enabled) {
-                readOnly ? window->stopTextInput() : window->startTextInput();
-            }
+            updateTextInput();
             show();
             readOnlyChanged();
         }
@@ -212,8 +209,21 @@ namespace psychic_ui {
         );
     }
 
+    void TextFieldBase::updateTextInput() {
+        Window    *window = this->window();
+        const bool on     = window && _focused && editable();
+        if (on == _textInput) {
+            return;
+        }
+        _textInput = on;
+        if (window) {
+            on ? window->startTextInput() : window->stopTextInput();
+        }
+    }
+
     void TextFieldBase::enabledChanged() {
         Div::enabledChanged();
+        updateTextInput();
         if (!_enabled) {
             _onMouseMove.disconnect();
         }

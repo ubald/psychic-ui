@@ -77,6 +77,7 @@ namespace psychic_ui {
 
         TextEditing _editing{};
         bool        _revealCaret{false}; // Until the next layout: an edit changed the text, the view isn't laid out yet
+        bool        _textInput{false};   // Whether we started the window's text input and haven't stopped it yet
         ScopedSlot  _onMouseMove{};      // On the window, only while selecting with the mouse
 
         /**
@@ -132,6 +133,13 @@ namespace psychic_ui {
          * Scroll the view to the caret and tell the window where it is
          */
         void revealCaret();
+
+        /**
+         * Start or stop the window's text input when that changed: it is on while the field has the focus, can be typed
+         * into and is in a window. The only place that does; call it after any of these changes (a field leaving its
+         * window is blurred first, while it still has it).
+         */
+        void updateTextInput();
 
         void updateText(const std::string &text);
         void updateReadOnly(bool readOnly);
