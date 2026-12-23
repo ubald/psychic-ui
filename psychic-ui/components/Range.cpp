@@ -15,16 +15,15 @@ namespace psychic_ui::internal {
             if (!_enabled || modifiers.ctrl || modifiers.alt || modifiers.super) {
                 return false;
             }
-            const float step  = modifiers.shift ? 0.1f : 0.01f;
-            const float value = getLinearPercentage();
+            const int steps = modifiers.shift ? 10 : 1;
             switch (key) {
                 case Key::RIGHT:
                 case Key::UP:
-                    setLinearPercentage(std::clamp(value + step, 0.0f, 1.0f));
+                    stepBy(steps);
                     return true;
                 case Key::LEFT:
                 case Key::DOWN:
-                    setLinearPercentage(std::clamp(value - step, 0.0f, 1.0f));
+                    stepBy(-steps);
                     return true;
                 case Key::HOME:
                     setLinearPercentage(0.0f);
