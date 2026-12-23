@@ -90,6 +90,7 @@ namespace psychic_ui {
                 readOnly ? window->stopTextInput() : window->startTextInput();
             }
             show();
+            readOnlyChanged();
         }
     }
 
