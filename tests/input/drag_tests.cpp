@@ -1118,3 +1118,433 @@ TEST_CASE("a source that ignores the mouse mid-drag goes on dragging", "[drag][m
 }
 
 // endregion
+
+// region Several devices at once
+
+namespace {
+    /**
+     * The mouse, a pen and a finger in the `Dragging` window, each telling its input mode first as the backends do.
+     * Counts what the divs get beside the drag's signals.
+     */
+    struct Devices {
+        Dragging                  drag{};
+        std::chrono::milliseconds time{1000};
+        int                       presses{0};
+        int                       clicks{0};
+        int                       contextRequests{0};
+
+        Devices() {
+            for (Div *div: {drag.item0, drag.item1, drag.warm, drag.cold}) {
+                div->onMousePress([this] { ++presses; })
+                    .onClick([this] { ++clicks; })
+                    .onContextMenuRequest([this] { ++contextRequests; });
+            }
+        }
+
+        void button(InputMode device, float x, float y, MouseButton button, bool down) {
+            drag.window->handleInputModeChange(device);
+            drag.window->handleMouseButtonChange({.x = x, .y = y, .button = button, .down = down, .source = device});
+        }
+
+        void press(InputMode device, float x, float y, MouseButton which = MouseButton::LEFT) {
+            time += 20ms;
+            if (device == InputMode::Touch) {
+                drag.window->handleTouchPress(x, y, time);
+            } else {
+                button(device, x, y, which, true);
+            }
+        }
+
+        void move(InputMode device, float x, float y) {
+            time += 20ms;
+            if (device == InputMode::Touch) {
+                drag.window->handleTouchMove(x, y, time);
+            } else {
+                drag.window->handleInputModeChange(device);
+                drag.window->handleMouseMove({.x = x, .y = y, .source = device}, false);
+            }
+        }
+
+        void release(InputMode device, float x, float y, MouseButton which = MouseButton::LEFT) {
+            time += 20ms;
+            if (device == InputMode::Touch) {
+                drag.window->handleTouchRelease(x, y, time);
+            } else {
+                button(device, x, y, which, false);
+            }
+        }
+
+        /**
+         * Holds what is down long enough for a finger's long press
+         */
+        void hold() {
+            time += 600ms;
+            drag.window->updateGestures(time);
+        }
+
+        /**
+         * Drags from there, past the threshold or by a long press, over the warm target
+         */
+        void dragOverWarm(InputMode device, float x = 50, float y = 20) {
+            press(device, x, y);
+            if (device == InputMode::Touch) {
+                hold();
+            }
+            move(device, x + 10, y);
+            REQUIRE(active(device));
+            move(device, 220, 30);
+            REQUIRE(Dragging::has(*drag.warm, "drag-over"));
+            forget();
+        }
+
+        /**
+         * Forgets what was logged and counted
+         */
+        void forget() {
+            drag.log.clear();
+            presses = clicks = contextRequests = 0;
+        }
+
+        [[nodiscard]] bool active() const {
+            return drag.window->dragAndDrop().active();
+        }
+
+        [[nodiscard]] bool active(InputMode device) const {
+            return active() && drag.window->dragAndDrop().inputMode() == device;
+        }
+
+        /**
+         * Whether the divs got no press, click or context menu request
+         */
+        [[nodiscard]] bool untouched() const {
+            return presses == 0 && clicks == 0 && contextRequests == 0;
+        }
+
+        /**
+         * Whether that device, with nothing held, clicks and drags as ever
+         */
+        void checkOrdinary(InputMode device) {
+            CAPTURE(device);
+            time += 1s; // Not a double tap
+            forget();
+            press(device, 50, 60);
+            release(device, 50, 60);
+            CHECK(clicks == 1);
+            CHECK(drag.log.empty());
+            time += 1s;
+            dragOverWarm(device);
+            release(device, 220, 30);
+            CHECK(drag.log == Log{"warm move", "warm drop", "item0 end accepted"});
+            CHECK_FALSE(active());
+            CHECK(clicks == 0);
+        }
+    };
+
+    struct Pair {
+        InputMode holder;
+        InputMode other;
+    };
+}
+
+TEST_CASE("another device's moves leave a drag alone", "[drag][devices]") {
+    const auto [holder, other] = GENERATE(
+        Pair{InputMode::Touch, InputMode::Pointer}, Pair{InputMode::Touch, InputMode::Pen},
+        Pair{InputMode::Pointer, InputMode::Pen}, Pair{InputMode::Pen, InputMode::Pointer}
+    );
+    CAPTURE(holder, other);
+    Devices devices;
+    auto   &drag = devices.drag;
+    devices.dragOverWarm(holder);
+
+    devices.move(other, 450, 50);
+    devices.move(other, 460, 50);
+    CHECK(devices.active(holder));
+    CHECK(drag.log.empty());
+    CHECK(drag.window->dragAndDrop().windowX() == 220.0f);
+    CHECK(Dragging::has(*drag.warm, "drag-over"));
+    CHECK_FALSE(drag.cold->mouseOver());
+    CHECK(drag.sys.cursor == Cursor::Move);
+
+    devices.release(holder, 220, 30);
+    CHECK(drag.log == Log{"warm move", "warm drop", "item0 end accepted"});
+    CHECK(devices.untouched());
+
+    // Once it ends, they hover again
+    devices.move(other, 461, 50);
+    CHECK(drag.cold->mouseOver());
+    devices.checkOrdinary(holder);
+    devices.checkOrdinary(other);
+}
+
+TEST_CASE("another device's press cancels a drag and goes nowhere", "[drag][devices]") {
+    const auto [holder, other] = GENERATE(
+        Pair{InputMode::Touch, InputMode::Pointer}, Pair{InputMode::Touch, InputMode::Pen},
+        Pair{InputMode::Pointer, InputMode::Touch}, Pair{InputMode::Pen, InputMode::Touch},
+        Pair{InputMode::Pointer, InputMode::Pen}, Pair{InputMode::Pen, InputMode::Pointer}
+    );
+    const auto button    = GENERATE(MouseButton::LEFT, MouseButton::RIGHT);
+    const bool onRelease = GENERATE(false, true);
+    CAPTURE(holder, other, button, onRelease);
+    Devices devices;
+    auto   &drag = devices.drag;
+    drag.window->contextMenuOnRelease(onRelease);
+    devices.dragOverWarm(holder);
+
+    devices.press(other, 220, 30, button);
+    CHECK_FALSE(devices.active());
+    CHECK(drag.window->dragAndDrop().state() == DragAndDrop::State::Idle);
+    CHECK(drag.log == Log{"warm exit", "item0 end"});
+    CHECK_FALSE(Dragging::has(*drag.warm, "drag-over"));
+
+    SECTION("the press is released first") {
+        devices.release(other, 220, 30, button);
+        devices.move(holder, 230, 30);
+        devices.release(holder, 230, 30);
+    }
+
+    SECTION("the drag's device is released first") {
+        devices.move(holder, 230, 30);
+        devices.release(holder, 230, 30);
+        devices.release(other, 220, 30, button);
+    }
+
+    SECTION("the press is held, then released") {
+        devices.hold();
+        devices.move(other, 250, 30);
+        devices.release(other, 250, 30, button);
+        devices.release(holder, 220, 30);
+    }
+
+    SECTION("back over the source") {
+        devices.move(holder, 50, 20);
+        devices.release(holder, 50, 20);
+        devices.release(other, 50, 20, button);
+    }
+
+    CHECK_FALSE(devices.active());
+    CHECK(drag.log == Log{"warm exit", "item0 end"});
+    CHECK(devices.untouched());
+    devices.checkOrdinary(other);
+    devices.checkOrdinary(holder);
+}
+
+TEST_CASE("a finger cancelled after another device's press cancelled its drag does nothing more", "[drag][devices]") {
+    const auto other = GENERATE(InputMode::Pointer, InputMode::Pen);
+    CAPTURE(other);
+    Devices devices;
+    devices.dragOverWarm(InputMode::Touch);
+    devices.press(other, 220, 30);
+    devices.drag.window->handleTouchCancel(devices.time);
+    devices.release(other, 220, 30);
+    CHECK(devices.drag.log == Log{"warm exit", "item0 end"});
+    CHECK(devices.untouched());
+    devices.checkOrdinary(other);
+    devices.checkOrdinary(InputMode::Touch);
+}
+
+TEST_CASE("a finger whose drag was cancelled leaves the next device's drag alone", "[drag][devices]") {
+    const auto other = GENERATE(InputMode::Pointer, InputMode::Pen);
+    CAPTURE(other);
+    Devices devices;
+    auto   &drag = devices.drag;
+    devices.dragOverWarm(InputMode::Touch);
+    devices.press(other, 50, 60);
+    devices.release(other, 50, 60);
+    CHECK(devices.untouched());
+
+    // The finger is still down
+    devices.dragOverWarm(other, 50, 60);
+    CHECK(drag.window->dragAndDrop().source().get() == drag.item1);
+    SECTION("it moves and lifts") {
+        devices.move(InputMode::Touch, 450, 50);
+        devices.release(InputMode::Touch, 450, 50);
+    }
+    SECTION("it is cancelled") {
+        drag.window->handleTouchCancel(devices.time);
+    }
+    CHECK(devices.active(other));
+    CHECK(drag.log.empty());
+    devices.release(other, 220, 30);
+    CHECK(drag.log == Log{"warm move", "warm drop", "item1 end accepted"});
+    CHECK(devices.clicks == 0);
+}
+
+TEST_CASE("each device's swallowed press waits for its own release", "[drag][devices]") {
+    Devices devices;
+    auto   &drag = devices.drag;
+
+    SECTION("a tap while the mouse holds the press that cancelled the finger's drag") {
+        devices.dragOverWarm(InputMode::Touch);
+        devices.press(InputMode::Pointer, 220, 30);
+        devices.release(InputMode::Touch, 220, 30);
+        devices.time += 1s;
+        devices.press(InputMode::Touch, 50, 60);
+        devices.release(InputMode::Touch, 50, 60);
+        CHECK(devices.clicks == 1);
+        devices.release(InputMode::Pointer, 220, 30);
+        CHECK(devices.clicks == 1);
+    }
+
+    SECTION("the pen that cancelled the mouse's drag drags, the mouse's button still held") {
+        devices.dragOverWarm(InputMode::Pointer);
+        devices.press(InputMode::Pen, 50, 60);
+        devices.release(InputMode::Pen, 50, 60);
+        devices.dragOverWarm(InputMode::Pen, 50, 60);
+        SECTION("released during the drag") {
+            devices.release(InputMode::Pointer, 220, 30);
+            CHECK(devices.active(InputMode::Pen));
+            CHECK(drag.log.empty());
+            devices.release(InputMode::Pen, 220, 30);
+        }
+        SECTION("released after it") {
+            devices.release(InputMode::Pen, 220, 30);
+            devices.release(InputMode::Pointer, 220, 30);
+        }
+        CHECK(drag.log == Log{"warm move", "warm drop", "item1 end accepted"});
+        CHECK(devices.clicks == 0);
+    }
+
+    CHECK_FALSE(devices.active());
+    devices.checkOrdinary(InputMode::Pointer);
+    devices.checkOrdinary(InputMode::Pen);
+}
+
+TEST_CASE("only the device that armed a drag starts it", "[drag][devices]") {
+    const auto [holder, other] = GENERATE(
+        Pair{InputMode::Pointer, InputMode::Pen}, Pair{InputMode::Pen, InputMode::Pointer},
+        Pair{InputMode::Pointer, InputMode::Touch}, Pair{InputMode::Pen, InputMode::Touch}
+    );
+    CAPTURE(holder, other);
+    Devices devices;
+    auto   &drag = devices.drag;
+    devices.press(holder, 50, 20);
+    REQUIRE(drag.window->dragAndDrop().state() == DragAndDrop::State::Armed);
+    devices.forget();
+
+    SECTION("another device's move doesn't") {
+        if (other == InputMode::Touch) {
+            devices.press(other, 450, 50);
+        }
+        devices.move(other, 452, 50);
+        CHECK(drag.window->dragAndDrop().state() == DragAndDrop::State::Armed);
+        devices.move(holder, 60, 20);
+        CHECK(devices.active(holder));
+        CHECK(drag.log == Log{"item0 start"});
+        devices.release(holder, 60, 20);
+        devices.release(other, 452, 50);
+        CHECK(devices.untouched());
+    }
+
+    SECTION("another device's press disarms it, and is an ordinary one") {
+        devices.press(other, 450, 50);
+        devices.release(other, 450, 50);
+        CHECK(devices.clicks == 1);
+        CHECK(drag.window->dragAndDrop().state() == DragAndDrop::State::Idle);
+        devices.move(holder, 60, 20);
+        devices.release(holder, 60, 20);
+        CHECK(drag.log.empty());
+    }
+
+    SECTION("another device's drag takes over") {
+        devices.dragOverWarm(other, 50, 60);
+        CHECK(drag.window->dragAndDrop().source().get() == drag.item1);
+        devices.move(holder, 450, 50);
+        devices.release(holder, 50, 20); // Where it pressed: no click
+        CHECK(devices.active(other));
+        CHECK(drag.log.empty());
+        devices.release(other, 220, 30);
+        CHECK(drag.log == Log{"warm move", "warm drop", "item1 end accepted"});
+        CHECK(devices.untouched());
+    }
+
+    CHECK_FALSE(devices.active());
+    devices.checkOrdinary(holder);
+    devices.checkOrdinary(other);
+}
+
+TEST_CASE("a button held since before a finger's drag asks for no context menu", "[drag][devices]") {
+    Devices devices;
+    devices.drag.window->contextMenuOnRelease(true);
+    devices.press(InputMode::Pointer, 220, 30, MouseButton::RIGHT);
+    devices.dragOverWarm(InputMode::Touch);
+    devices.release(InputMode::Pointer, 220, 30, MouseButton::RIGHT);
+    CHECK(devices.active(InputMode::Touch));
+    CHECK(devices.untouched());
+    devices.release(InputMode::Touch, 220, 30);
+    CHECK(devices.drag.log == Log{"warm move", "warm drop", "item0 end accepted"});
+}
+
+TEST_CASE("a finger down before another device's drag does nothing until it lifts", "[drag][devices]") {
+    const auto holder  = GENERATE(InputMode::Pointer, InputMode::Pen);
+    const bool pressed = GENERATE(false, true); // Whether the finger already pressed something, or only landed
+    CAPTURE(holder, pressed);
+    Devices devices;
+    auto   &drag = devices.drag;
+    devices.press(InputMode::Touch, 450, 50);
+    if (pressed) {
+        devices.move(InputMode::Touch, 470, 50);
+    }
+    devices.move(holder, 50, 20);
+    devices.dragOverWarm(holder);
+    const bool hovered = drag.item0->mouseOver();
+
+    SECTION("it moves") {
+        devices.move(InputMode::Touch, 450, 80);
+        CHECK(devices.active(holder));
+        devices.release(InputMode::Touch, 450, 80);
+    }
+    SECTION("it is held") {
+        devices.hold();
+        CHECK(devices.active(holder));
+        devices.release(InputMode::Touch, 450, 50);
+    }
+    SECTION("it lifts") {
+        devices.release(InputMode::Touch, 450, 50);
+    }
+    CHECK(devices.active(holder));
+    CHECK(drag.log.empty());
+    CHECK(drag.item0->mouseOver() == hovered);
+
+    devices.release(holder, 220, 30);
+    CHECK(drag.log == Log{"warm move", "warm drop", "item0 end accepted"});
+    CHECK(devices.untouched());
+    devices.checkOrdinary(InputMode::Touch);
+    devices.checkOrdinary(holder);
+}
+
+TEST_CASE("another device doesn't change the density under a drag", "[drag][devices]") {
+    Devices     devices;
+    const auto &manager = devices.drag.window->styleManager();
+    devices.press(InputMode::Touch, 450, 50);
+    devices.release(InputMode::Touch, 450, 50);
+    devices.drag.sys.layout();
+    REQUIRE(manager->density() == Density::Touch);
+
+    SECTION("the mouse moves under a finger's drag") {
+        devices.dragOverWarm(InputMode::Touch);
+        devices.move(InputMode::Pointer, 450, 50);
+        CHECK(devices.drag.window->inputMode() == InputMode::Pointer);
+        devices.drag.sys.layout();
+        CHECK(manager->density() == Density::Touch);
+        CHECK(devices.active(InputMode::Touch));
+        devices.release(InputMode::Touch, 220, 30);
+    }
+
+    SECTION("a finger's press ends under the mouse's drag") {
+        devices.press(InputMode::Touch, 450, 50);
+        devices.move(InputMode::Touch, 470, 50);
+        devices.dragOverWarm(InputMode::Pointer);
+        devices.release(InputMode::Touch, 470, 50);
+        devices.drag.sys.layout();
+        CHECK(manager->density() == Density::Touch);
+        CHECK(devices.active(InputMode::Pointer));
+        devices.release(InputMode::Pointer, 220, 30);
+    }
+
+    CHECK(devices.drag.log == Log{"warm move", "warm drop", "item0 end accepted"});
+    devices.drag.sys.layout();
+    CHECK(manager->density() == Density::Pointer);
+    manager->density(Density::Pointer); // The style manager is shared
+}
+
+// endregion

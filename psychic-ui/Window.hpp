@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <chrono>
@@ -357,8 +359,8 @@ namespace psychic_ui {
         /**
          * Called by the backends with the device each input event came from: a change restyles the window
          * (`:touch`) and emits `inputModeChanged`, the same mode again does nothing. The style manager's density
-         * follows with the next frame that has no finger down and no button held, so that a gesture ends on the
-         * layout it started on.
+         * follows with the next frame that has no finger down, no button held and no drag, so that a gesture ends on
+         * the layout it started on.
          */
         virtual void handleInputModeChange(InputMode mode);
 
@@ -440,14 +442,15 @@ namespace psychic_ui {
          * The drag session: a left press on a div with a `dragSource` (or on a descendant that doesn't take presses
          * itself) arms it, a move past `DragAndDrop::dragThreshold` starts the drag; a finger starts it by a long
          * press instead (`longPressDelay`), and drops where it lifts (a touch cancel cancels; a second finger is
-         * ignored). A `DragPreview` shows the payload
+         * ignored). Only the device that started it (the mouse, a pen or that finger) moves, drops or releases it. A
+         * `DragPreview` shows the payload
          * at the pointer while it lasts (`dragPreview`). While it lasts, the session takes every move and the
          * release before the divs do (no hover changes, no `mouseMoved`, no click from the press): the deepest div
          * under the pointer whose `dropTarget` accepts the payload gets `dragEntered`, `dragMoved` and `dragExited`,
          * and `dropped` on the release, then the source gets `dragEnded`. Escape and the window losing the focus
-         * cancel it, and so does another button's press, which goes nowhere. A div that doesn't get the mouse
-         * (`mouseEnabled`, its ancestors' `mouseChildren`) or is leaving (`Div::exit`) is neither a source nor a
-         * target; a source that starts leaving cancels its drag.
+         * cancel it, and so does the press of another button or device, which goes nowhere. A div that doesn't get
+         * the mouse (`mouseEnabled`, its ancestors' `mouseChildren`) or is leaving (`Div::exit`) is neither a source
+         * nor a target; a source that starts leaving cancels its drag.
          */
         const DragAndDrop &dragAndDrop() const { return _dragAndDrop; }
 
@@ -639,8 +642,8 @@ namespace psychic_ui {
 
         /**
          * A press first closes the popups it is outside of (`Overlay::pressOutside`); one that closed a modal popup
-         * goes no further, and neither does its release. During a drag, a press of another button than the left one
-         * cancels the drag and goes no further either, nor does its release.
+         * goes no further, and neither does its release. During a drag, a press of another button than the left one,
+         * or from another device than the drag's, cancels the drag and goes no further either, nor does its release.
          * A press on nothing that takes presses goes to the nearest div whose `hitSlop` reaches it, as if it
          * landed on its edge, and so does its release while still within that slop
          */
@@ -782,8 +785,6 @@ namespace psychic_ui {
         #else
         bool                        _contextMenuOnRelease{false};
         #endif
-        bool                        _pressSwallowed{false};    // A press closed a modal popup: its release goes nowhere
-        MouseButton                 _swallowedButton{MouseButton::LEFT};
 
         void showTooltip(Div &target);
         void hideTooltip(bool warm);
@@ -902,6 +903,18 @@ namespace psychic_ui {
         GestureTime                                        _lastTap{}; // On the touch clock
 
         /**
+         * What became of a device's presses still held, for their releases: another device's may come in between
+         */
+        struct Presses {
+            unsigned swallowed{0};   // The buttons whose press closed a modal popup or cancelled a drag: goes nowhere
+            bool     dragged{false}; // The left press started a drag: no click
+        };
+
+        std::array<Presses, 3> _presses{}; // By input mode
+
+        Presses &presses(const InputMode device) { return _presses[static_cast<std::size_t>(device)]; }
+
+        /**
          * The window's touch gestures as mouse events, from a finger at x, y
          */
         MouseEvent touchEvent(float x, float y, MouseButton button = MouseButton::NONE, bool down = false) const;
@@ -1000,7 +1013,6 @@ namespace psychic_ui {
         std::shared_ptr<const DragPayload> _dragPayload{};  // The live drag's, kept alive through its signals
         std::vector<std::weak_ptr<Div>>   _dropTargets{};   // Those that accept its payload
         Cursor                            _cursorBeforeDrag{Cursor::Arrow};
-        bool                              _dragClickCancelled{false}; // The left press started a drag: no click
         std::shared_ptr<DragPreview>      _dragPreview{};   // Open while a drag lasts
 
         /**
@@ -1009,16 +1021,16 @@ namespace psychic_ui {
         void dragArm(const MouseEvent &press);
 
         /**
-         * Moves an armed or live drag
-         * @return whether the move is the drag's, which the divs then don't get
+         * Moves an armed or live drag, when the device that moves is its own
+         * @return whether a drag takes the move (another device's too, which does nothing), so that the divs don't
          */
-        bool dragMove(float x, float y);
+        bool dragMove(float x, float y, InputMode device);
 
         /**
-         * Ends the left press: drops a live drag where it is released
+         * Ends the left press of a device: drops its live drag where it is released
          * @return whether the press started a drag, so that it doesn't click
          */
-        bool dragRelease(float x, float y);
+        bool dragRelease(float x, float y, InputMode device);
 
         /**
          * The drag just started: marks the source and the targets, then tells the source

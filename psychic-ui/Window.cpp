@@ -868,8 +868,8 @@ namespace psychic_ui {
     }
 
     MouseEventStatus Window::handleMouseMove(const MouseEvent &event, const bool handled) {
-        if (dragMove(event.x, event.y)) {
-            return MouseEventStatus::Handled; // The drag's: nothing under it hovers
+        if (dragMove(event.x, event.y, event.source)) {
+            return MouseEventStatus::Handled; // The drag's: nothing under it hovers, nor under another device
         }
         MouseEvent windowEvent = event;
         windowEvent.windowX    = event.x;
@@ -1055,8 +1055,10 @@ namespace psychic_ui {
     }
 
     bool Window::densityDue() const {
-        // New sizes move the layout: not under a finger or a held button, whose release would land on something else
-        return _densityStale && _touchPhase == TouchPhase::None && _buttons == 0;
+        // New sizes move the layout: not under a finger, a held button or a drag (another device's release may have
+        // cleared its button), whose release would land on something else
+        return _densityStale && _touchPhase == TouchPhase::None && _buttons == 0
+               && _dragAndDrop.state() == DragAndDrop::State::Idle;
     }
 
     void Window::updateDensity() {
@@ -1149,6 +1151,11 @@ namespace psychic_ui {
 
     void Window::handleTouchPress(const float x, const float y, const GestureTime time, const std::uint64_t finger) {
         handleInputModeChange(InputMode::Touch);
+        // As another button's, a finger's press cancels the mouse's or a pen's drag and does nothing else
+        const bool cancels = _dragAndDrop.active() && !_dragAndDrop.heldBy(InputMode::Touch);
+        if (cancels) {
+            cancelDrag();
+        }
         switch (_touchPhase) {
             case TouchPhase::None:
                 break;
@@ -1177,7 +1184,7 @@ namespace psychic_ui {
             _touchPhase = TouchPhase::Ignored;
             return;
         }
-        _touchPhase = TouchPhase::Pending;
+        _touchPhase = cancels ? TouchPhase::Ignored : TouchPhase::Pending;
     }
 
     MouseEvent Window::touchEvent(const float x, const float y, const MouseButton button, const bool down) const {
@@ -1246,7 +1253,7 @@ namespace psychic_ui {
 
     void Window::touchAbort() {
         // A finger's drag ends with its gesture, without a drop
-        if (_dragAndDrop.state() != DragAndDrop::State::Idle && _dragAndDrop.inputMode() == InputMode::Touch) {
+        if (_dragAndDrop.heldBy(InputMode::Touch)) {
             cancelDrag();
         }
         if (_touchPhase == TouchPhase::Pressing) {
@@ -1297,8 +1304,10 @@ namespace psychic_ui {
     }
 
     void Window::touchEnd() {
-        // Nothing stays under the mouse once the finger is gone
-        handleMouseExit(touchEvent(_touchX, _touchY));
+        // Nothing stays under the mouse once the finger is gone, but the hover doesn't change under another device's drag
+        if (!_dragAndDrop.active()) {
+            handleMouseExit(touchEvent(_touchX, _touchY));
+        }
         _touchPhase = TouchPhase::None;
         if (_touchTooltip) {
             hideTooltip(false);
@@ -1378,7 +1387,7 @@ namespace psychic_ui {
                 break;
 
             case TouchPhase::Dragging:
-                if (!dragMove(x, y)) {
+                if (!dragMove(x, y, InputMode::Touch)) {
                     _touchPhase = TouchPhase::Ignored; // Cancelled meanwhile: nothing more until it lifts
                 }
                 break;
@@ -1427,7 +1436,7 @@ namespace psychic_ui {
                 break;
 
             case TouchPhase::Dragging:
-                dragRelease(_touchX, _touchY); // Drops where it lifts
+                dragRelease(_touchX, _touchY, InputMode::Touch); // Drops where it lifts
                 break;
 
             case TouchPhase::Panning:
@@ -1558,7 +1567,7 @@ namespace psychic_ui {
     }
 
     void Window::dragArm(const MouseEvent &press) {
-        _dragClickCancelled = false;
+        presses(press.source).dragged = false;
         if (_dragAndDrop.active()) {
             return;
         }
@@ -1584,9 +1593,9 @@ namespace psychic_ui {
         _dragAndDrop.press(source->weak_from_this(), local, source->dragSource());
     }
 
-    bool Window::dragMove(const float x, const float y) {
-        if (_dragAndDrop.state() == DragAndDrop::State::Idle) {
-            return false;
+    bool Window::dragMove(const float x, const float y, const InputMode device) {
+        if (!_dragAndDrop.heldBy(device)) {
+            return _dragAndDrop.active();
         }
         if (sourceGone(_dragAndDrop.source(), this)) {
             // A source gone from the window ends its drag, or starts none
@@ -1606,14 +1615,20 @@ namespace psychic_ui {
             return false;
         }
         dragBegin();
+        if (_touchPhase != TouchPhase::None) {
+            touchAbort(); // A finger already down beside the mouse or the pen does nothing more until it lifts
+            _touchPhase = TouchPhase::Ignored;
+        }
         if (_dragAndDrop.active()) {
             dragOver(x, y);
         }
         return true;
     }
 
-    bool Window::dragRelease(const float x, const float y) {
-        if (!_dragAndDrop.active()) {
+    bool Window::dragRelease(const float x, const float y, const InputMode device) {
+        if (!_dragAndDrop.heldBy(device)) {
+            // Another device's, or none: only its click is ours to tell
+        } else if (!_dragAndDrop.active()) {
             _dragAndDrop.release(x, y); // Disarms
         } else if (sourceGone(_dragAndDrop.source(), this)) {
             cancelDrag();
@@ -1624,15 +1639,15 @@ namespace psychic_ui {
                 dragEnd(true);
             }
         }
-        return std::exchange(_dragClickCancelled, false);
+        return std::exchange(presses(device).dragged, false);
     }
 
     void Window::dragBegin() {
         const auto source = _dragAndDrop.source();
         _dragPayload       = std::make_shared<const DragPayload>(*_dragAndDrop.payload());
         const auto payload = _dragPayload;
-        _dragClickCancelled = true;
-        _cursorBeforeDrag   = _cursor;
+        _cursorBeforeDrag  = _cursor;
+        presses(_dragAndDrop.inputMode()).dragged = true;
         hideTooltip(false);
         source->addClassName(draggingClass);
 
@@ -1710,9 +1725,6 @@ namespace psychic_ui {
         const auto payload = std::move(_dragPayload);
         const auto source  = _dragAndDrop.source();
         const auto target  = _dragAndDrop.target();
-        if (_dragAndDrop.inputMode() == InputMode::Touch) {
-            _dragClickCancelled = false; // No mouse release follows a finger's drag
-        }
         if (drop) {
             _dragAndDrop.release(_dragAndDrop.windowX(), _dragAndDrop.windowY());
         } else {
@@ -1976,12 +1988,21 @@ namespace psychic_ui {
             }
         }
 
-        // Another button's press during a drag cancels it, and that press and its release go nowhere
-        if (changed.down && changed.button != MouseButton::LEFT && _dragAndDrop.active()) {
-            cancelDrag();
-            _pressSwallowed  = true;
-            _swallowedButton = changed.button;
-            return MouseEventStatus::Handled;
+        const auto bit       = static_cast<unsigned>(changed.button);
+        unsigned  &swallowed = presses(changed.source).swallowed;
+        if (changed.down) {
+            swallowed &= ~bit; // The release of an earlier one may never have come
+            // During a drag, the press of another button or device cancels it, and that press and its release go
+            // nowhere. A drag only armed is disarmed by another device's press, an ordinary one
+            const bool another = !_dragAndDrop.heldBy(changed.source);
+            if (_dragAndDrop.active() && (another || changed.button != MouseButton::LEFT)) {
+                cancelDrag();
+                swallowed |= bit;
+                return MouseEventStatus::Handled;
+            }
+            if (another) {
+                _dragAndDrop.cancel();
+            }
         }
 
         // A press hides the tooltip (a touch long press shows it after this) and closes the popups it is outside of:
@@ -1990,12 +2011,11 @@ namespace psychic_ui {
             hideTooltip(false);
             _tooltipSuppressed = true;
             if (_overlay->pressOutside(static_cast<int>(changed.x), static_cast<int>(changed.y), changed.button == MouseButton::RIGHT)) {
-                _pressSwallowed  = true;
-                _swallowedButton = changed.button;
+                swallowed |= bit;
                 return MouseEventStatus::Handled;
             }
-        } else if (_pressSwallowed && changed.button == _swallowedButton) {
-            _pressSwallowed = false;
+        } else if ((swallowed & bit) != 0) {
+            swallowed &= ~bit;
             return MouseEventStatus::Handled;
         }
 
@@ -2043,12 +2063,18 @@ namespace psychic_ui {
         }
         changed.buttons = _buttons;
 
+        // Pressed before another device's drag started: only released, without a click or a context menu
+        if (!changed.down && _dragAndDrop.active() && !_dragAndDrop.heldBy(changed.source)) {
+            handleMouseRelease(changed);
+            return MouseEventStatus::Handled;
+        }
+
         // A left press on a drag source arms a drag; a release ends it, and its press doesn't click (fingers drag
         // by a long press)
         if (changed.button == MouseButton::LEFT && changed.source != InputMode::Touch) {
             if (changed.down) {
                 dragArm(changed);
-            } else if (dragRelease(event.x, event.y)) {
+            } else if (dragRelease(event.x, event.y, changed.source)) {
                 handleMouseRelease(changed);
                 return MouseEventStatus::Handled;
             }

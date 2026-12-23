@@ -61,8 +61,8 @@ TEST_CASE("No tooltip shows for a div under a modal dialog", "[popup][modal][too
     CHECK(fixture.window->overlay().children().size() == 1); // the dialog only
 }
 
-// C10: a touch cancel never clears _pressSwallowed, set when the cancelled press closed a modal popup
-TEST_CASE("C10: after a touch cancel whose press closed a menu, the next click goes through", "[popup][touch][!shouldfail]") {
+// C10: a cancelled touch whose press closed a modal popup has no release to swallow: the next press forgets it
+TEST_CASE("C10: after a touch cancel whose press closed a menu, the next click goes through", "[popup][touch]") {
     Modal fixture;
     auto &button = fixture.button("Go", 400, 400);
     int   clicks = 0;

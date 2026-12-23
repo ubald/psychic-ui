@@ -628,12 +628,15 @@ lives in `namespace psychic_ui`.
   ancestors, be enabled, visible and not `exiting()` (`takesDrags` in `Window.cpp`), checked again on every move for
   targets, while a live drag only loses its source when it leaves; signals `dragStarted`, `dragEntered`, `dragMoved`,
   `dragExited`, `dropped`, `dragEnded` (`DragEvent`, `accepted` on a drop) with their `on…` subscribers; cursor `Move`
-  or `NotAllowed`. Escape, the window losing the focus, another button's press (which then goes nowhere) or
-  `cancelDrag()` cancel it. A `DragPreview` popup (`Window::dragPreview()`, no mouse input, no focus) shows the
-  payload's `preview` div or a chip of its `label` (`DragPreview .label`), right of and below the pointer
-  (`pointerOffset`) or above a finger (`fingerOffset`), re-placed on every move and closed when the drag ends. Zooms are
-  `ZoomEvent`s (`onZoom`, see the events): Ctrl or Cmd and the wheel, a trackpad pinch (SDL 3.4), two fingers; a div
-  applies the `scale` (and `pan`) itself. The demo's Drag and Drop page (`example/demo/DragAndDrop.hpp`,
+  or `NotAllowed`. Only the device that pressed it (the mouse, a pen or that finger: `DragAndDrop::heldBy`) moves, drops
+  or releases it: another's moves do nothing, not even hover, and a finger already down when the mouse or a pen starts
+  one does nothing more until it lifts. Escape, the window losing the focus, the press of another button or device (a
+  finger landing too), which then goes nowhere, its release included, or `cancelDrag()` cancel it; one only armed is
+  disarmed by another device's press, an ordinary one. A `DragPreview` popup (`Window::dragPreview()`, no mouse input,
+  no focus) shows the payload's `preview` div or a chip of its `label` (`DragPreview .label`), right of and below the
+  pointer (`pointerOffset`) or above a finger (`fingerOffset`), re-placed on every move and closed when the drag ends.
+  Zooms are `ZoomEvent`s (`onZoom`, see the events): Ctrl or Cmd and the wheel, a trackpad pinch (SDL 3.4), two fingers;
+  a div applies the `scale` (and `pan`) itself. The demo's Drag and Drop page (`example/demo/DragAndDrop.hpp`,
   `DragAndDropPage`) shows both.
 - **Window dragging**: `Window::addDragArea(div)` (`TitleBar` and the `AppShell` sidebar's header register themselves,
   and the `AppShell` its window controls, for the room around them at the top right while a page header carries them:
@@ -728,12 +731,12 @@ lives in `namespace psychic_ui`.
   when it made the switch, else in its next frame). The style manager's `density()` (`Density::Pointer` or `Touch`)
   picks the sizes stylesheets read with `manager->sizes()`; switching it replays the stylesheets the same way, which a
   window does when it enters or leaves touch mode, in the first frame (`Window::updateDensity`, from
-  `updateStylesAndLayout`) with no finger down and no button held, so that a gesture ends on the layout it started on
-  (`inputMode()` and `:touch` change at once, so rules under `:touch` shouldn't change sizes: those come from `sizes()`;
-  a new window starts at the pointer density; the manager is shared, so the last window to switch decides). The default
-  skin set's sizes are the same in both densities except the hit slop (0 with a pointer, 10 by touch, so a 24 px control
-  reaches 44 px), so nothing looks different by touch; Desk's differ (see **Desk**). A new style manager starts with
-  Pivotal Dark.
+  `updateStylesAndLayout`) with no finger down, no button held and no drag, so that a gesture ends on the layout it
+  started on (`inputMode()` and `:touch` change at once, so rules under `:touch` shouldn't change sizes: those come from
+  `sizes()`; a new window starts at the pointer density; the manager is shared, so the last window to switch decides).
+  The default skin set's sizes are the same in both densities except the hit slop (0 with a pointer, 10 by touch, so a
+  24 px control reaches 44 px), so nothing looks different by touch; Desk's differ (see **Desk**). A new style manager
+  starts with Pivotal Dark.
 - **Component/Skin split**: `Component<SkinT>` (`Component.hpp`) is a `Div` whose visuals come from a skin child
   implementing `SkinT`, the component's skin interface (`ButtonSkin` in `components/Button.hpp`, `RangeSkin` in
   `Range.hpp`...). The skin is always child 0 and draws the component; the component's own `draw` is a no-op and it

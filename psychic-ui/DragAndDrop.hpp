@@ -63,6 +63,13 @@ namespace psychic_ui {
         [[nodiscard]] InputMode inputMode() const { return _inputMode; }
 
         /**
+         * Whether that device pressed the armed or live drag: only it moves, drops or releases it
+         */
+        [[nodiscard]] bool heldBy(const InputMode device) const {
+            return _state != State::Idle && _inputMode == device;
+        }
+
+        /**
          * The pointer, in window coordinates, as the last press or move left it
          */
         [[nodiscard]] float windowX() const { return _windowX; }
