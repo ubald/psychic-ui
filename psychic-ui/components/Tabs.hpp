@@ -92,7 +92,9 @@ namespace psychic_ui {
 
     template<class T>
     void Tabs<T>::updateSelection() {
-        auto     pos = std::distance(this->_data.cbegin(), std::find(this->_data.cbegin(), this->_data.cend(), *_selected));
+        // Past the last one when none is selected
+        const auto end = this->_data.cend();
+        auto       pos = std::distance(this->_data.cbegin(), _selected ? std::find(this->_data.cbegin(), end, *_selected) : end);
         for (unsigned int i   = 0; i < _buttons.size(); ++i) {
             _buttons[i]->selected(i == pos);
         }

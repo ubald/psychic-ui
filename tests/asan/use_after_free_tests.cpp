@@ -151,7 +151,7 @@ TEST_CASE("M8: a selected row moved to another tree, then freed", "[.][asan]") {
     tree1.select(1); // deselects the freed row
 }
 
-// M9: Tabs::_selected is null until something is selected, and the first render dereferences it
+// M9: Tabs::_selected is null until something is selected, and building the tabs dereferenced it
 TEST_CASE("M9: a TabContainer renders before anything is selected", "[.][asan]") {
     const F fixture;
     fixture.window->appContainer().add<TabContainer<std::string>>(
@@ -159,7 +159,7 @@ TEST_CASE("M9: a TabContainer renders before anything is selected", "[.][asan]")
         [](const std::string &s) { return s; },
         [](const std::string &) { return std::make_shared<Div>(); }
     );
-    fixture.layout(); // DataContainer builds its tabs while rendering
+    fixture.layout(); // Its tabs are built by the style pass
 }
 
 // M3 and M4, from the review's stress cases: a handler removes what is dispatching the key, and the component or
