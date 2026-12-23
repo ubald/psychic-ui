@@ -325,8 +325,14 @@ namespace psychic_ui {
                 return key == Key::X ? insert(icu::UnicodeString{}) : Edit::None;
             }
 
-            case Key::V:
-                return command ? insert(icu::UnicodeString::fromUTF8(clipboard.clipboardText())) : Edit::None;
+            case Key::V: {
+                if (!command) {
+                    return Edit::None;
+                }
+                // Nothing to paste (an empty clipboard, or one without text): inserting it would erase the selection
+                const std::string pasted = clipboard.clipboardText();
+                return pasted.empty() ? Edit::None : insert(icu::UnicodeString::fromUTF8(pasted));
+            }
 
             case Key::HOME:
             case Key::END:

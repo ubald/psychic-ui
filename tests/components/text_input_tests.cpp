@@ -142,6 +142,20 @@ TEST_CASE("TextInput: typing inserts at the caret and emits changed once per edi
     CHECK(fixture.view().text() == "set");
 }
 
+TEST_CASE("TextInput: pasting an empty clipboard changes nothing, and the key isn't the app's", "[components][text-input]") {
+    Field fixture;
+    int   shortcuts = 0;
+    fixture.window->onKeyPress([&shortcuts](Key, Mod) { ++shortcuts; });
+    fixture.focus();
+    fixture.input.selection(6, 11);
+    fixture.window->setClipboardText("");
+    fixture.key(Key::V, ctrl());
+    CHECK(fixture.input.text() == "Hello world");
+    CHECK(fixture.input.selection() == std::pair{6u, 11u});
+    CHECK(fixture.changes.empty());
+    CHECK(shortcuts == 0);
+}
+
 TEST_CASE("TextInput: Shift+arrows extend the selection from the anchor", "[components][text-input]") {
     Field fixture;
     fixture.focus();
