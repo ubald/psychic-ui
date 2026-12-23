@@ -8,6 +8,7 @@
 #include <utility>
 #include <unicode/brkiter.h>
 #include <unicode/locid.h>
+#include <unicode/stringoptions.h>
 #include <unicode/uchar.h>
 #include <unicode/umachine.h>
 #include <unicode/unistr.h>
@@ -62,11 +63,32 @@ namespace psychic_ui {
     }
 
     TextEditing::Edit TextEditing::setText(const icu::UnicodeString &text) {
-        const Edit edit = _text == text ? Edit::None : Edit::Text;
-        _text     = text;
+        if (_text == text) {
+            return Edit::None;
+        }
+        _text = text;
         _goalX.reset();
         _pressed = {0, 0};
-        return edit | place(0, 0);
+        return Edit::Text | place(0, 0);
+    }
+
+    TextEditing::Edit TextEditing::reviseText(const icu::UnicodeString &text) {
+        if (_text == text) {
+            return Edit::None;
+        }
+        const int32_t following = _text.length() - static_cast<int32_t>(_caret);
+        const int32_t before    = text.length() - following;
+        const bool    kept      = before >= 0 && text.caseCompare(before, following, _text, static_cast<int32_t>(_caret), following, U_FOLD_CASE_DEFAULT) == 0;
+        unsigned int  caret     = kept ? static_cast<unsigned int>(before) : _caret;
+
+        _text = text;
+        _goalX.reset();
+        caret = std::min(caret, length());
+        if (!graphemes().isBoundary(static_cast<int32_t>(caret))) {
+            caret = previousGrapheme(caret);
+        }
+        _pressed = {caret, caret};
+        return Edit::Text | place(caret, caret);
     }
 
     TextEditing::Edit TextEditing::select(unsigned int anchor, unsigned int caret) {

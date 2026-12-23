@@ -306,3 +306,100 @@ TEST_CASE("TextInput: one line scrolls to show its caret", "[components][text-in
     fixture.key(Key::BACKSPACE);
     CHECK(fixture.view().offsetX() == 0.0f);
 }
+
+TEST_CASE("TextInput: setting its own text from onChange keeps typing in order", "[components][text-input]") {
+    Field fixture;
+    fixture.input.text("abc");
+    fixture.input.onChange([&fixture](const std::string &text) { fixture.input.text(text); });
+    fixture.focus();
+    fixture.key(Key::END);
+    fixture.type("de");
+    CHECK(fixture.input.text() == "abcde");
+    CHECK(fixture.input.caret() == 5);
+    CHECK(fixture.view().selection() == std::pair{5u, 5u});
+
+    fixture.key(Key::HOME);
+    fixture.key(Key::RIGHT);
+    fixture.type("12");
+    CHECK(fixture.input.text() == "a12bcde");
+    CHECK(fixture.input.caret() == 3);
+    CHECK(fixture.view().selection() == std::pair{3u, 3u});
+}
+
+TEST_CASE("TextInput: setting the text it has keeps the selection", "[components][text-input]") {
+    Field fixture;
+    fixture.focus();
+    fixture.input.selection(2, 7);
+    fixture.input.text("Hello world");
+    CHECK(fixture.input.selection() == std::pair{2u, 7u});
+    CHECK(fixture.view().selection() == std::pair{2u, 7u});
+    fixture.type("x");
+    CHECK(fixture.input.text() == "Hexorld");
+}
+
+TEST_CASE("TextInput: an onChange that sets another text keeps the caret where one types", "[components][text-input]") {
+    Field fixture;
+
+    // What is typed is what the model does next: the caret shown and the one typed at agree
+    const auto agree = [&fixture] {
+        CHECK(fixture.view().text() == fixture.input.text());
+        CHECK(fixture.view().selection() == std::pair{fixture.input.caret(), fixture.input.caret()});
+    };
+
+    SECTION("upper-cased") {
+        fixture.input.text("ad");
+        fixture.input.onChange(
+            [&fixture](std::string text) {
+                for (char &character: text) {
+                    character = character >= 'a' && character <= 'z' ? static_cast<char>(character - 'a' + 'A') : character;
+                }
+                fixture.input.text(text);
+            }
+        );
+        fixture.focus();
+        fixture.input.selection(1, 1);
+        fixture.type("bc");
+        CHECK(fixture.input.text() == "ABCD");
+        CHECK(fixture.input.caret() == 3);
+        agree();
+        fixture.key(Key::BACKSPACE);
+        CHECK(fixture.input.text() == "ABD");
+        CHECK(fixture.input.caret() == 2);
+        agree();
+    }
+
+    SECTION("filtered") {
+        fixture.input.text("14");
+        fixture.input.onChange(
+            [&fixture](std::string text) {
+                std::erase_if(text, [](const char character) { return character < '0' || character > '9'; });
+                fixture.input.text(text);
+            }
+        );
+        fixture.focus();
+        fixture.input.selection(1, 1);
+        fixture.type("a2b3c"); // The refused characters don't push the caret over what follows
+        CHECK(fixture.input.text() == "1234");
+        CHECK(fixture.input.caret() == 3);
+        agree();
+    }
+
+    SECTION("a selection the handler sets stays") {
+        fixture.input.text("");
+        fixture.input.onChange([&fixture](const std::string &) { fixture.input.text("apple").selection(5, 1); });
+        fixture.focus();
+        fixture.type("a");
+        CHECK(fixture.input.caret() == 1);
+        CHECK(fixture.input.selection() == std::pair{1u, 5u});
+        CHECK(fixture.view().selection() == std::pair{1u, 5u});
+    }
+
+    SECTION("set from elsewhere, the caret is at the start") {
+        fixture.focus();
+        fixture.key(Key::END);
+        fixture.type("!"); // Telling is over
+        fixture.input.text("another");
+        CHECK(fixture.input.caret() == 0);
+        agree();
+    }
+}
