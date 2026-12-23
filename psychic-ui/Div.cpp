@@ -1939,7 +1939,10 @@ namespace psychic_ui {
             }
             mouseMoved.emit(local);
             if (!handled && isOver && ret != MouseEventStatus::Handled) {
-                window()->setCursor(_computedStyle.cursor());
+                // Its own handlers may have taken it out of the window: it has no cursor to show then
+                if (Window *w = window()) {
+                    w->setCursor(_computedStyle.cursor());
+                }
                 ret = MouseEventStatus::Handled;
             } else if (isOver) {
                 ret = MouseEventStatus::Over;

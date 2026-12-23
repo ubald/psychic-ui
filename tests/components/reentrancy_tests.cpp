@@ -609,6 +609,80 @@ TEST_CASE("Reentrancy: mouseEntered removes siblings on the path", "[reentrancy]
     fixture.layout();
 }
 
+namespace {
+    /**
+     * A box in a bigger parent, each with its own cursor, the mouse over the parent beside the box
+     */
+    struct HoverFixture : F {
+        Div               &parent{window->appContainer().add<Div>().size(200, 200).cursor(Cursor::Move)};
+        Div               &box{parent.add<Div>().size(100, 100).cursor(Cursor::Hand)};
+        std::weak_ptr<Div> alive{box.weak_from_this()};
+
+        HoverFixture() {
+            layout();
+            int x = 0;
+            int y = 0;
+            parent.localToGlobal(x, y, 150, 150);
+            move(static_cast<float>(x), static_cast<float>(y));
+            REQUIRE(sys->cursor == Cursor::Move);
+        }
+
+        /**
+         * Moves onto the box, whose handler removes it, then again: the cursor stays the parent's
+         */
+        void moveOntoBox() {
+            auto [x, y] = center(box);
+            move(x, y);
+            CHECK(alive.expired()); // Nothing but the dispatch kept it
+            CHECK(sys->cursor == Cursor::Move);
+            move(x + 1, y);
+            CHECK(sys->cursor == Cursor::Move);
+            layout();
+        }
+    };
+}
+
+TEST_CASE("Reentrancy: remove a div from its own mouseEntered", "[reentrancy]") {
+    HoverFixture fixture;
+    int          entered = 0;
+    fixture.box.onMouseEnter([&fixture, &entered]() {
+        ++entered;
+        fixture.parent.remove(fixture.box);
+        CHECK_FALSE(fixture.alive.expired()); // The dispatch still uses it
+    });
+    fixture.moveOntoBox();
+    CHECK(entered == 1);
+    CHECK(fixture.parent.children().empty());
+}
+
+TEST_CASE("Reentrancy: remove a div from its own mouseMoved", "[reentrancy]") {
+    HoverFixture fixture;
+    int          moved = 0;
+    fixture.box.onMouseMove([&fixture, &moved]() {
+        ++moved;
+        fixture.parent.remove(fixture.box);
+        CHECK_FALSE(fixture.alive.expired()); // The dispatch still uses it
+    });
+    fixture.moveOntoBox();
+    CHECK(moved == 1);
+    CHECK(fixture.parent.children().empty());
+}
+
+TEST_CASE("Reentrancy: remove the parent of a div from its mouseEntered", "[reentrancy]") {
+    F     fixture;
+    auto &grand  = fixture.window->appContainer().add<Div>();
+    auto &parent = grand.add<Div>().size(200, 200);
+    auto &box    = parent.add<Div>().size(100, 100).cursor(Cursor::Hand);
+    fixture.layout();
+    box.onMouseEnter([&grand]() { grand.removeAll(); });
+    auto [x, y] = F::center(box);
+    fixture.move(x, y);
+    CHECK(fixture.sys->cursor != Cursor::Hand);
+    CHECK(grand.children().empty());
+    fixture.move(x + 1, y);
+    fixture.layout();
+}
+
 TEST_CASE("Reentrancy: menu radio callback closes the overlay and switches skin set", "[reentrancy]") {
     F fixture;
     auto &b = fixture.window->appContainer().add<Button>("a");
