@@ -619,7 +619,7 @@ TEST_CASE("On the right button's press by default, on its release as on Windows"
 TEST_CASE("Control and the left button is the right one on macOS", "[popup][menu][context]") {
     ContextMenus fixture{};
     #ifdef __APPLE__
-    CHECK(f.window->ctrlClickIsRightClick());
+    CHECK(fixture.window->ctrlClickIsRightClick());
     #else
     CHECK_FALSE(fixture.window->ctrlClickIsRightClick());
     #endif
