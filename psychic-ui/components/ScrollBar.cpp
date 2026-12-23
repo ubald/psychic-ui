@@ -96,6 +96,23 @@ namespace psychic_ui {
         _viewport->scrollY(static_cast<int>(-std::max(0.0f, std::fmin(scrollPercentY, 1.0f)) * static_cast<float>(_viewport->contentHeight() - _viewport->getHeight())));
     }
 
+    MouseEventStatus ScrollBar::handleClick(const MouseEvent &event) {
+        const bool scrolls = _enabled; // Before a handler may remove us
+        const auto status  = Component::handleClick(event);
+        return scrolls ? status : passThrough(status);
+    }
+
+    MouseEventStatus ScrollBar::handleDoubleClick(const MouseEvent &event) {
+        const bool scrolls = _enabled;
+        const auto status  = Component::handleDoubleClick(event);
+        return scrolls ? status : passThrough(status);
+    }
+
+    // We are disabled, and not shown, when there is nothing to scroll: a click there is for what holds us, not lost
+    MouseEventStatus ScrollBar::passThrough(const MouseEventStatus status) {
+        return status == MouseEventStatus::Handled ? MouseEventStatus::Over : status;
+    }
+
     void ScrollBar::dragTo(const int windowX, const int windowY) {
         if (!_skin) {
             return;

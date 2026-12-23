@@ -1768,8 +1768,11 @@ namespace psychic_ui {
             }
         }
 
-        if (_mouseEnabled && ret != MouseEventStatus::Handled && clicked.hasSubscriptions()) {
-            clicked.emit(local);
+        // Disabled, we take the click without telling anyone: it is not for what is underneath either
+        if (_mouseEnabled && ret != MouseEventStatus::Handled && (!_enabled || clicked.hasSubscriptions())) {
+            if (_enabled) {
+                clicked.emit(local);
+            }
             ret = MouseEventStatus::Handled;
         }
 
@@ -1803,8 +1806,11 @@ namespace psychic_ui {
             }
         }
 
-        if (_mouseEnabled && ret != MouseEventStatus::Handled && doubleClicked.hasSubscriptions()) {
-            doubleClicked.emit(local);
+        // Disabled, as in handleClick
+        if (_mouseEnabled && ret != MouseEventStatus::Handled && (!_enabled || doubleClicked.hasSubscriptions())) {
+            if (_enabled) {
+                doubleClicked.emit(local);
+            }
             ret = MouseEventStatus::Handled;
         }
 

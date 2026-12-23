@@ -1058,6 +1058,24 @@ TEST_CASE("A dialog closes by Escape and the backdrop, unless it isn't dismissib
     CHECK(fixture.popupCount() == 0);
 }
 
+TEST_CASE("A dialog's disabled action does nothing when clicked", "[popup][dialog][disabled]") {
+    Popups fixture{};
+    auto  &dialog = fixture.window->overlay().open<Dialog>("Delete?");
+    int    calls  = 0;
+    auto  &remove = dialog.action("Delete", [&] { ++calls; }, "danger");
+    remove.enabled(false);
+    fixture.layout();
+    fixture.click(remove);
+    CHECK(calls == 0);
+    REQUIRE(fixture.popupCount() == 1);
+
+    remove.enabled(true);
+    fixture.layout();
+    fixture.click(remove);
+    CHECK(calls == 1);
+    CHECK(fixture.popupCount() == 0);
+}
+
 TEST_CASE("A menu over a dialog closes first", "[popup][dialog][menu]") {
     Popups fixture{};
     auto &dialog = fixture.window->overlay().open<Dialog>("Dialog");
