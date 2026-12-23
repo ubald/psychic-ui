@@ -14,6 +14,7 @@
 #include <mutex>
 #include <optional>
 #include <ratio>
+#include <shared_mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -112,7 +113,11 @@ namespace psychic_ui {
     void Window::open(SystemWindow *systemWindow) {
         // Skia's GPU objects belong to the previous system window's GL context
         releaseSkia();
-        _systemWindow = systemWindow;
+        {
+            // Waits for other threads to be out of the previous one's `wake`: it may be going away
+            const std::scoped_lock lock(_systemWindowMutex);
+            _systemWindow = systemWindow;
+        }
         if (_systemWindow) {
             handleColorSchemeChange(_systemWindow->colorScheme());
         }
@@ -459,6 +464,9 @@ namespace psychic_ui {
         };
 
         styles();
+        // They say what is hidden now: it doesn't keep the focus
+        settleFocus();
+        styles();
         layout(false);
 
         // Popups go beside their anchors, which needs both laid out: then their new places (and sides) are styled
@@ -648,7 +656,13 @@ namespace psychic_ui {
     }
 
     void Window::requestFrame() {
-        if (!_frameRequested.exchange(true) && _systemWindow) {
+        if (_frameRequested.exchange(true)) {
+            return;
+        }
+        // Held until `wake` returns, so that the system window isn't destroyed meanwhile; shared, so that the UI thread
+        // asking for a frame doesn't wait for another thread's wake
+        const std::shared_lock lock(_systemWindowMutex);
+        if (_systemWindow) {
             _systemWindow->wake();
         }
     }
@@ -845,6 +859,12 @@ namespace psychic_ui {
         windowEvent.windowX    = event.x;
         windowEvent.windowY    = event.y;
         windowEvent.buttons    = _buttons;
+        if (_buttons != 0) {
+            // A drag in a container disabled or hidden since its press ends here
+            MouseEvent release = windowEvent;
+            release.button     = _lastPressButton;
+            releaseInert(release);
+        }
         auto res = Div::handleMouseMove(windowEvent, handled);
         if (_inputMode == InputMode::Touch) {
             return res; // A finger shows tooltips by a long press
@@ -1434,13 +1454,13 @@ namespace psychic_ui {
 
     namespace {
         /**
-         * The visible divs with a drop target, from `div` down
+         * The visible and enabled divs with a drop target, from `div` down, their ancestors up to it too
          */
         void dropTargets(Div &div, std::vector<std::shared_ptr<Div>> &targets) {
-            if (!div.visible()) {
+            if (!div.visible() || !div.enabled()) {
                 return;
             }
-            if (div.dropTarget() && div.enabled()) {
+            if (div.dropTarget()) {
                 if (auto target = div.weak_from_this().lock()) {
                     targets.push_back(std::move(target));
                 }
@@ -1470,7 +1490,7 @@ namespace psychic_ui {
         }
         std::vector<Div *> path{};
         hitPath(*_overlay, this, press.x, press.y, path);
-        Div *source = deepest(path, [](const Div *div) { return div->dragSource() && div->enabled(); });
+        Div *source = deepest(path, [](const Div *div) { return div->dragSource() && div->enabled() && !div->inert(); });
         // A control inside the source keeps its press
         if (source && std::any_of(std::next(std::ranges::find(path, source)), path.end(), [](const Div *div) {
                 return takesPresses(*div);
@@ -1503,6 +1523,10 @@ namespace psychic_ui {
             _dragAndDrop.move(x, y);
             dragOver(x, y);
             return true;
+        }
+        if (_dragAndDrop.source()->inert()) {
+            cancelDrag(); // Its container was disabled or hidden since the press
+            return false;
         }
         if (!_dragAndDrop.move(x, y)) {
             return false;
@@ -1565,7 +1589,7 @@ namespace psychic_ui {
         std::vector<Div *> path{};
         hitPath(*_overlay, this, x, y, path);
         Div *deepestTarget = deepest(path, [&payload](const Div *div) {
-            return div->dropTarget() && div->enabled() && div->dropTarget()(*payload);
+            return div->dropTarget() && div->enabled() && !div->inert() && div->dropTarget()(*payload);
         });
         const auto found   = deepestTarget ? deepestTarget->weak_from_this().lock() : nullptr;
         const auto current = _dragAndDrop.target();
@@ -1655,14 +1679,34 @@ namespace psychic_ui {
 
     // region Focus
 
-    void Window::requestFocus(Div *component, const bool visible) {
-        if (visible != _focusVisible) {
-            _focusVisible = visible;
-            for (Div *div: _focusPath) {
-                div->setFocused(false); // Restyled as it is focused again below: `:focus-visible` changed
+    namespace {
+        /**
+         * Whether nothing inside a div takes the focus. Hidden with a style that is due, it may be about to show (a
+         * page just switched to): the next frame says.
+         */
+        bool shut(const Div &div) {
+            return !div.enabled()
+                   || (!div.styleDirty() && (!div.visible() || div.computedStyle().display() == Display::None));
+        }
+    }
+
+    void Window::settleFocus() {
+        const Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
+        if (!holder) {
+            holder = focusedDiv();
+        }
+        for (const Div *div: _focusPath) {
+            if (div == holder) {
+                return;
+            }
+            if (shut(*div)) {
+                requestFocus(focusedDiv(), _focusVisible);
+                return;
             }
         }
+    }
 
+    void Window::requestFocus(Div *component, const bool visible) {
         // Build the path
         std::vector<Div *> path{};
         for (Div *ancestor = component; ancestor != nullptr; ancestor = ancestor->parent()) {
@@ -1676,6 +1720,16 @@ namespace psychic_ui {
         if (taker != reversed.end()
             && (!(*taker)->enabled() || !(*taker)->visible() || (*taker)->computedStyle().display() == Display::None)) {
             path.erase(std::prev(taker.base()), path.end());
+        }
+        // Nor does anything in a disabled or hidden container: the path stops at the container's parent (asked before
+        // the focus moves, which makes styles due)
+        path.erase(std::ranges::find_if(path, [](const Div *div) { return shut(*div); }), path.end());
+
+        if (visible != _focusVisible) {
+            _focusVisible = visible;
+            for (Div *div: _focusPath) {
+                div->setFocused(false); // Restyled as it is focused again below: `:focus-visible` changed
+            }
         }
 
         // Compare with current and unfocus
@@ -1754,7 +1808,7 @@ namespace psychic_ui {
                 }
             }
 
-            if (div->mouseChildren()) {
+            if (div->mouseChildren() && div->enabled()) {
                 if (div->computedStyle().overflow() != Overflow::Visible) {
                     clipLeft   = std::max(clipLeft, left);
                     clipTop    = std::max(clipTop, top);
@@ -1999,6 +2053,7 @@ namespace psychic_ui {
         if (!div->enabled() || !div->visible() || div->computedStyle().display() == Display::None) {
             return;
         }
+        div->updateTabStops();
         if (div->focusEnabled()) {
             list.push_back(div);
         }
@@ -2031,6 +2086,7 @@ namespace psychic_ui {
 
     template<class... T>
     bool Window::bubble(Signal<T...> Div::*signal, const T &...args) {
+        settleFocus();
         // Decided before any handler runs (one may move the focus), each div kept alive meanwhile (one may remove it)
         std::vector<Div *> path{};
         const Div         *scope = _overlay->focusScope();
@@ -2054,6 +2110,7 @@ namespace psychic_ui {
     bool Window::handleKeyPress(Key key, Mod mod) {
         hideTooltip(false);
         _tooltipSuppressed = true;
+        settleFocus(); // A container disabled since the last frame doesn't get the key
         // Escape cancels a drag before anything else
         if (key == Key::ESCAPE && _dragAndDrop.active()) {
             cancelDrag();
