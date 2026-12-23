@@ -283,7 +283,8 @@ namespace psychic_ui {
 
     void SDL3SystemWindow::setTextInputArea(const int x, const int y, const int width, const int height, const int cursor) {
         const SDL_Rect rect{_scale.toWindow(x), _scale.toWindow(y), _scale.toWindow(width), _scale.toWindow(height)};
-        SDL_SetTextInputArea(_sdlWindow, &rect, cursor);
+        // From the area's rounded left edge, so that the caret itself is to the nearest unit
+        SDL_SetTextInputArea(_sdlWindow, &rect, _scale.toWindow(x + cursor) - rect.x);
     }
 
     std::chrono::nanoseconds SDL3SystemWindow::gestureTime() const {
