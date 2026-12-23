@@ -33,6 +33,16 @@ namespace psychic_ui {
         private:
             Window *_window;
         };
+
+        /**
+         * The index nearest to the mouse, in the view's coordinates: beside the text too
+         */
+        unsigned int indexAt(const Text &view, const MouseEvent &event) {
+            int x = 0;
+            int y = 0;
+            view.globalToLocal(x, y, static_cast<int>(event.windowX), static_cast<int>(event.windowY));
+            return view.indexAt(static_cast<float>(x), static_cast<float>(y));
+        }
     }
 
     TextFieldBase::TextFieldBase() {
@@ -112,26 +122,26 @@ namespace psychic_ui {
     }
 
     void TextFieldBase::handlePress(const MouseEvent &event) {
-        const Text *view = this->view();
-        if (!_enabled || !view || event.button != MouseButton::LEFT) {
+        if (!_enabled || !this->view() || event.button != MouseButton::LEFT) {
             return;
         }
         const auto keepAlive = weak_from_this().lock(); // What a press does may remove this field from its parent
         if (fieldPress(event)) {
             return;
         }
-        // In the view's coordinates: a press beside the text goes to its nearest index
-        const auto indexAt = [view](const float windowX, const float windowY) {
-            int x = 0;
-            int y = 0;
-            view->globalToLocal(x, y, static_cast<int>(windowX), static_cast<int>(windowY));
-            return view->indexAt(static_cast<float>(x), static_cast<float>(y));
-        };
+        const Text *view = this->view();
+        if (!view) {
+            return;
+        }
         // 1 click: the caret, 2: the word, 3: the sentence, 4: everything
-        apply(_editing.selectAt(indexAt(event.windowX, event.windowY), std::max(1u, event.clickCount), event.modifiers.shift));
+        apply(_editing.selectAt(indexAt(*view, event), std::max(1u, event.clickCount), event.modifiers.shift));
         _onMouseMove = window()->mouseMoved.subscribe(
-            [this, indexAt](const MouseEvent &move) {
-                apply(_editing.dragTo(indexAt(move.windowX, move.windowY)));
+            [this](const MouseEvent &move) {
+                // Asked for on each move: a new skin replaces the view, which can't say where the mouse is in its text
+                // until it is laid out
+                if (const Text *view = this->view(); view && isValid()) {
+                    apply(_editing.dragTo(indexAt(*view, move)));
+                }
             }
         );
     }
