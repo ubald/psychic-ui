@@ -52,17 +52,9 @@ namespace psychic_ui {
 
     protected:
         /**
-         * Internal match method
-         * This method allows expanding the search to the parent, it is hidden as we don't
-         * want the end user calling it directly as the first level of matching must not expand
-         * since we optimized by retrieving the parent's computed style instead of walking
-         * back up the hierarchy for every possible style declaration. We assume that the
-         * parent is current.
-         * @param component
-         * @param expand bool - Expand the search to the parent
-         * @return
+         * Whether this part of the selector alone matches the div, whatever its ancestors
          */
-        bool matches(const Div *component, bool expand) const;
+        bool matchesAlone(const Div *component) const;
         bool                                       _direct{false};
         int                                        _depth{0};
         std::string                                _tag{};

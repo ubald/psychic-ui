@@ -12,6 +12,7 @@
 #include "include/core/SkFontMgr.h"
 #include "include/core/SkTypeface.h"
 #include "modules/skparagraph/include/FontCollection.h"
+#include "psychic-ui/signals/Signal.hpp"
 #include "psychic-ui/skins/SkinSet.hpp"
 #include "psychic-ui/themes/Theme.hpp"
 #include "psychic-ui/themes/pivotal.hpp"
@@ -108,6 +109,18 @@ namespace psychic_ui {
         std::size_t rulesGeneration() const { return _rulesGeneration; }
 
         /**
+         * Bumped every time the rules are cleared (a theme, a density, a skin set, `reset`), which drops those declared
+         * outside a stylesheet: each window then declares its divs' again (`Div::createStyles`)
+         */
+        std::size_t clearedGeneration() const { return _clearedGeneration; }
+
+        /**
+         * Emitted when `rulesGeneration` changes. Windows share the style manager: each one asks for a frame, and
+         * remembers the generation it applied.
+         */
+        Signal<> invalidated{};
+
+        /**
          * The theme stylesheets read (`manager->theme().palette.accent`), Pivotal Dark until another is set
          */
         const Theme &theme() const { return _theme; }
@@ -135,16 +148,12 @@ namespace psychic_ui {
          */
         const Sizes &sizes() const { return _theme.metrics.sizes(_density); }
 
-        bool valid() const { return _valid; };
-
-        void setValid() { _valid = true; }
-
         /**
          * Recompute every div's style on the next style pass, without touching the rules
          */
         void invalidate() {
-            _valid = false;
             ++_rulesGeneration;
+            invalidated.emit();
         }
 
         /**
@@ -233,7 +242,7 @@ namespace psychic_ui {
         SkinRegistry                                                       _skins{};
         std::size_t                                                        _skinsGeneration{0};
         std::size_t                                                        _rulesGeneration{0};
-        bool                                                               _valid{false};
+        std::size_t                                                        _clearedGeneration{0};
         Theme                                                              _theme{themes::pivotalDark};
         Density                                                            _density{Density::Pointer};
         /**

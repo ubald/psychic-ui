@@ -10,6 +10,7 @@
 #include <unicode/unistr.h>
 #include "include/core/SkRect.h"
 #include <psychic-ui/components/Button.hpp>
+#include <psychic-ui/components/DataContainer.hpp>
 #include <psychic-ui/components/Dialog.hpp>
 #include <psychic-ui/components/List.hpp>
 #include <psychic-ui/components/NumberStepper.hpp>
@@ -19,6 +20,7 @@
 #include <psychic-ui/components/MenuBar.hpp>
 #include <psychic-ui/components/MenuButton.hpp>
 #include <psychic-ui/components/Select.hpp>
+#include <psychic-ui/components/Tabs.hpp>
 #include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/components/Toast.hpp>
 #include <psychic-ui/components/Tooltip.hpp>
@@ -670,6 +672,218 @@ TEST_CASE("A context menu opens at a point, inside the window", "[popup][menu]")
     const auto [x, y] = Popups::origin(menu);
     CHECK(x + menu.getWidth() <= 800 - 12);
     CHECK(y + menu.getHeight() <= 590); // Flipped above the point
+}
+
+// endregion
+
+// region Data containers
+
+namespace {
+    /**
+     * The menu bar's triggers' labels
+     */
+    std::vector<std::string> labels(const Div &bar) {
+        std::vector<std::string> list{};
+        for (const auto &child: bar.children()) {
+            list.push_back(dynamic_cast<const Button &>(*child).label());
+        }
+        return list;
+    }
+
+    Button &triggerAt(const Div &bar, const std::size_t index) {
+        return dynamic_cast<Button &>(*bar.children().at(index));
+    }
+
+    MenuItems barItems(const std::vector<std::string> &names) {
+        MenuItems items{};
+        for (const auto &name: names) {
+            items.push_back(Menu::item(name, {Menu::item("In " + name, []() {})}));
+        }
+        return items;
+    }
+
+    using Labels = std::vector<std::string>;
+}
+
+TEST_CASE("A menu bar has its triggers for the frame that shows its data", "[menu][data][frames]") {
+    Popups fixture{};
+    auto   &app = fixture.window->appContainer();
+
+    // One frame's styles and layout, before its paint
+    const auto frame = [&fixture]() { fixture.window->updateStylesAndLayout(); };
+    const auto shows = [](const Div &bar, const Labels &expected) {
+        REQUIRE(labels(bar) == expected);
+        for (const auto &child: bar.children()) {
+            CHECK(child->getWidth() > 0);
+            CHECK(child->getHeight() > 0);
+        }
+    };
+
+    SECTION("added to a window") {
+        auto &bar = app.add<MenuBar>(barItems({"File", "Edit"}));
+        frame();
+        shows(bar, {"File", "Edit"});
+    }
+
+    SECTION("given data before it is in a window") {
+        auto parent = std::make_shared<Div>();
+        auto &bar   = parent->add<MenuBar>(barItems({"File"}));
+        bar.data(barItems({"File", "Edit"}));
+        app.add(parent);
+        frame();
+        shows(bar, {"File", "Edit"});
+    }
+
+    SECTION("given data out of the window it was in") {
+        auto bar = std::make_shared<MenuBar>(barItems({"File"}));
+        app.add(bar);
+        frame();
+        app.remove(bar);
+        bar->data(barItems({"Edit", "View"}));
+        frame();
+        app.add(bar);
+        frame();
+        shows(*bar, {"Edit", "View"});
+    }
+
+    SECTION("given data in an idle window, which then idles again") {
+        auto &bar = app.add<MenuBar>(barItems({"File"}));
+        fixture.layout();
+        REQUIRE_FALSE(fixture.window->needsFrame());
+        bar.data(barItems({"Edit", "View"}));
+        CHECK(fixture.window->needsFrame());
+        frame();
+        shows(bar, {"Edit", "View"});
+        CHECK_FALSE(fixture.window->needsFrame());
+
+        bar.data(MenuItems{});
+        CHECK(fixture.window->needsFrame());
+        frame();
+        CHECK(bar.children().empty());
+        CHECK_FALSE(fixture.window->needsFrame());
+    }
+
+    SECTION("given data by the frame's own callbacks") {
+        auto &bar = app.add<MenuBar>(barItems({"File"}));
+        fixture.layout();
+        app.onResize([&bar]() { bar.data(barItems({"Edit", "View"})); });
+        app.width(700); // Laid out, and so told, in the frame
+        frame();
+        if (fixture.window->needsFrame()) {
+            frame(); // Set too late in that one
+        }
+        shows(bar, {"Edit", "View"});
+        CHECK_FALSE(fixture.window->needsFrame());
+    }
+}
+
+TEST_CASE("A data container builds its children once for the data set since the last frame", "[data][frames]") {
+    Popups      fixture{};
+    int         built = 0;
+    std::string made{};
+    auto container = std::make_shared<DataContainer<std::string>>(
+        std::vector<std::string>{"a"},
+        [&](const std::string &item) {
+            ++built;
+            made += item;
+            return std::make_shared<Div>();
+        }
+    );
+    CHECK(built == 0); // A subclass may not be constructed yet
+    fixture.window->appContainer().add(container);
+    fixture.layout();
+    CHECK(made == "a");
+
+    container->data({"b"});
+    container->data({"c", "d"});
+    fixture.layout();
+    CHECK(made == "acd");
+    CHECK(built == 3);
+
+    container->data({"c", "d"}); // The same: nothing to build
+    CHECK_FALSE(fixture.window->needsFrame());
+    fixture.layout();
+    CHECK(built == 3);
+}
+
+TEST_CASE("A menu bar given data by its open menu closes it and starts over", "[popup][menu][data]") {
+    Popups  fixture{};
+    MenuBar *bar  = nullptr;
+    int     calls = 0;
+    // A check item leaves its menu open
+    const auto toggled = [&](const bool /*checked*/) {
+        bar->data(barItems({"Edit", "View"}));
+        ++calls;
+    };
+    bar = &fixture.window->appContainer().add<MenuBar>(
+        MenuItems{Menu::item("File", {Menu::check("Advanced", false, toggled)}), Menu::item("Help", []() {})}
+    );
+    fixture.layout();
+    fixture.click(triggerAt(*bar, 0));
+    REQUIRE(fixture.top<Menu>() != nullptr);
+
+    SECTION("chosen with the mouse") { fixture.click(*fixture.top<Menu>()->rows()[0]); }
+
+    SECTION("chosen with the keyboard") {
+        fixture.key(Key::DOWN);
+        fixture.key(Key::ENTER);
+    }
+
+    CHECK(calls == 1);
+    CHECK(fixture.popupCount() == 0); // Its trigger is gone
+    REQUIRE(labels(*bar) == Labels{"Edit", "View"});
+    CHECK_FALSE(triggerAt(*bar, 0).selected());
+
+    // No menu is open for the bar: hovering doesn't open one, a click does, then hovering switches
+    fixture.hover(triggerAt(*bar, 1));
+    CHECK(fixture.popupCount() == 0);
+    fixture.click(triggerAt(*bar, 0));
+    REQUIRE(fixture.top<Menu>() != nullptr);
+    CHECK(fixture.top<Menu>()->rows()[0]->menuItem()->label == "In Edit");
+    fixture.key(Key::RIGHT);
+    REQUIRE(fixture.top<Menu>() != nullptr);
+    CHECK(fixture.top<Menu>()->rows()[0]->menuItem()->label == "In View");
+}
+
+TEST_CASE("A menu bar's focused trigger passes the focus to the one that takes its place", "[menu][data][focus]") {
+    Popups  fixture{};
+    MenuBar *bar = nullptr;
+    bar = &fixture.window->appContainer().add<MenuBar>(MenuItems{
+        Menu::item("File", {Menu::item("New", []() {})}),
+        Menu::item("Reload", [&bar]() { bar->data(barItems({"Edit", "View", "Help"})); }),
+    });
+    fixture.layout();
+    fixture.window->requestFocus(&triggerAt(*bar, 1), true);
+
+    SECTION("from its own click, with its ring") {
+        fixture.key(Key::ENTER);
+        REQUIRE(labels(*bar) == Labels{"Edit", "View", "Help"});
+        CHECK(fixture.window->focusedDiv() == &triggerAt(*bar, 1));
+        CHECK(triggerAt(*bar, 1).hasFocus());
+        CHECK(fixture.window->focusVisible());
+        fixture.key(Key::TAB); // On from there
+        CHECK(triggerAt(*bar, 2).hasFocus());
+    }
+
+    SECTION("none does: the bar keeps it") {
+        bar->data(barItems({"Edit"}));
+        fixture.layout();
+        CHECK(fixture.window->focusedDiv() == bar);
+    }
+}
+
+TEST_CASE("Tabs are built before one is selected", "[data][tabs]") {
+    Popups fixture{};
+    auto   &tabs = fixture.window->appContainer().add<Tabs<>>(
+        std::vector<std::string>{"One", "Two"}, [](const std::string &name) { return name; }
+    );
+    fixture.window->updateStylesAndLayout();
+    REQUIRE(labels(tabs) == Labels{"One", "Two"});
+    CHECK_FALSE(triggerAt(tabs, 0).selected());
+    CHECK_FALSE(triggerAt(tabs, 1).selected());
+    tabs.select("Two");
+    CHECK_FALSE(triggerAt(tabs, 0).selected());
+    CHECK(triggerAt(tabs, 1).selected());
 }
 
 // endregion

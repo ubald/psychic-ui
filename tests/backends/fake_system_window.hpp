@@ -30,7 +30,7 @@ namespace psychic_ui_tests {
         }
 
         /**
-         * Styles, layout and a raster render, twice since rendering creates the children of data containers
+         * Styles, layout and a raster render, twice for what a frame leaves to the next one
          */
         void layout(SkCanvas *canvas) {
             for (int i = 0; i < 2; ++i) {

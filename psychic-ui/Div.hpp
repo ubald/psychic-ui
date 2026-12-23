@@ -1240,6 +1240,11 @@ namespace psychic_ui {
         virtual void createStyles() {};
 
         /**
+         * Called when the div was given a style manager of its own (`setStyleManager`)
+         */
+        virtual void styleManagerChanged() {}
+
+        /**
          * Callback for when styles were updated
          */
         virtual void styleUpdated();
@@ -1336,8 +1341,8 @@ namespace psychic_ui {
         void drawShadow(SkCanvas *canvas);
         void drawDotGrid(SkCanvas *canvas);
         void drawOutline(SkCanvas *canvas);
-        void drawRoundedSides(SkCanvas *canvas) const; // Unequal borders on a rounded div
-        void drawSideLines(SkCanvas *canvas) const;    // Unequal borders on a square div
+        void drawSides(SkCanvas *canvas) const;     // Equal borders of their own colors, unequal ones on a rounded div
+        void drawSideLines(SkCanvas *canvas) const; // Unequal borders on a square div
 
         bool _drawBackground{false};
         bool _drawBorder{false};

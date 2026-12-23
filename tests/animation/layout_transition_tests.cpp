@@ -13,6 +13,7 @@
 #include <psychic-ui/Window.hpp>
 #include <psychic-ui/animation/Timing.hpp>
 #include <psychic-ui/components/DataGrid.hpp>
+#include <psychic-ui/components/List.hpp>
 #include <psychic-ui/components/Toast.hpp>
 #include <psychic-ui/components/Tree.hpp>
 #include <psychic-ui/skins/float/FloatSkins.hpp> // IWYU pragma: keep: skinSet<FloatSkins>(), which include-cleaner misses
@@ -152,7 +153,6 @@ TEST_CASE("Children have the `sliding` class while they slide, and paint over th
     CHECK(fixture.b->classNames().contains("sliding"));
     CHECK(fixture.a->classNames().contains("sliding"));
     CHECK_FALSE(fixture.c->classNames().contains("sliding"));
-    CHECK(fixture.window->styleManager()->valid());
     CHECK_FALSE(fixture.window->styleDirty());
     // Those that don't slide first, then those that do, each in document order
     CHECK(fixture.paint() == std::vector<const Div *>{fixture.c, fixture.b, fixture.a});
@@ -577,6 +577,33 @@ TEST_CASE("A sorted grid's rows slide to their new places, keeping the selection
     // Their opaque background blends back to nothing over the page, which looks the same
     fixture.frame(500ms + motion.slow + motion.fast);
     CHECK(fixture.settled());
+}
+
+TEST_CASE("Turning on reduced motion while a list's rows slide wakes the window to paint them in place", "[animation][layout-transition][list][reduced-motion]") {
+    Components fixture{};
+    auto &list = fixture.window->appContainer().add<List>();
+    auto &row  = list.row("First");
+    fixture.frame(0ms);
+    fixture.frame(500ms);
+    REQUIRE(fixture.settled());
+
+    list.add(0, std::make_shared<ListRow>("New")); // Pushes the other down
+    fixture.frame(500ms);
+    fixture.frame(500ms + motion.fast / 2);
+    REQUIRE(row.layoutSliding());
+    REQUIRE(Components::filled(row));
+
+    // From between two frames, while the loop waits: one frame paints it where it is, then the window idles
+    fixture.systemWindow.wakes = 0;
+    fixture.window->reducedMotion(true);
+    CHECK(fixture.systemWindow.wakes == 1);
+    fixture.window->updateAnimations(500ms + motion.fast / 2);
+    fixture.window->updateStylesAndLayout();
+    CHECK(row.layoutOffsetY() == 0.0f);
+    CHECK_FALSE(row.classNames().contains("sliding"));
+    CHECK_FALSE(Components::filled(row));
+    CHECK(fixture.window->untilNextFrame(500ms + motion.fast / 2) == std::nullopt);
+    CHECK(fixture.systemWindow.wakes == 1);
 }
 
 TEST_CASE("Rows sliding are opaque in the page's color, the selection in its own fill", "[animation][layout-transition][datagrid]") {

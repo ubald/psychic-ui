@@ -29,7 +29,7 @@ namespace {
         }
 
         void layout() {
-            // Twice: rendering creates the children of data containers (MenuBar, Menu)
+            // Twice, for what a frame leaves to the next one
             for (int i = 0; i < 2; ++i) {
                 updateStylesAndLayout();
                 render(surface->getCanvas());
