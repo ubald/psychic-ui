@@ -30,7 +30,8 @@ namespace psychic_ui {
         virtual Text *textView() = 0;
 
         /**
-         * Whether the value can go down and up: the button parts are `:disabled` at the bounds
+         * Whether the value can go down and up: the button parts are `:disabled` at the bounds, and when
+         * the stepper is disabled or read-only
          */
         virtual void setBounds(bool /*canDecrement*/, bool /*canIncrement*/) {}
 
@@ -47,8 +48,9 @@ namespace psychic_ui {
      * while it has the focus step it; typing a number and pressing Enter (or leaving the field) sets it, Escape
      * gives the typed text up. The value stays within `min()` and `max()`, and what is typed or stepped is rounded
      * to the decimals shown; a button at its bound is disabled. There is no press-and-hold repeat (no timer yet):
-     * holding Up or Down repeats instead. Its skin shows the buttons (`.decrement`, `.increment`) and the text
-     * (`.value`), and says which button a press is on.
+     * holding Up or Down repeats instead. Read-only (`readOnly(true)`), only `value(v)`, `sync(v)` and the range
+     * change it, and both buttons are disabled; its text can still be selected and copied. Its skin shows the
+     * buttons (`.decrement`, `.increment`) and the text (`.value`), and says which button a press is on.
      */
     class NumberStepper : public TextField<NumberStepperSkin> {
     public:
@@ -126,7 +128,8 @@ namespace psychic_ui {
 
         /**
          * Step the value up (or down with a negative count) by `count` steps, clamped and rounded to the decimals
-         * shown; a step finer than them moves by one of their units
+         * shown; a step finer than them moves by one of their units. It is the user's step, for an app's own keys
+         * or buttons: disabled or read-only, it does nothing (`value(v)` always sets the value).
          */
         void stepBy(int count);
 
@@ -184,5 +187,6 @@ namespace psychic_ui {
         bool fieldPress(const MouseEvent &event) override;
         void skinChanged() override;
         void enabledChanged() override;
+        void readOnlyChanged() override;
     };
 }

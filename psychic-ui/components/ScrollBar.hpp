@@ -39,6 +39,8 @@ namespace psychic_ui {
         ScrollDirection scrollDirection() const;
         void scrollPercentX(float scrollPercentX);
         void scrollPercentY(float scrollPercentY);
+        MouseEventStatus handleClick(const MouseEvent &event) override;
+        MouseEventStatus handleDoubleClick(const MouseEvent &event) override;
     protected:
         ScrollDirection      _direction{ScrollDirection::Vertical};
         std::shared_ptr<Div> _viewport{nullptr};
@@ -46,6 +48,7 @@ namespace psychic_ui {
         float                _dragOffset{0}; // Where the thumb was pressed, from its start
         void updateSkin();
         void dragTo(int windowX, int windowY);
+        static MouseEventStatus passThrough(MouseEventStatus status);
         void removedFromRender() override;
     };
 }

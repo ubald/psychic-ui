@@ -793,16 +793,18 @@ TEST_CASE("Density: the style manager follows the window's input mode", "[backen
     CHECK(window->styleManager()->density() == Density::Pointer);
     CHECK(sized.getWidth() == 24);
 
+    // With the next frame
     window->handleInputModeChange(InputMode::Touch);
+    CHECK(window->needsFrame());
+    systemWindow.layout();
     CHECK(window->styleManager()->density() == Density::Touch);
     CHECK(window->styleManager()->sizes().hitSlop == 12);
-    systemWindow.layout();
     CHECK(sized.getWidth() == 40);
 
     // A pen is a pointer
     window->handleInputModeChange(InputMode::Pen);
-    CHECK(window->styleManager()->density() == Density::Pointer);
     systemWindow.layout();
+    CHECK(window->styleManager()->density() == Density::Pointer);
     CHECK(sized.getWidth() == 24);
 }
 
@@ -835,10 +837,191 @@ TEST_CASE("Density: the default skins look the same in touch mode, with hit slop
     CHECK(button.computedStyle().hitSlop() == 0.0f);
 }
 
+namespace {
+    /**
+     * Sizes `.tall` from the current density
+     */
+    struct TallSheet : StyleSheet {
+        void load(StyleManager *manager) override {
+            manager->style(".tall").height(manager->sizes().controlSm);
+        }
+    };
+
+    /**
+     * Two controls, one above the other in a scrolling column, 24 px high with a pointer and 60 by touch: the first one
+     * by touch covers where the second one is with a pointer, at (50, 36)
+     */
+    struct DensityFixture {
+        std::shared_ptr<TestWindow> window{std::make_shared<TestWindow>()};
+        FakeSystemWindow            systemWindow{window};
+        Div                         &column{window->appContainer().add<Div>()};
+        Div                         &first{column.add<Div>()};
+        Div                         &second{column.add<Div>()};
+        std::vector<std::string>    log{};
+
+        DensityFixture() {
+            window->theme(Theme{.metrics = {.pointer = {.controlSm = 24}, .touch = {.controlSm = 60}}});
+            window->loadStyleSheet<TallSheet>();
+            column.width(100.0f).height(100.0f).overflow(Overflow::Scroll);
+            first.addClassName("tall").shrink(0).onClick([this] { log.emplace_back("first"); });
+            second.addClassName("tall").shrink(0).onClick([this] { log.emplace_back("second"); });
+            column.add<Div>().height(1000.0f).shrink(0);
+            systemWindow.layout();
+            REQUIRE(second.y() == 24);
+        }
+
+        DensityFixture(const DensityFixture &) = delete;
+        DensityFixture &operator=(const DensityFixture &) = delete;
+        DensityFixture(DensityFixture &&) = delete;
+        DensityFixture &operator=(DensityFixture &&) = delete;
+
+        ~DensityFixture() {
+            // The style manager is shared with the other tests
+            window->styleManager()->density(Density::Pointer);
+        }
+
+        /**
+         * A frame with the finger or the button still down: the sizes haven't moved, and nothing asks for more frames
+         */
+        void checkHeld(const Density density) {
+            systemWindow.layout();
+            CHECK(window->styleManager()->density() == density);
+            CHECK(first.getHeight() == (density == Density::Touch ? 60 : 24));
+            CHECK_FALSE(window->needsFrame());
+        }
+
+        /**
+         * The gesture is over: the window asks for a frame, which has the new sizes
+         */
+        void checkApplied(const Density density) {
+            CHECK(window->needsFrame());
+            systemWindow.layout();
+            CHECK(window->styleManager()->density() == density);
+            CHECK(first.getHeight() == (density == Density::Touch ? 60 : 24));
+        }
+    };
+}
+
+TEST_CASE("Density: touch sizes wait for the end of the gesture", "[backend][touch][theme]") {
+    DensityFixture fixture;
+    auto &window = *fixture.window;
+
+    SECTION("a tap clicks what the finger landed on") {
+        window.handleTouchPress(50.0f, 36.0f, 1s);
+        CHECK(window.inputMode() == InputMode::Touch);
+        fixture.checkHeld(Density::Pointer);
+        window.handleTouchRelease(50.0f, 36.0f, 1s + 100ms);
+        CHECK(fixture.log == std::vector<std::string>{"second"});
+    }
+
+    SECTION("a pan that lifts at rest") {
+        window.handleTouchPress(50.0f, 90.0f, 1s);
+        window.handleTouchMove(50.0f, 60.0f, 1s + 30ms);
+        fixture.checkHeld(Density::Pointer);
+        CHECK(fixture.column.scrollY() == -30);
+        window.handleTouchRelease(50.0f, 60.0f, 2s);
+    }
+
+    SECTION("a pan that flings") {
+        window.handleTouchPress(50.0f, 90.0f, 1s);
+        window.handleTouchMove(50.0f, 70.0f, 1s + 10ms);
+        window.handleTouchMove(50.0f, 50.0f, 1s + 20ms);
+        fixture.checkHeld(Density::Pointer);
+        window.handleTouchRelease(50.0f, 50.0f, 1s + 20ms);
+        REQUIRE(window.animating());
+    }
+
+    SECTION("a long press") {
+        bool asked = false;
+        fixture.second.onContextMenuRequest([&] { asked = true; });
+        window.handleTouchPress(50.0f, 36.0f, 1s);
+        fixture.checkHeld(Density::Pointer);
+        window.updateGestures(1s + 500ms);
+        CHECK(asked);
+        fixture.checkHeld(Density::Pointer);
+        window.handleTouchRelease(50.0f, 36.0f, 2s);
+        CHECK(fixture.log.empty());
+    }
+
+    SECTION("a drag and its drop") {
+        fixture.second.dragSource([](const MouseEvent &) { return DragPayload{.type = "test"}; })
+               .onDragStart([&] { fixture.log.emplace_back("drag second"); });
+        fixture.first.dropTarget([](const DragPayload &) { return true; })
+               .onDrop([&] { fixture.log.emplace_back("drop on first"); });
+        window.handleTouchPress(50.0f, 36.0f, 1s);
+        fixture.checkHeld(Density::Pointer);
+        window.updateGestures(1s + 500ms);
+        window.handleTouchMove(50.0f, 12.0f, 1s + 600ms);
+        fixture.checkHeld(Density::Pointer);
+        window.handleTouchRelease(50.0f, 12.0f, 1s + 700ms);
+        CHECK(fixture.log == std::vector<std::string>{"drag second", "drop on first"});
+    }
+
+    SECTION("a pinch, until both fingers lift") {
+        window.handleTouchPress(20.0f, 36.0f, 1s, 1);
+        window.handleTouchPress(80.0f, 36.0f, 1s + 10ms, 2);
+        fixture.checkHeld(Density::Pointer);
+        window.handleTouchRelease(20.0f, 36.0f, 1s + 20ms, 1);
+        fixture.checkHeld(Density::Pointer);
+        window.handleTouchRelease(80.0f, 36.0f, 1s + 30ms, 2);
+    }
+
+    SECTION("a touch cancel") {
+        window.handleTouchPress(50.0f, 36.0f, 1s);
+        fixture.checkHeld(Density::Pointer);
+        window.handleTouchCancel(1s + 10ms);
+        CHECK(fixture.log.empty());
+    }
+
+    SECTION("a finger lost while the window was hidden") {
+        window.handleTouchPress(50.0f, 36.0f, 1s);
+        fixture.checkHeld(Density::Pointer);
+        window.setWindowVisible(false);
+        window.setWindowVisible(true);
+        fixture.checkApplied(Density::Touch);
+        // The next finger is a first one, not a pinch's second
+        window.handleTouchPress(50.0f, 90.0f, 3s, 7);
+        window.handleTouchRelease(50.0f, 90.0f, 3s + 50ms, 7);
+        CHECK(fixture.log == std::vector<std::string>{"second"});
+        return;
+    }
+
+    fixture.checkApplied(Density::Touch);
+}
+
+TEST_CASE("Density: pointer sizes wait for the button's release", "[backend][touch][theme]") {
+    DensityFixture fixture;
+    auto &window = *fixture.window;
+    window.handleTouchPress(50.0f, 36.0f, 1s);
+    window.handleTouchRelease(50.0f, 36.0f, 1s + 50ms);
+    fixture.log.clear();
+    fixture.checkApplied(Density::Touch);
+    REQUIRE(fixture.second.y() == 60);
+
+    SECTION("a mouse press that switches back clicks what it landed on") {
+        window.handleInputModeChange(InputMode::Pointer);
+        window.handleMouseButtonChange({.x = 50, .y = 40, .button = MouseButton::LEFT, .down = true});
+        fixture.checkHeld(Density::Touch);
+        window.handleMouseButtonChange({.x = 50, .y = 40, .button = MouseButton::LEFT, .down = false});
+        CHECK(fixture.log == std::vector<std::string>{"first"});
+    }
+
+    SECTION("the mouse moving while a finger is down") {
+        window.handleTouchPress(50.0f, 40.0f, 3s);
+        window.handleInputModeChange(InputMode::Pointer);
+        fixture.checkHeld(Density::Touch);
+        window.handleTouchRelease(50.0f, 40.0f, 3s + 50ms);
+        CHECK(fixture.log == std::vector<std::string>{"first"});
+    }
+
+    fixture.checkApplied(Density::Pointer);
+}
+
 TEST_CASE("Density: a new window starts with the pointer density", "[backend][touch][theme]") {
     {
         auto window = std::make_shared<TestWindow>();
         window->handleInputModeChange(InputMode::Touch);
+        window->updateStylesAndLayout();
         CHECK(window->styleManager()->density() == Density::Touch);
     }
     auto window = std::make_shared<TestWindow>();

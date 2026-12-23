@@ -8,8 +8,11 @@
 #include <psychic-ui/components/Button.hpp>
 #include <psychic-ui/components/CheckBox.hpp>
 #include <psychic-ui/components/Range.hpp>
+#include <psychic-ui/components/ScrollBar.hpp>
 #include <psychic-ui/psychic-ui.hpp>
+#include <psychic-ui/skins/pivotal/PivotalSkins.hpp>
 #include <psychic-ui/style/StyleManager.hpp>
+#include <psychic-ui/style/Values.hpp>
 
 using namespace psychic_ui;
 
@@ -208,4 +211,93 @@ TEST_CASE("a button looks pressed and clicks for the left button only", "[div][e
     t.release(inX, inY);
     CHECK_FALSE(button.selected());
     CHECK(clicks == 1);
+}
+
+// A disabled div's clicks go nowhere: not to its callbacks, nor to what is underneath
+TEST_CASE("a disabled div takes its clicks without emitting them", "[div][events][disabled]") {
+    const Tree t;
+    int        underneath       = 0;
+    int        underneathDouble = 0;
+    t.box->onClick([&] { ++underneath; })
+          .onDoubleClick([&] { ++underneathDouble; });
+    int   clicks       = 0;
+    int   doubleClicks = 0;
+    auto &child        = t.box->add<Div>().size(50, 50);
+    auto  doubleClick  = [&] {
+        for (int i = 0; i < 2; ++i) {
+            t.press(10, 10);
+            t.release(10, 10);
+        }
+    };
+
+    SECTION("with callbacks") {
+        child.onClick([&] { ++clicks; })
+             .onDoubleClick([&] { ++doubleClicks; })
+             .enabled(false);
+        t.window->updateStylesAndLayout();
+        doubleClick();
+        CHECK(clicks == 0);
+        CHECK(doubleClicks == 0);
+        CHECK(underneath == 0);
+        CHECK(underneathDouble == 0);
+
+        child.enabled(true);
+        doubleClick();
+        CHECK(clicks == 2);
+        CHECK(doubleClicks >= 1);
+        CHECK(underneath == 0);
+        CHECK(underneathDouble == 0);
+    }
+
+    SECTION("without any") {
+        child.enabled(false);
+        t.window->updateStylesAndLayout();
+        doubleClick();
+        CHECK(underneath == 0);
+        CHECK(underneathDouble == 0);
+    }
+
+    SECTION("unless the mouse passes through it") {
+        child.enabled(false).mouseEnabled(false);
+        t.window->updateStylesAndLayout();
+        doubleClick();
+        CHECK(underneath == 2);
+        CHECK(underneathDouble == 1);
+    }
+
+    SECTION("disabled between the press and the release") {
+        child.onClick([&] { ++clicks; });
+        t.window->updateStylesAndLayout();
+        t.press(10, 10);
+        child.enabled(false);
+        t.release(10, 10);
+        CHECK(clicks == 0);
+        CHECK(underneath == 0);
+    }
+}
+
+// The library disables a scroll bar with nothing to scroll, which isn't shown: it must not take its box's clicks
+TEST_CASE("a scroll bar with nothing to scroll lets clicks through", "[div][events][disabled]") {
+    const Tree t;
+    t.window->skinSet<PivotalSkins>();
+    int        clicks       = 0;
+    int        doubleClicks = 0;
+    t.box->onClick([&] { ++clicks; })
+          .onDoubleClick([&] { ++doubleClicks; });
+    auto &viewport = t.box->add<Div>().size(50, 50);
+    auto &bar      = t.box->add<ScrollBar>(viewport).position(Position::Absolute).left(80).top(0).width(20).height(100);
+    t.window->updateStylesAndLayout();
+    REQUIRE_FALSE(bar.enabled());
+
+    int x = 0;
+    int y = 0;
+    bar.localToGlobal(x, y);
+    const auto inX = static_cast<float>(x + 10);
+    const auto inY = static_cast<float>(y + 50);
+    for (int i = 0; i < 2; ++i) {
+        t.press(inX, inY);
+        t.release(inX, inY);
+    }
+    CHECK(clicks == 2);
+    CHECK(doubleClicks == 1);
 }

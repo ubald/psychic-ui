@@ -354,7 +354,9 @@ namespace psychic_ui {
 
         /**
          * Called by the backends with the device each input event came from: a change restyles the window
-         * (`:touch`) and emits `inputModeChanged`, the same mode again does nothing
+         * (`:touch`) and emits `inputModeChanged`, the same mode again does nothing. The style manager's density
+         * follows with the next frame that has no finger down and no button held, so that a gesture ends on the
+         * layout it started on.
          */
         virtual void handleInputModeChange(InputMode mode);
 
@@ -837,6 +839,17 @@ namespace psychic_ui {
         Cursor _cursor{Cursor::Arrow};
 
         InputMode _inputMode{InputMode::Pointer};
+        bool      _densityStale{false}; // The input mode changed since the density last followed it
+
+        /**
+         * Whether the density has to follow the input mode, and nothing is held that it would move the layout under
+         */
+        bool densityDue() const;
+
+        /**
+         * Before the frame's styles: the density follows the input mode, when it's due
+         */
+        void updateDensity();
 
         bool _focusVisible{false};
 

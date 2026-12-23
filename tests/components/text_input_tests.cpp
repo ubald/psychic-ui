@@ -10,6 +10,8 @@
 #include <psychic-ui/components/Text.hpp>
 #include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/psychic-ui.hpp>
+#include <psychic-ui/skins/base/TextInputSkinBase.hpp>
+#include <psychic-ui/skins/desk/DeskSkins.hpp>
 #include <psychic-ui/style/Values.hpp>
 #include <psychic-ui/themes/Theme.hpp>
 #include <psychic-ui/themes/pivotal.hpp>
@@ -272,6 +274,83 @@ TEST_CASE("TextInput: a new skin shows the text and the selection", "[components
 
     fixture.type("there");
     CHECK(fixture.input.text() == "Hello there");
+}
+
+namespace {
+    /**
+     * A press before the first character, dragged to the fifth. The field is away from the window's edge and the old skin
+     * is held, so that a drag still asking the old view selects the wrong characters rather than reading freed memory.
+     */
+    std::shared_ptr<TextInputSkin> startDrag(Field &fixture) {
+        fixture.input.marginLeft(60);
+        fixture.layout();
+        fixture.press(fixture.at(0));
+        fixture.move(fixture.at(5));
+        REQUIRE(fixture.input.selection() == std::pair{0u, 5u});
+        return fixture.input.skin();
+    }
+
+    /**
+     * The drag goes on in the field's current view, both ways, until the release
+     */
+    void checkDragGoesOn(Field &fixture) {
+        fixture.move(fixture.at(8));
+        CHECK(fixture.input.selection() == std::pair{0u, 8u});
+        CHECK(fixture.view().selection() == std::pair{0u, 8u});
+        fixture.move(fixture.at(3));
+        CHECK(fixture.input.selection() == std::pair{0u, 3u});
+        fixture.release(fixture.at(3));
+        fixture.move(fixture.at(11));
+        CHECK(fixture.input.selection() == std::pair{0u, 3u});
+    }
+}
+
+TEST_CASE("TextInput: a drag selection goes on in a skin set by hand, once it is laid out", "[components][text-input][mouse][skin]") {
+    Field      fixture;
+    const auto before = startDrag(fixture);
+    const auto point  = fixture.at(8);
+
+    fixture.input.skin(std::make_shared<TextInputSkinBase>());
+    REQUIRE(fixture.input.skin() != before);
+    fixture.move(point); // The new view has no geometry yet: nothing to ask it
+    CHECK(fixture.input.selection() == std::pair{0u, 5u});
+    CHECK(fixture.view().selection() == std::pair{0u, 5u});
+
+    fixture.layout();
+    checkDragGoesOn(fixture);
+}
+
+TEST_CASE("TextInput: a drag selection waits while the field has no skin", "[components][text-input][mouse][skin]") {
+    Field      fixture;
+    const auto before = startDrag(fixture);
+    const auto point  = fixture.at(8);
+
+    fixture.input.skin(std::shared_ptr<TextInputSkin>{});
+    fixture.move(point);
+    CHECK(fixture.input.selection() == std::pair{0u, 5u});
+    fixture.layout();
+    fixture.move(point);
+    CHECK(fixture.input.selection() == std::pair{0u, 5u});
+
+    fixture.input.skin(std::make_shared<TextInputSkinBase>());
+    fixture.layout();
+    checkDragGoesOn(fixture);
+}
+
+TEST_CASE("TextInput: a drag selection goes on in the skin of another variant or skin set", "[components][text-input][mouse][skin]") {
+    Field      fixture;
+    const auto before = startDrag(fixture);
+
+    SECTION("variant") {
+        fixture.input.skin("bare");
+    }
+    SECTION("skin set") {
+        fixture.window->skinSet<DeskSkins>();
+    }
+    fixture.layout();
+    REQUIRE(fixture.input.skin() != before);
+    CHECK(fixture.input.selection() == std::pair{0u, 5u});
+    checkDragGoesOn(fixture);
 }
 
 TEST_CASE("TextInput: the selection shows only while the field has the focus", "[components][text-input][skins]") {

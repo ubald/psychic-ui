@@ -108,7 +108,7 @@ namespace psychic_ui {
          * A press at this point (window coordinates) is about to be dispatched: close the popups it is outside of
          * that a press outside dismisses, topmost first, until one it is inside of, or a modal one that stays
          * @param contextPress A right press: closing a popup that `passesContextPress` doesn't stop it
-         * @return Whether it closed a modal popup without landing in another popup: the press goes no further
+         * @return Whether it closed a modal popup, even over another popup: the press goes no further
          */
         bool pressOutside(int x, int y, bool contextPress = false);
 
