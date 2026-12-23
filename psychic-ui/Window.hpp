@@ -24,6 +24,7 @@
 #include "style/Style.hpp"
 #include "components/Menu.hpp"
 #include "signals/Signal.hpp"
+#include "signals/Slot.hpp"
 #include "SystemWindow.hpp"
 
 namespace psychic_ui {
@@ -743,6 +744,15 @@ namespace psychic_ui {
         // endregion
 
         // region Popups
+
+        /**
+         * The menu closed: emit menuClosed, once for each time it was opened
+         */
+        void handleMenuClosed(const Menu *menu);
+
+        // On the menus opened here, until they close: apps keep menus, to open them again or in another window. By
+        // menu, since a handler of menuClosed can open one while another is opening.
+        std::unordered_map<const Menu *, ScopedSlot> _menuSlots{};
 
         std::shared_ptr<ToastStack> _toasts{};
         std::shared_ptr<Tooltip>    _tooltip{};     // Open, or nullptr
