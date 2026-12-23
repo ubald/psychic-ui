@@ -229,6 +229,148 @@ TEST_CASE("A press outside a menu closes it and goes no further", "[popup][menu]
     CHECK(fixture.secondClicks == 1);
 }
 
+TEST_CASE("A menu kept and opened again tells the window once each time it closes", "[popup][menu]") {
+    const Popups fixture{};
+    const auto   menu   = std::make_shared<Menu>(MenuItems{Menu::item("One", []() {})});
+    int          opened = 0;
+    int          closed = 0;
+    int          own    = 0;
+    fixture.window->onMenuOpen([&]() { ++opened; });
+    fixture.window->onMenuClose([&]() { ++closed; });
+    menu->onClose([&]() { ++own; }); // The app's: stays
+
+    for (int i = 1; i <= 3; ++i) {
+        fixture.window->openMenu(menu);
+        fixture.window->closeMenu();
+        CHECK(opened == i);
+        CHECK(closed == i);
+        CHECK(own == i);
+    }
+
+    // Opened while it is open: it closes first
+    fixture.window->openMenu(menu);
+    fixture.window->openMenu(menu);
+    CHECK(opened == 5);
+    CHECK(closed == 4);
+
+    // Taken out without closing, then opened again
+    fixture.window->overlay().remove(*menu);
+    fixture.window->openMenu(menu);
+    const int before = closed;
+    fixture.window->closeMenu();
+    CHECK(closed == before + 1);
+    CHECK(own == 5);
+}
+
+TEST_CASE("A menu kept after its window is destroyed opens in another", "[popup][menu]") {
+    const auto menu = std::make_shared<Menu>(MenuItems{Menu::item("One", []() {})});
+
+    {
+        const Popups first{};
+        first.window->openMenu(menu);
+        first.window->closeMenu();
+    }
+    CHECK(menu->closed.subscriptionCount() == 0); // Nothing left to call the destroyed window
+
+    const Popups second{};
+    int          closed = 0;
+    second.window->onMenuClose([&]() { ++closed; });
+    second.window->openMenu(menu);
+    second.window->closeMenu();
+    CHECK(closed == 1);
+}
+
+TEST_CASE("A menu open when its window is destroyed forgets it", "[popup][menu]") {
+    const auto menu = std::make_shared<Menu>(MenuItems{Menu::item("One", []() {})});
+    {
+        const Popups fixture{};
+        fixture.window->openMenu(menu);
+    }
+    CHECK(menu->closed.subscriptionCount() == 0);
+}
+
+TEST_CASE("A menu opened in another window closes in the first one, then only in the other", "[popup][menu]") {
+    const Popups first{};
+    const Popups second{};
+    const auto   menu         = std::make_shared<Menu>(MenuItems{Menu::item("One", []() {})});
+    int          firstClosed  = 0;
+    int          secondClosed = 0;
+    first.window->onMenuClose([&]() { ++firstClosed; });
+    second.window->onMenuClose([&]() { ++secondClosed; });
+    first.window->openMenu(menu);
+    second.window->openMenu(menu);
+    CHECK(firstClosed == 1);
+    CHECK(secondClosed == 0);
+    second.window->closeMenu();
+    CHECK(firstClosed == 1);
+    CHECK(secondClosed == 1);
+}
+
+TEST_CASE("A menu replaced by another closes before the other opens", "[popup][menu]") {
+    const Popups             fixture{};
+    std::vector<std::string> events{};
+    fixture.window->onMenuOpen([&]() { events.emplace_back("open"); });
+    fixture.window->onMenuClose([&]() { events.emplace_back("close"); });
+    fixture.window->openMenu({Menu::item("One", []() {})}, fixture.first);
+    fixture.window->openMenu({Menu::item("Two", []() {})}, fixture.second);
+    CHECK(events == std::vector<std::string>{"open", "close", "open"});
+    fixture.window->closeMenu();
+    CHECK(events == std::vector<std::string>{"open", "close", "open", "close"});
+}
+
+TEST_CASE("A menu opened again as it closes tells the window of each closing", "[popup][menu]") {
+    const Popups             fixture{};
+    const auto               menu = std::make_shared<Menu>(MenuItems{Menu::item("One", []() {})});
+    std::vector<std::string> events{};
+    bool                     again = true;
+    const auto               reopen = [&]() {
+        if (std::exchange(again, false)) {
+            fixture.window->openMenu(menu);
+        }
+    };
+
+    SECTION("from menuClosed") {
+        fixture.window->onMenuOpen([&]() { events.emplace_back("open"); });
+        fixture.window->onMenuClose([&]() {
+            events.emplace_back("close");
+            reopen();
+        });
+        fixture.window->openMenu(menu);
+    }
+
+    SECTION("from its own closed, before the window's") {
+        fixture.window->onMenuOpen([&]() { events.emplace_back("open"); });
+        fixture.window->onMenuClose([&]() { events.emplace_back("close"); });
+        menu->onClose(reopen);
+        fixture.window->openMenu(menu);
+    }
+
+    fixture.window->closeMenu();
+    CHECK(menu->isOpen());
+    CHECK(events == std::vector<std::string>{"open", "close", "open"});
+    fixture.window->closeMenu();
+    CHECK_FALSE(menu->isOpen());
+    CHECK(events == std::vector<std::string>{"open", "close", "open", "close"});
+}
+
+TEST_CASE("A menu opened from menuClosed while another replaces the first still tells the window it closes", "[popup][menu]") {
+    const Popups fixture{};
+    int          opened = 0;
+    int          closed = 0;
+    fixture.window->onMenuOpen([&]() { ++opened; });
+    fixture.window->onMenuClose([&]() {
+        if (++closed == 1) {
+            fixture.window->openMenu({Menu::item("Nested", []() {})}, fixture.first);
+        }
+    });
+    fixture.window->openMenu({Menu::item("One", []() {})}, fixture.first);
+    fixture.window->openMenu({Menu::item("Two", []() {})}, fixture.second); // Over the nested one
+    CHECK(opened == 3);
+    CHECK(closed == 1);
+    fixture.window->closeMenu(); // Both
+    CHECK(closed == 3);
+}
+
 TEST_CASE("A press inside a menu doesn't close it, Escape does", "[popup][menu][dismiss]") {
     Popups fixture{};
     const Menu &menu = fixture.window->openMenu({Menu::check("Check", false)}, fixture.first);

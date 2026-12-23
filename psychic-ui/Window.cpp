@@ -781,11 +781,22 @@ namespace psychic_ui {
 
     Menu &Window::openMenu(const std::shared_ptr<Menu> &menu) {
         closeMenu();
+        std::erase_if(_menuSlots, [](const auto &entry) { return !entry.second.connected(); }); // Menus destroyed open
+        if (!menu->isOpen()) {
+            handleMenuClosed(menu.get()); // Opened again by a handler of its `closed` that ran before ours
+        }
         hideTooltip(false);
         _overlay->open(menu);
-        menu->onClose([this]() { menuClosed.emit(); });
+        _menuSlots[menu.get()] = menu->closed.subscribe([this, closed = menu.get()]() { handleMenuClosed(closed); });
         menuOpened.emit();
         return *menu;
+    }
+
+    void Window::handleMenuClosed(const Menu *menu) {
+        // Forgotten first: a handler may open it again
+        if (_menuSlots.erase(menu) > 0) {
+            menuClosed.emit();
+        }
     }
 
     Menu &Window::openContextMenu(const MenuItems &items, const float x, const float y, const bool fromKeyboard) {
