@@ -1,9 +1,21 @@
 name: CI
 
+# A branch with a pull request is built by its pull_request runs only: a push run
+# too would build it twice, and out of reach of the concurrency group below.
 on:
   push:
+    branches: [master, revival-2026]
   pull_request:
+    types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
+
+# A pull request's runs share a group, where a new run cancels the one running
+# or queued. Merging or closing it starts a run whose jobs are all skipped, only
+# to do that: GitHub cancels without waiting for a runner. Other runs are each
+# alone in their group.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 # Builds without Nix, from system packages only. Ubuntu 24.04 packages neither
 # SDL3 nor GLFW 3.4, so CMake fetches and builds them: the X11, Wayland, EGL
@@ -16,6 +28,7 @@ on:
 jobs:
   linux:
     name: Linux
+    if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -73,6 +86,7 @@ jobs:
 
   macos:
     name: macOS
+    if: github.event.action != 'closed'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7

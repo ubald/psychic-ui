@@ -24,6 +24,7 @@
 #include "style/Style.hpp"
 #include "components/Menu.hpp"
 #include "signals/Signal.hpp"
+#include "signals/Slot.hpp"
 #include "SystemWindow.hpp"
 
 namespace psychic_ui {
@@ -713,7 +714,7 @@ namespace psychic_ui {
         /**
          * A key or a character from the system window. Escape closes the topmost popup and Tab moves the focus
          * first; otherwise it bubbles up the focus path, deepest first, until a handler returns true (it used it),
-         * not past the topmost popup that traps the focus: up to the window's own handlers, which also get it when
+         * not past an open popup that traps the focus: up to the window's own handlers, which also get it when
          * nothing has the focus, so that the app's shortcuts work wherever the focus is.
          * @return Whether something used it
          */
@@ -743,6 +744,15 @@ namespace psychic_ui {
         // endregion
 
         // region Popups
+
+        /**
+         * The menu closed: emit menuClosed, once for each time it was opened
+         */
+        void handleMenuClosed(const Menu *menu);
+
+        // On the menus opened here, until they close: apps keep menus, to open them again or in another window. By
+        // menu, since a handler of menuClosed can open one while another is opening.
+        std::unordered_map<const Menu *, ScopedSlot> _menuSlots{};
 
         std::shared_ptr<ToastStack> _toasts{};
         std::shared_ptr<Tooltip>    _tooltip{};     // Open, or nullptr
