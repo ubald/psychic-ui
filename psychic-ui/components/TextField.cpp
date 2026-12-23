@@ -129,7 +129,7 @@ namespace psychic_ui {
         if (fieldKey(key, mod)) {
             return true;
         }
-        if (!_editing.keeps(key, mod)) {
+        if (!keepsKey(key, mod)) {
             return false;
         }
         WindowClipboard clipboard{window()};

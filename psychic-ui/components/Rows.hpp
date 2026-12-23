@@ -145,7 +145,7 @@ namespace psychic_ui {
 
         /**
          * A key pressed while the focus is in the group, on `row` (the focused row, else the selection; may be
-         * nullptr). Return whether it was handled.
+         * nullptr), without Ctrl, Alt or Super, which make it the app's. Return whether it was handled.
          */
         virtual bool handleRowKey(SelectableRow *row, Key key, Mod mod);
 

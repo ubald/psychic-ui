@@ -66,7 +66,7 @@ namespace psychic_ui {
     bool Splitter::keyDivider(const Key key, const Mod modifiers) {
         // The arrows along the splitter, bare or with Shift (ten steps), move the divider toward them; the rest goes
         // up to the app's shortcuts
-        if (!_enabled || modifiers.ctrl || modifiers.alt || modifiers.super) {
+        if (!_enabled || modifiers.shortcut()) {
             return false;
         }
         const bool horizontal = _orientation == Orientation::Horizontal;

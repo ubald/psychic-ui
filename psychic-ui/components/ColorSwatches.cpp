@@ -24,8 +24,8 @@ namespace psychic_ui {
 
         _focusEnabled = true; // Tab reaches it; the arrows, Home and End move its focus among the chips
 
-        const auto key = [this](const Key key, const Mod /*modifiers*/) {
-            if (!_enabled || _colors.empty()) {
+        const auto key = [this](const Key key, const Mod modifiers) {
+            if (!_enabled || modifiers.shortcut() || _colors.empty()) {
                 return false;
             }
             const int last = static_cast<int>(_colors.size()) - 1;

@@ -237,6 +237,10 @@ TEST_CASE("GLFW keys map to Psychic UI keys", "[keyboard][glfw]") {
     CHECK_FALSE(mod.ctrl);
     CHECK_FALSE(mod.alt);
     CHECK(mod.super);
+
+    // Lock keys aren't modifiers
+    const Mod locks = GLFWSystemWindow::mapMods(GLFW_MOD_CAPS_LOCK | GLFW_MOD_NUM_LOCK);
+    CHECK_FALSE((locks.shift || locks.shortcut()));
 }
 
 TEST_CASE("GLFW: every cursor has a standard cursor", "[backend][glfw][drag]") {

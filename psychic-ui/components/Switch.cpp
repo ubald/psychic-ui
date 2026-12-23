@@ -19,8 +19,8 @@ namespace psychic_ui {
         _focusEnabled  = true; // Tab reaches it; Space or Enter flips it
 
         keyPressed.subscribe(
-            [this](const Key key, const Mod /*modifiers*/) {
-                if (!_enabled || (key != Key::SPACE && key != Key::ENTER)) {
+            [this](const Key key, const Mod modifiers) {
+                if (!_enabled || modifiers.shortcut() || (key != Key::SPACE && key != Key::ENTER)) {
                     return false;
                 }
                 updateChecked(!_checked);

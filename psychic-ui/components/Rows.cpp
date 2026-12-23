@@ -110,7 +110,7 @@ namespace psychic_ui {
 
         keyPressed.subscribe(
             [this](const Key key, const Mod mod) {
-                if (!_enabled) {
+                if (!_enabled || mod.shortcut()) {
                     return false;
                 }
                 // The row with the focus (the focus is in the group, maybe deeper), else the selection
@@ -335,6 +335,9 @@ namespace psychic_ui {
                 moveTo(all.front());
                 return true;
             case Key::SPACE:
+                if (!row || !row->hasFocus()) {
+                    return false; // The focus is elsewhere in the group (a disabled sort header), not on a row
+                }
                 if (it != all.end()) {
                     moveTo(row);
                 }

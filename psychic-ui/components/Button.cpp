@@ -16,8 +16,8 @@ namespace psychic_ui {
         _focusEnabled  = true;  // Tab reaches it; Space or Enter clicks it
 
         keyPressed.subscribe(
-            [this](const Key key, const Mod /*modifiers*/) {
-                if (!_enabled || (key != Key::SPACE && key != Key::ENTER && key != Key::KP_ENTER)) {
+            [this](const Key key, const Mod modifiers) {
+                if (!_enabled || modifiers.shortcut() || (key != Key::SPACE && key != Key::ENTER && key != Key::KP_ENTER)) {
                     return false;
                 }
                 MouseEvent click = mouseEventAtCenter();

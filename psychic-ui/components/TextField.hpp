@@ -95,6 +95,11 @@ namespace psychic_ui {
         virtual bool fieldKey(Key /*key*/, Mod /*mod*/) { return false; }
 
         /**
+         * Whether editing keeps a key `fieldKey` didn't use, from the app's shortcuts too
+         */
+        virtual bool keepsKey(Key key, Mod mod) const { return _editing.keeps(key, mod); }
+
+        /**
          * A left press, before it places the caret or starts a selection (a button part of the skin's); the field is
          * kept alive meanwhile
          * @return Whether it was used (then the text doesn't see it)
@@ -147,7 +152,7 @@ namespace psychic_ui {
         void updateText(const std::string &text);
         void updateReadOnly(bool readOnly);
         /**
-         * A key on the field: its own (`fieldKey`), then editing's, for those it keeps (`TextEditing::keeps`)
+         * A key on the field: its own (`fieldKey`), then editing's, for those it keeps (`keepsKey`)
          * @return Whether it used the key
          */
         bool handleKey(Key key, Mod mod);

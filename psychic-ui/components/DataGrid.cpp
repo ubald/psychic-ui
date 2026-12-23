@@ -206,8 +206,9 @@ namespace psychic_ui {
             const int index = static_cast<int>(i);
             sort.onClick([this, index]() { cycleSort(index); });
             sort.onKeyPress(
-                [this, index](const Key key, Mod) {
-                    if (key != Key::ENTER && key != Key::KP_ENTER && key != Key::SPACE) {
+                [this, index, &sort](const Key key, const Mod modifiers) {
+                    if (!sort.enabled() || modifiers.shortcut()
+                        || (key != Key::ENTER && key != Key::KP_ENTER && key != Key::SPACE)) {
                         return false;
                     }
                     cycleSort(index);

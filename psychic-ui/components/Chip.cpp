@@ -32,15 +32,15 @@ namespace psychic_ui {
         clicked.subscribe([]() {});
 
         keyPressed.subscribe(
-            [this](const Key key, const Mod /*mod*/) {
-                if (!_enabled) {
+            [this](const Key key, const Mod modifiers) {
+                if (!_enabled || modifiers.shortcut()) {
                     return false;
                 }
                 if (key == Key::ENTER || key == Key::KP_ENTER || key == Key::SPACE) {
                     clicked.emit(mouseEventAtCenter());
                     return true;
                 }
-                if (key == Key::BACKSPACE || key == Key::DELETE) {
+                if (_removable && (key == Key::BACKSPACE || key == Key::DELETE)) {
                     dismiss();
                     return true;
                 }
