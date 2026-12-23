@@ -167,7 +167,12 @@ namespace psychic_ui {
         updateDisclosure();
         if (Tree *t = tree()) {
             if (!_expanded) {
-                t->collapsed(*this);
+                const auto weakRow  = _row->weak_from_this();
+                const auto weakTree = t->weak_from_this();
+                t->collapsed(*this); // May select us
+                if (!Tree::stillIn(weakTree, weakRow)) {
+                    return;
+                }
             }
             t->expansionChanged.emit(this, _expanded);
         }
@@ -296,7 +301,12 @@ namespace psychic_ui {
             refocus = refocus || (row->hasFocus() && inside(row));
         }
         if (inside(_selection)) {
+            const auto weakRow  = node._row->weak_from_this();
+            const auto weakTree = weak_from_this();
             updateSelection(node._row);
+            if (!stillIn(weakTree, weakRow)) {
+                return;
+            }
         }
         if (Window *win = window(); win && refocus) {
             win->requestFocus(node._row, win->focusVisible());
