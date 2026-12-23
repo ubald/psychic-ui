@@ -294,6 +294,9 @@ namespace psychic_ui {
     void Window::setWindowVisible(bool value) {
         if (_windowVisible != value) {
             _windowVisible = value;
+            if (_windowVisible && _touchPhase != TouchPhase::None) {
+                touchAbort(); // The finger may have lifted unseen while the window was hidden
+            }
             if (_systemWindow) {
                 _systemWindow->setVisible(_windowVisible);
             }
@@ -419,6 +422,8 @@ namespace psychic_ui {
     void Window::updateStylesAndLayout() {
         // This frame draws what was asked for
         _frameRequested = false;
+
+        updateDensity();
 
         // Styles first, since they are the layout's input
         if (!_styleManager->valid()) {
@@ -594,6 +599,7 @@ namespace psychic_ui {
                // would go unseen
                || _hasPosted
                || animating()
+               || densityDue()
                || !_styleManager->valid()
                || styleDirty()
                || YGNodeIsDirty(_yogaNode)
@@ -990,13 +996,27 @@ namespace psychic_ui {
         const bool touchChanged = (mode == InputMode::Touch) != (_inputMode == InputMode::Touch);
         _inputMode = mode;
         if (touchChanged) {
-            // The stylesheets size controls for fingers or for a pointer, and `:touch` matches differently
-            if (styleManager()->density(mode == InputMode::Touch ? Density::Touch : Density::Pointer)) {
-                updateRuntimeStyles(); // Reloading the stylesheets dropped the runtime rules
-            }
+            // `:touch` matches differently, and the stylesheets size controls for fingers or for a pointer: that waits
+            // for a frame with nothing held
+            _densityStale = true;
             styleManager()->invalidate();
         }
         inputModeChanged.emit(_inputMode);
+    }
+
+    bool Window::densityDue() const {
+        // New sizes move the layout: not under a finger or a held button, whose release would land on something else
+        return _densityStale && _touchPhase == TouchPhase::None && _buttons == 0;
+    }
+
+    void Window::updateDensity() {
+        if (!densityDue()) {
+            return;
+        }
+        _densityStale = false;
+        if (styleManager()->density(_inputMode == InputMode::Touch ? Density::Touch : Density::Pointer)) {
+            updateRuntimeStyles(); // Reloading the stylesheets dropped the runtime rules
+        }
     }
 
     // endregion
