@@ -35,16 +35,16 @@
 - **Flexbox layout and a CSS cascade, typed.** Yoga does the layout; rules with descendant selectors, classes and
   pseudo-classes (`:hover`, `:focus-visible`, `:pressed`...) style everything. Every style property is a chainable,
   type-checked setter: `add<Button>("Save").skin("primary").padding(12)`. A wrong type or unit doesn't compile.
-- **Looks good before you style anything.** Components draw through skins; three skin sets ship with it: *Default*
-  (Pivotal's design system), *Desk* (dense, desktop-first) and *Float* (panels floating over a canvas), each with light
+- **Looks good before you style anything.** Components draw through skins; three skin sets ship with it: _Default_
+  (Pivotal's design system), _Desk_ (dense, desktop-first) and _Float_ (panels floating over a canvas), each with light
   and dark themes that follow the system's color scheme, switched live.
 - **Pointer and touch.** Touch, pens, taps, long presses, panning with kinetic scrolling, and a touch density with hit
   slop that grows controls when a finger shows up.
 - **Motion built in.** Style transitions on curves or springs, entering and leaving styles for anything, layout
   transitions that slide reordered rows into place (FLIP), and a reduced motion switch.
-- **The components an app needs.** Buttons, check boxes, switches, sliders, segmented controls, number steppers,
-  search and text fields, selects, menus and menu bars, context menus, tooltips, dialogs, toasts, lists, a sortable data
-  grid, a tree, an inspector, an app frame with a sidebar, and over a hundred vector icons (Pivotal's and Lucide's).
+- **The components an app needs.** Buttons, check boxes, switches, sliders, segmented controls, number steppers, search
+  and text fields, selects, menus and menu bars, context menus, tooltips, dialogs, toasts, lists, a sortable data grid,
+  a tree, an inspector, an app frame with a sidebar, and over a hundred vector icons (Pivotal's and Lucide's).
 - **Real text.** SkParagraph shapes it (bidi, font fallback, wrapping, ellipsis); text fields have word and sentence
   selection, the clipboard, and tell the input method where the caret is.
 - **Keyboard first.** Tab order, focus rings for the keyboard only, arrows in lists, menus, trees and grids.
@@ -118,8 +118,8 @@ More on the [website](https://ubald.github.io/psychic-ui/), where you can switch
 
 ## Skin sets
 
-The same components and the same code, under each skin set. A skin set is a stylesheet plus the skins it registers;
-Desk and Float register no skin at all, only rules over the default set's.
+The same components and the same code, under each skin set. A skin set is a stylesheet plus the skins it registers; Desk
+and Float register no skin at all, only rules over the default set's.
 
 <table>
   <tr>
@@ -211,8 +211,8 @@ int main() {
 ```
 
 `add<T>(...)` creates a child, owned by its parent, and returns it, so setters chain. Swap `PivotalSkins` for
-`DeskSkins` (`skins/desk/DeskSkins.hpp`) or `FloatSkins` (`skins/float/FloatSkins.hpp`) to change the whole look.
-The [demo app](example/demo/) shows every component, page by page.
+`DeskSkins` (`skins/desk/DeskSkins.hpp`) or `FloatSkins` (`skins/float/FloatSkins.hpp`) to change the whole look. The
+[demo app](example/demo/) shows every component, page by page.
 
 ## Building
 
@@ -275,23 +275,22 @@ target_link_libraries(my-app PRIVATE psychic-ui::psychic-ui)
 psychic_ui_copy_resources(my-app)   # the bundled fonts, next to the executable
 ```
 
-Your target builds as C++23 too. On Windows, list `icu` and `harfbuzz` in your own `vcpkg.json` and use the same
-release triplet and runtime (see CLAUDE.md).
+Your target builds as C++23 too. On Windows, list `icu` and `harfbuzz` in your own `vcpkg.json` and use the same release
+triplet and runtime (see CLAUDE.md).
 
 **Embedding**: an application that already has a window and a loop doesn't need `SDL3Application`. The adapters in
-`psychic-ui/applications/` (`SDL3SystemWindow`, `GLFWSystemWindow`) drive a Psychic UI `Window` inside a window you
-own; [`example/glfw-host`](example/glfw-host/main.cpp) embeds one in a GLFW app and only wakes up when the UI needs a
-frame.
+`psychic-ui/applications/` (`SDL3SystemWindow`, `GLFWSystemWindow`) drive a Psychic UI `Window` inside a window you own;
+[`example/glfw-host`](example/glfw-host/main.cpp) embeds one in a GLFW app and only wakes up when the UI needs a frame.
 
 ## Status
 
 Psychic UI started in 2017 and is being revived in 2026: Skia, Yoga and SDL are current, and most of what's above is
-new. A real application is being built on it, and the API may still change while that happens. There is no
-accessibility support yet. Issues and feedback are welcome.
+new. A real application is being built on it, and the API may still change while that happens. There is no accessibility
+support yet. Issues and feedback are welcome.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The bundled fonts keep their own licenses (Inter: SIL OFL 1.1, Ubuntu: the Ubuntu
-Font Licence, in `res/fonts/`), as do the Lucide icons (ISC, `psychic-ui/icons/LICENSE-Lucide.txt`).
+MIT, see [LICENSE](LICENSE). The bundled fonts keep their own licenses (Inter: SIL OFL 1.1, Ubuntu: the Ubuntu Font
+Licence, in `res/fonts/`), as do the Lucide icons (ISC, `psychic-ui/icons/LICENSE-Lucide.txt`).
 
 Thanks to everyone who has starred, used or contributed to it.
