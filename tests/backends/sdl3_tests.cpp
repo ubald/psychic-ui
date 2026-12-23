@@ -1,3 +1,4 @@
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <cstddef>
@@ -1059,4 +1060,63 @@ TEST_CASE("SDL3: a post from another thread wakes a loop waiting for events", "[
     SDL_Event event{};
     REQUIRE(SDL_WaitEventTimeout(&event, 1000));
     CHECK(event.type == SDL3SystemWindow::wakeEventType());
+    CHECK(event.user.windowID == SDL_GetWindowID(sdl.sdlWindow));
+    CHECK(event.user.timestamp != 0);
+}
+
+TEST_CASE("SDL3: waking doesn't run the host's event watches on the posting thread", "[backend][sdl3][frames][post]") {
+    SDL3Fixture sdl;
+    sdl.layout();
+
+    // SDL calls them on the thread that pushes, holding a lock that the UI thread holds while it draws from one
+    int        watched = 0;
+    const auto watch   = [](void *count, SDL_Event *event) {
+        if (event->type == SDL3SystemWindow::wakeEventType()) {
+            ++*static_cast<int *>(count);
+        }
+        return true;
+    };
+    REQUIRE(SDL_AddEventWatch(watch, &watched));
+    std::thread([&] { sdl.window->post([] {}); }).join();
+    SDL_RemoveEventWatch(watch, &watched);
+    CHECK(watched == 0);
+    CHECK(SDL_HasEvent(SDL3SystemWindow::wakeEventType()));
+}
+
+TEST_CASE("SDL3: threads post while the system window is opened and destroyed", "[backend][sdl3][frames][post]") {
+    SDL3Fixture sdl;
+    sdl.adapter.reset();
+
+    int                      ran = 0; // On this thread
+    std::atomic<int>         posted{0};
+    std::atomic<bool>        stop{false};
+    std::vector<std::thread> threads{};
+    threads.reserve(4);
+    for (int thread = 0; thread < 4; ++thread) {
+        threads.emplace_back([&] {
+            while (!stop) {
+                sdl.window->post([&ran] { ++ran; });
+                ++posted;
+                sdl.window->requestFrame();
+                std::this_thread::yield();
+            }
+        });
+    }
+    while (posted == 0) {
+        std::this_thread::yield();
+    }
+    for (int round = 0; round < 1000; ++round) {
+        const SDL3SystemWindow adapter(sdl.window, sdl.sdlWindow, nullptr);
+        for (int frame = 0; frame < 5; ++frame) {
+            sdl.window->runPosted();
+            sdl.window->updateStylesAndLayout(); // The next request wakes again
+        }
+        SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+    }
+    stop = true;
+    for (auto &thread: threads) {
+        thread.join();
+    }
+    sdl.window->runPosted();
+    CHECK(ran == posted);
 }
