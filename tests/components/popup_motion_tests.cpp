@@ -337,6 +337,25 @@ TEST_CASE("Opening a menu while another leaves", "[popup-motion][menu]") {
     CHECK(fixture.inOverlay() == 0);
 }
 
+TEST_CASE("Opening a menu again while it leaves: the window is told once of each closing", "[popup-motion][menu]") {
+    Motions    fixture{};
+    const auto menu = std::make_shared<Menu>(MenuItems{Menu::item("One", []() {})});
+    int        closed = 0;
+    fixture.window->onMenuClose([&]() { ++closed; });
+    fixture.window->openMenu(menu);
+    fixture.frame(0ms);
+    fixture.frame(1s); // Entered
+
+    fixture.window->closeMenu();
+    REQUIRE(menu->exiting());
+    CHECK(closed == 1);
+    fixture.window->openMenu(menu);
+    REQUIRE(menu->isOpen());
+    fixture.frame(1010ms);
+    fixture.window->closeMenu();
+    CHECK(closed == 2);
+}
+
 TEST_CASE("Hovering back onto a submenu's row while it leaves brings it back", "[popup-motion][menu]") {
     Motions fixture{};
     const Menu &menu = fixture.window->openMenu(

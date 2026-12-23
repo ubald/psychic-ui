@@ -815,11 +815,22 @@ namespace psychic_ui {
 
     Menu &Window::openMenu(const std::shared_ptr<Menu> &menu) {
         closeMenu();
+        std::erase_if(_menuSlots, [](const auto &entry) { return !entry.second.connected(); }); // Menus destroyed open
+        if (!menu->isOpen()) {
+            handleMenuClosed(menu.get()); // Opened again by a handler of its `closed` that ran before ours
+        }
         hideTooltip(false);
         _overlay->open(menu);
-        menu->onClose([this]() { menuClosed.emit(); });
+        _menuSlots[menu.get()] = menu->closed.subscribe([this, closed = menu.get()]() { handleMenuClosed(closed); });
         menuOpened.emit();
         return *menu;
+    }
+
+    void Window::handleMenuClosed(const Menu *menu) {
+        // Forgotten first: a handler may open it again
+        if (_menuSlots.erase(menu) > 0) {
+            menuClosed.emit();
+        }
     }
 
     Menu &Window::openContextMenu(const MenuItems &items, const float x, const float y, const bool fromKeyboard) {
@@ -2109,11 +2120,10 @@ namespace psychic_ui {
         settleFocus();
         // Decided before any handler runs (one may move the focus), each div kept alive meanwhile (one may remove it)
         std::vector<Div *> path{};
-        const Div         *scope = _overlay->focusScope();
         for (Div *div: std::views::reverse(_focusPath)) {
             path.push_back(div);
-            if (div == scope) {
-                break; // A key doesn't leave a menu or a dialog
+            if (_overlay->trapsFocus(*div)) {
+                break; // A key doesn't leave a menu or a dialog, on top or not: hovering opens a submenu over its menu
             }
         }
         if (path.empty()) {

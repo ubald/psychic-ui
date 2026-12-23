@@ -128,6 +128,12 @@ namespace psychic_ui {
         Popup *focusScope() const;
 
         /**
+         * Whether this div is an open popup that traps the focus, on top or not: a key bubbling up from inside it
+         * goes no further
+         */
+        bool trapsFocus(const Div &div) const;
+
+        /**
          * The topmost popup whose surface takes the mouse at this point (window coordinates), or nullptr
          */
         Popup *popupAt(int x, int y) const;

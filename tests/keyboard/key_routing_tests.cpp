@@ -1,9 +1,12 @@
 // A key bubbles up the focus path until a handler uses it, up to the window (review-2026-11.md, C1)
+#include <chrono>
 #include <memory>
 #include <catch2/catch_test_macros.hpp>
 #include <psychic-ui/components/Button.hpp>
+#include <psychic-ui/components/Dialog.hpp>
 #include <psychic-ui/components/List.hpp>
 #include <psychic-ui/components/Menu.hpp>
+#include <psychic-ui/components/MenuButton.hpp> // IWYU pragma: keep: a MenuButton passed as a Div
 #include <psychic-ui/components/Range.hpp>
 #include <psychic-ui/components/Splitter.hpp>
 #include <psychic-ui/components/SplitterDivider.hpp> // NOLINT(misc-include-cleaner): complete, to convert to a Div *
@@ -235,4 +238,162 @@ TEST_CASE("A key doesn't leave a popup that traps the focus", "[keyboard][focus]
     REQUIRE(shortcuts.window->focusedDiv() == &menu);
     shortcuts.window->handleKeyPress(Key::S, Mod{.ctrl = true});
     CHECK(shortcuts.keys == 0);
+}
+
+namespace {
+    /**
+     * A window with a menu open from a button, whose "More" row has a submenu, whose "Deeper" row has another
+     */
+    struct Submenus : Shortcuts {
+        Button &button{window->appContainer().add<Button>("Open")};
+        int     repeats{0};
+        int     releases{0};
+
+        Submenus() {
+            window->onKeyRepeat([this] { ++repeats; });
+            window->onKeyRelease([this] { ++releases; });
+            sys.layout();
+        }
+
+        Menu &open(Div &anchor) {
+            Menu &menu = window->openMenu(
+                {
+                    Menu::item("One", [] {}),
+                    Menu::item("More", {Menu::item("Two", [] {}), Menu::item("Deeper", {Menu::item("Three", [] {})})}),
+                }, anchor
+            );
+            sys.layout();
+            return menu;
+        }
+
+        void hover(const Div &div) {
+            int x = 0;
+            int y = 0;
+            div.localToGlobal(x, y);
+            window->handleMouseMove(
+                {
+                    .x = static_cast<float>(x) + (static_cast<float>(div.getWidth()) / 2),
+                    .y = static_cast<float>(y) + (static_cast<float>(div.getHeight()) / 2),
+                }, false
+            );
+            sys.layout();
+        }
+
+        /**
+         * Sends one key event of each kind that bubbles
+         */
+        void send() {
+            window->handleKeyPress(Key::S, Mod{.ctrl = true});
+            window->handleKeyRepeat(Key::S, Mod{.ctrl = true});
+            window->handleKeyRelease(Key::S, Mod{.ctrl = true});
+            window->handleType("s");
+        }
+
+        void checkReached(const int times) const {
+            CHECK(keys == times);
+            CHECK(repeats == times);
+            CHECK(releases == times);
+            CHECK(typed == times);
+        }
+    };
+}
+
+TEST_CASE("A key doesn't leave a menu whose submenu is open by hovering", "[keyboard][focus][popup][menu]") {
+    Submenus fixture{};
+    Menu    &menu = fixture.open(fixture.button);
+    fixture.hover(*menu.rows()[1]);
+    Menu *sub = menu.submenu();
+    REQUIRE(sub != nullptr);
+    REQUIRE(fixture.window->focusedDiv() == &menu); // Hovering leaves the focus
+
+    SECTION("one level") {
+        fixture.send();
+        fixture.checkReached(0);
+        // The menu still gets its own
+        CHECK(fixture.window->handleKeyPress(Key::UP, Mod{}));
+        CHECK(menu.highlighted() == 0);
+    }
+
+    SECTION("two levels, the focus in the first menu") {
+        fixture.hover(*sub->rows()[1]);
+        REQUIRE(sub->submenu() != nullptr);
+        REQUIRE(fixture.window->focusedDiv() == &menu);
+        fixture.send();
+        fixture.checkReached(0);
+    }
+
+    SECTION("two levels, the focus in the submenu") {
+        fixture.window->handleKeyPress(Key::RIGHT, Mod{});
+        fixture.sys.layout();
+        fixture.hover(*sub->rows()[1]);
+        REQUIRE(sub->submenu() != nullptr);
+        REQUIRE(fixture.window->focusedDiv() == sub);
+        fixture.send();
+        fixture.checkReached(0);
+    }
+
+    SECTION("once it is closed, they are the app's again") {
+        menu.close();
+        fixture.sys.layout();
+        fixture.send();
+        fixture.checkReached(1);
+    }
+}
+
+TEST_CASE("A key doesn't leave a menu over a dialog, nor then the dialog", "[keyboard][focus][popup][menu][dialog]") {
+    Submenus fixture{};
+    auto    &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+    auto    &button = dialog.action("Menu", nullptr, "secondary", false);
+    int      dialogKeys = 0;
+    dialog.onKeyPress([&] { ++dialogKeys; });
+    fixture.sys.layout();
+    Menu &menu = fixture.open(button);
+    fixture.hover(*menu.rows()[1]);
+    REQUIRE(menu.submenu() != nullptr);
+    REQUIRE(fixture.window->focusedDiv() == &menu);
+    fixture.send();
+    CHECK(dialogKeys == 0);
+    fixture.checkReached(0);
+
+    menu.close();
+    fixture.sys.layout();
+    REQUIRE(dialog.hasFocus());
+    fixture.send();
+    CHECK(dialogKeys == 1);
+    fixture.checkReached(0);
+}
+
+TEST_CASE("A popup that is leaving keeps no key", "[keyboard][focus][popup][menu]") {
+    Submenus fixture{};
+    fixture.window->reducedMotion(false); // So that it takes time to leave
+    const auto frame = [&](const std::chrono::milliseconds time) {
+        fixture.window->updatePopups(time);
+        fixture.window->updateAnimations(time);
+        fixture.sys.layout();
+    };
+    Menu &menu = fixture.open(fixture.button);
+    frame(std::chrono::milliseconds{0});
+    frame(std::chrono::milliseconds{1000});
+    fixture.hover(*menu.rows()[1]);
+    frame(std::chrono::milliseconds{2000});
+    frame(std::chrono::milliseconds{3000});
+    const Menu *sub = menu.submenu();
+    REQUIRE(sub != nullptr);
+
+    // The submenu leaves: its menu, which has the focus, still keeps them
+    fixture.hover(*menu.rows()[0]);
+    REQUIRE(sub->exiting());
+    REQUIRE(fixture.window->focusedDiv() == &menu);
+    fixture.send();
+    fixture.checkReached(0);
+
+    // The menu leaves too: they are the app's, even with the focus put back in what is leaving
+    menu.close();
+    REQUIRE(menu.exiting());
+    fixture.send();
+    fixture.checkReached(1);
+    fixture.window->requestFocus(&menu);
+    REQUIRE(menu.hasFocus());
+    fixture.send();
+    fixture.checkReached(2);
 }
