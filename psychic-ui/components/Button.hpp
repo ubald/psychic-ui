@@ -87,6 +87,12 @@ namespace psychic_ui {
         bool active() const override;
 
         /**
+         * Click it without the mouse, as Space does: `clicked`, at its center. A disabled one isn't.
+         * @return Whether it was clicked
+         */
+        bool click();
+
+        /**
          * The selection changed, with the new state
          */
         Signal<bool> changed{};

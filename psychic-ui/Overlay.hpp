@@ -135,6 +135,13 @@ namespace psychic_ui {
         bool trapsFocus(const Div &div) const;
 
         /**
+         * The button Enter clicks for a div with the focus, in place of what it would do there: the default one of the
+         * popup it is in (`Popup::defaultButton`), or nullptr. Not of a dialog under another popup that traps the
+         * focus, which Enter is for.
+         */
+        Button *defaultButton(const Div &focused) const;
+
+        /**
          * The topmost popup whose surface takes the mouse at this point (window coordinates), or nullptr
          */
         Popup *popupAt(int x, int y) const;

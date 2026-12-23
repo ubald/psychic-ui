@@ -11,6 +11,7 @@
 
 namespace psychic_ui {
 
+    class Button;
     class Overlay;
 
     /**
@@ -227,6 +228,11 @@ namespace psychic_ui {
             }
             return *this;
         }
+
+        /**
+         * The button Enter clicks wherever the focus is in it, for a popup that has one (a dialog); nullptr for none
+         */
+        virtual Button *defaultButton() const { return nullptr; }
 
         // endregion
 

@@ -3,6 +3,8 @@
 #include "Button.hpp"
 #include "psychic-ui/Component.hpp"
 #include "psychic-ui/Div.hpp"
+#include "psychic-ui/Overlay.hpp"
+#include "psychic-ui/Window.hpp"
 #include "psychic-ui/psychic-ui.hpp"
 
 namespace psychic_ui {
@@ -13,17 +15,17 @@ namespace psychic_ui {
         tag("Button");
 
         _mouseChildren = false; // !important
-        _focusEnabled  = true;  // Tab reaches it; Space or Enter clicks it
+        _focusEnabled  = true;  // Tab reaches it; Space or Enter clicks it (Enter a dialog's default button instead)
 
         keyPressed.subscribe(
             [this](const Key key, const Mod modifiers) {
-                if (!_enabled || modifiers.shortcut() || (key != Key::SPACE && key != Key::ENTER && key != Key::KP_ENTER)) {
+                const bool enter = key == Key::ENTER || key == Key::KP_ENTER;
+                if (modifiers.shortcut() || (key != Key::SPACE && !enter)) {
                     return false;
                 }
-                MouseEvent click = mouseEventAtCenter();
-                click.button     = MouseButton::LEFT;
-                clicked.emit(click);
-                return true;
+                const Window *win    = enter ? window() : nullptr;
+                Button       *target = win ? win->overlay().defaultButton(*this) : nullptr;
+                return (target ? target : this)->click();
             }
         );
 
@@ -55,6 +57,17 @@ namespace psychic_ui {
         if (onClickCallback) {
             clicked.subscribe(std::move(onClickCallback));
         }
+    }
+
+    bool Button::click() {
+        if (!_enabled) {
+            return false;
+        }
+        const auto keepAlive = weak_from_this().lock(); // What a click does may remove this button from its parent
+        MouseEvent event     = mouseEventAtCenter();
+        event.button         = MouseButton::LEFT;
+        clicked.emit(event);
+        return true;
     }
 
     const std::string &Button::label() const {

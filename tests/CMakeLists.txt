@@ -92,6 +92,7 @@ if (PSYCHIC_UI_BUILD_TESTS)
         components/text_input_tests.cpp
         components/popup_tests.cpp
         components/popup_motion_tests.cpp
+        components/dialog_default_tests.cpp
         style/style_tests.cpp
         style/style_rule_tests.cpp
         style/cascade_tests.cpp

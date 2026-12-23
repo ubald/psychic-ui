@@ -404,6 +404,23 @@ namespace psychic_ui {
         );
     }
 
+    Button *Overlay::defaultButton(const Div &focused) const {
+        for (const auto &popup: std::views::reverse(_popups)) {
+            if (popup->exiting()) {
+                continue;
+            }
+            for (const Div *around = &focused; around; around = around->parent()) {
+                if (around == popup.get()) {
+                    return popup->defaultButton();
+                }
+            }
+            if (popup->_trapFocus) {
+                return nullptr;
+            }
+        }
+        return nullptr;
+    }
+
     Popup *Overlay::popupAt(const int x, const int y) const {
         for (const auto &popup: std::views::reverse(_popups)) {
             if (popup->visible() && popup->mouseEnabled() && !popup->exiting() && surfaceContains(*popup, x, y)) {

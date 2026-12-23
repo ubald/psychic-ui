@@ -354,30 +354,30 @@ lives in `namespace psychic_ui`.
   (`Window::focusNext`) move the focus through the divs that take it (focusEnabled, enabled, visible; the topmost
   popup's that traps the focus, a menu or a dialog, else the app's), in document order, wrapping around; focus moved by
   the keyboard sets `Window::focusVisible()`, which `:focus-visible` also requires (like CSS's: a ring for the keyboard,
-  none for a click). Buttons, check boxes, ranges and sidebar items take the focus: Space or Enter clicks a button,
-  Space toggles a check box, the arrows, Home and End move a range (ten steps with Shift). **Keys** bubble up the focus
-  path, as DOM events do: in `Window::handleKeyPress`, Escape first closes the topmost popup (unless a div on the path
-  `takesEscape()`, a search field with text), Tab moves the focus, and the Menu key or Shift+F10 asks for a context
-  menu; otherwise each div of the path, deepest first, gets `keyPressed` (`keyRepeated`, `keyReleased` and `typed` go
-  the same way) until a handler returns true, that it used the key (one returning nothing didn't), up to the window's
-  own handlers, which also get the keys while nothing has the focus: the app's shortcuts go there
-  (`window.onKeyPress([](Key key, Mod mod) { ...; return true; })`). A key doesn't leave an open popup that traps the
-  focus (a menu, a dialog), topmost or not (a submenu opened by hovering leaves the focus in its menu;
-  `Overlay::trapsFocus`). Components return true only for the keys they act on (a button Space and Enter, a list its
-  arrows; none while disabled), and every focused control lets a key with Ctrl, Alt or Super (`Mod::shortcut()`, which a
-  new control's key handler tests first; Shift alone isn't one) go up to the app, pressed or held, so Ctrl+S and
-  Ctrl+Enter on a focused button reach it. The exceptions: Alt+Down and Alt+Up open a `Select`, menus trap every key,
-  and text fields keep what `TextEditing::keeps` says: the keys that type (without Ctrl, Alt or Super) and the editing
-  keys (arrows, Home, End, Backspace, Delete, Ctrl+A/C/X/V, Enter in a `TextArea`) whatever they change, so bare keys
-  don't reach the app's shortcuts while one types, and Ctrl+I, Alt+Left or F5 do (a `NumberStepper`, whose Up and Down
-  step it, lets Ctrl+Up and Ctrl+Down through too: `TextFieldBase::keepsKey`). Text fields (`TextInput`, `TextArea`,
-  `SearchField`, `NumberStepper`) take it themselves (`TextField`), whatever part of them is pressed, so Tab or a press
-  beside the text lets one type. Skia is set up lazily on the first frame, with a GL interface assembled from the system
-  window's `glProcAddress` (Skia's own GL loaders aren't built); the surface is the framebuffer's pixel size, remade on
-  the frame after a resize, and the canvas is scaled by the pixel ratio. Every Yoga node is created with one shared
-  config (web defaults, rounding disabled), owned by `Div.cpp`. The system window's visibility is `windowVisible()`
-  (`close()` turns it off), separate from the `visible` style, which hides a Div from painting and hit testing but keeps
-  it in the layout.
+  none for a click). Buttons, check boxes, ranges and sidebar items take the focus: Space or Enter clicks a button (in a
+  dialog, Enter clicks its default button instead, see **Dialogs**), Space toggles a check box, the arrows, Home and End
+  move a range (ten steps with Shift). **Keys** bubble up the focus path, as DOM events do: in `Window::handleKeyPress`,
+  Escape first closes the topmost popup (unless a div on the path `takesEscape()`, a search field with text), Tab moves
+  the focus, and the Menu key or Shift+F10 asks for a context menu; otherwise each div of the path, deepest first, gets
+  `keyPressed` (`keyRepeated`, `keyReleased` and `typed` go the same way) until a handler returns true, that it used the
+  key (one returning nothing didn't), up to the window's own handlers, which also get the keys while nothing has the
+  focus: the app's shortcuts go there (`window.onKeyPress([](Key key, Mod mod) { ...; return true; })`). A key doesn't
+  leave an open popup that traps the focus (a menu, a dialog), topmost or not (a submenu opened by hovering leaves the
+  focus in its menu; `Overlay::trapsFocus`). Components return true only for the keys they act on (a button Space and
+  Enter, a list its arrows; none while disabled), and every focused control lets a key with Ctrl, Alt or Super
+  (`Mod::shortcut()`, which a new control's key handler tests first; Shift alone isn't one) go up to the app, pressed or
+  held, so Ctrl+S and Ctrl+Enter on a focused button reach it. The exceptions: Alt+Down and Alt+Up open a `Select`,
+  menus trap every key, and text fields keep what `TextEditing::keeps` says: the keys that type (without Ctrl, Alt or
+  Super) and the editing keys (arrows, Home, End, Backspace, Delete, Ctrl+A/C/X/V, Enter in a `TextArea`) whatever they
+  change, so bare keys don't reach the app's shortcuts while one types, and Ctrl+I, Alt+Left or F5 do (a
+  `NumberStepper`, whose Up and Down step it, lets Ctrl+Up and Ctrl+Down through too: `TextFieldBase::keepsKey`). Text
+  fields (`TextInput`, `TextArea`, `SearchField`, `NumberStepper`) take it themselves (`TextField`), whatever part of
+  them is pressed, so Tab or a press beside the text lets one type. Skia is set up lazily on the first frame, with a GL
+  interface assembled from the system window's `glProcAddress` (Skia's own GL loaders aren't built); the surface is the
+  framebuffer's pixel size, remade on the frame after a resize, and the canvas is scaled by the pixel ratio. Every Yoga
+  node is created with one shared config (web defaults, rounding disabled), owned by `Div.cpp`. The system window's
+  visibility is `windowVisible()` (`close()` turns it off), separate from the `visible` style, which hides a Div from
+  painting and hit testing but keeps it in the layout.
 - **Backends** (`psychic-ui/applications/`): `SystemWindow` (`SystemWindow.hpp`) is the platform side of a `Window`:
   sizes (logical units for input and layout, framebuffer pixels for drawing), GL proc addresses, window operations, drag
   support, text input, clipboard, the system's light or dark mode (`colorScheme()`, `Unknown` by default, which GLFW
@@ -606,7 +606,14 @@ lives in `namespace psychic_ui`.
   `Overlay::place` after the first layout since it opened), its first field (a focusable div of the body that isn't a
   `Button`), else its first button (the body's, then the footer's), else the panel keeps it, as Pivotal and Base UI do;
   `initialFocus(div)` picks another; a button gets its ring when the focus was visible as it opened. It traps Tab and
-  gives the focus back.
+  gives the focus back. Enter (the keypad's too) clicks its `defaultButton()`, Space the focused button: the last
+  `primary` button of its footer, or the one `defaultButton(button)` names (held weakly; a `danger` action is only the
+  default when named; `defaultButton(nullptr)` for none). It is none while disabled, hidden or out of the dialog, and
+  Enter then clicks the focused button, as outside dialogs. A focused `Button` asks `Overlay::defaultButton` (none for a
+  dialog under a popup that traps the focus) and clicks that one (`Button::click`); from anything else Enter bubbles up
+  to the dialog, so a control that uses it keeps it (a `TextArea`, a `Select`, a `SearchField`, a `Tree`, a sort header,
+  a `Switch`, a `NumberStepper` with something typed) by returning true. The keypad's Enter reaching the dialog is sent
+  again as Enter, for the controls that only know that one.
 - **Toasts** (`components/Toast.hpp`): `Window::toast(ToastOptions)` adds a `Toast` (title, description, `ToastVariant`
   `Info`, `Success`, `Warning` or `Danger` as a class and the icon's tile, actions, a close button) to the window's
   `ToastStack` (`Window::toasts()`, a non-modal popup in the bottom right corner that Escape and outside presses leave

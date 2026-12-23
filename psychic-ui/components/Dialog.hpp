@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstddef>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 #include "psychic-ui/Popup.hpp"
 #include "Button.hpp"
@@ -19,7 +22,8 @@ namespace psychic_ui {
      * The panel (`.panel`) is its surface: a press on the backdrop closes it (`dismissible(false)` keeps it), and so
      * does Escape. Once laid out it focuses its first field (a focusable div of the body that isn't a button), else
      * its first button (body, then footer), else keeps the focus on its panel; `initialFocus(div)` picks another.
-     * Tab stays inside it; when it closes the focus goes back to what had it.
+     * Tab stays inside it; when it closes the focus goes back to what had it. Enter clicks its default button
+     * (`defaultButton`: its `primary` action unless it is told another), Space the focused one.
      *
      *     auto &dialog = window.overlay().open<Dialog>("Rename cue").description("…");
      *     dialog.body().add<TextInput>();
@@ -88,6 +92,37 @@ namespace psychic_ui {
          */
         Div *initialFocus() const;
 
+        /**
+         * The button Enter clicks, wherever the focus is in the dialog: on another button (the close button too), on a
+         * field or a check box, or on the panel. A control that uses Enter keeps it (a text area's new line, a select,
+         * a search field, a number just typed, a tree). It is the last `primary` button of the footer until one is
+         * named here, any button in the dialog, which is how a `danger` action becomes the default:
+         *
+         *     dialog.defaultButton(dialog.action("Delete", [] { … }, "danger"));
+         *
+         * Held weakly. While the default button is disabled, hidden or out of the dialog there is none, and Enter
+         * clicks the focused button, as outside dialogs.
+         */
+        template<class Self>
+        Self &defaultButton(this Self &self, Button &button) {
+            static_cast<Dialog &>(self)._defaultButton = button.weak_from_this();
+            return self;
+        }
+
+        /**
+         * No default button, even with a `primary` action: Enter clicks the focused button
+         */
+        template<class Self>
+        Self &defaultButton(this Self &self, std::nullptr_t) {
+            static_cast<Dialog &>(self)._defaultButton = std::weak_ptr<Div>{};
+            return self;
+        }
+
+        /**
+         * The button Enter clicks now, or nullptr
+         */
+        Button *defaultButton() const override;
+
         Div &panel() const { return *_panel; }
         Div &body() const { return *_body; }
         Div &footer() const { return *_footer; }
@@ -113,8 +148,16 @@ namespace psychic_ui {
         std::weak_ptr<Div> _initialFocus{};
         bool               _openedVisible{false}; // The focus was visible when it opened (from the keyboard)
 
+        std::optional<std::weak_ptr<Div>> _defaultButton{}; // The one named, maybe none; not set, the primary action
+
         void updateIcon(std::string_view icon);
         void updateDescription(const std::string &description);
+
+        /**
+         * Enter, when nothing in the dialog used it
+         * @return Whether it clicked the default button
+         */
+        bool handleEnter(Key key, Mod modifiers);
         void opened() override;
         void laidOut() override;
     };

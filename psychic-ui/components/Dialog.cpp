@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <functional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -7,6 +8,7 @@
 #include "psychic-ui/Window.hpp"
 #include "Dialog.hpp"
 #include "psychic-ui/Div.hpp"
+#include "psychic-ui/Overlay.hpp"
 #include "psychic-ui/Popup.hpp"
 #include "Button.hpp"
 #include "Icon.hpp"
@@ -73,6 +75,8 @@ namespace psychic_ui {
                .alignItems(Align::Center)
                .justify(Justify::End)
                .display(Display::None);
+
+        keyPressed.subscribe([this](const Key key, const Mod modifiers) { return handleEnter(key, modifiers); });
     }
 
     void Dialog::updateIcon(const std::string_view icon) {
@@ -102,6 +106,47 @@ namespace psychic_ui {
             }
         );
         return button;
+    }
+
+    Button *Dialog::defaultButton() const {
+        Button *button = nullptr;
+        if (_defaultButton) {
+            button = dynamic_cast<Button *>(_defaultButton->lock().get());
+        } else {
+            for (const auto &child: std::views::reverse(_footer->children())) {
+                if (auto *action = dynamic_cast<Button *>(child.get()); action && action->style().skin() == "primary") {
+                    button = action;
+                    break;
+                }
+            }
+        }
+        if (!button || !button->enabled() || !button->visible() || button->computedStyle().display() == Display::None
+            || button->inert()) {
+            return nullptr;
+        }
+        const Div *around = button->parent();
+        while (around && around != this) {
+            around = around->parent();
+        }
+        return around ? button : nullptr;
+    }
+
+    bool Dialog::handleEnter(const Key key, const Mod modifiers) {
+        Window *w = window();
+        if (!w || modifiers.shortcut() || (key != Key::ENTER && key != Key::KP_ENTER)) {
+            return false;
+        }
+        // Asked again: what saw the key before may have closed the dialog, or opened another over it
+        Button *button = w->overlay().defaultButton(*this);
+        if (!button) {
+            return false;
+        }
+        // The keypad's, which some controls don't know (a text area's new line): again as Enter, for the focused one to
+        // use or to come back here
+        if (key == Key::KP_ENTER && hasFocus()) {
+            return w->handleKeyPress(Key::ENTER, modifiers);
+        }
+        return button->click();
     }
 
     void Dialog::opened() {
