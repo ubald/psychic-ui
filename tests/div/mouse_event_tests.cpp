@@ -58,6 +58,7 @@ namespace {
 
 TEST_CASE("Mouse events: every signal gets the event in the div's own coordinates", "[div][events][mouse]") {
     MouseFixture fixture;
+    fixture.window->ctrlClickIsRightClick(false); // The press with Control below stays a left one on macOS
     std::vector<MouseEvent> entered{};
     std::vector<MouseEvent> moved{};
     std::vector<MouseEvent> pressed{};
