@@ -1,3 +1,7 @@
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <future>
 #include <memory>
 #include <stdexcept>
 #include <thread>
@@ -8,6 +12,29 @@
 
 using namespace psychic_ui;
 using namespace psychic_ui_tests;
+
+namespace {
+    /**
+     * A system window whose `wake` runs what the test gives it, which outlives it
+     */
+    struct WakingSystemWindow : FakeSystemWindow {
+        const std::function<void()> &onWake;
+
+        WakingSystemWindow(const std::shared_ptr<TestWindow> &window, const std::function<void()> &callback) :
+            FakeSystemWindow(window), onWake(callback) {}
+
+        WakingSystemWindow(const WakingSystemWindow &) = delete;
+        WakingSystemWindow &operator=(const WakingSystemWindow &) = delete;
+        WakingSystemWindow(WakingSystemWindow &&) = delete;
+        WakingSystemWindow &operator=(WakingSystemWindow &&) = delete;
+
+        ~WakingSystemWindow() override {
+            detach();
+        }
+
+        void wake() override { onWake(); }
+    };
+}
 
 TEST_CASE("Posted tasks run in posting order at the next runPosted, not before", "[backend][frames][post]") {
     auto             window = std::make_shared<TestWindow>();
@@ -117,4 +144,50 @@ TEST_CASE("Tasks still queued when the window goes are destroyed without running
     window.reset();
     CHECK(weak.expired());
     CHECK_FALSE(ran);
+}
+
+TEST_CASE("A system window isn't destroyed while another thread is inside its wake", "[backend][frames][post]") {
+    std::promise<void>          inside{};
+    std::atomic<bool>           left{false};
+    const std::function<void()> onWake = [&] {
+        inside.set_value();
+        std::this_thread::sleep_for(std::chrono::milliseconds{100}); // Time for the destructor to go first, if it can
+        left = true;
+    };
+    auto window = std::make_shared<TestWindow>();
+    auto fake   = std::make_unique<WakingSystemWindow>(window, onWake);
+    fake->layout(); // The frame asked for by opening it
+
+    std::thread worker([&window] { window->post([] {}); });
+    inside.get_future().wait();
+    fake.reset();
+    const bool leftFirst = left;
+    worker.join();
+    CHECK(leftFirst);
+}
+
+TEST_CASE("Asking for a frame doesn't wait for another thread's wake", "[backend][frames][post]") {
+    std::promise<void>          inside{};
+    std::promise<void>          release{};
+    std::future<void>           released = release.get_future();
+    std::atomic<int>            wakes{0};
+    bool                        inTime = false;
+    const std::function<void()> onWake = [&] {
+        if (++wakes == 1) {
+            inside.set_value();
+            inTime = released.wait_for(std::chrono::seconds{5}) == std::future_status::ready;
+        }
+    };
+    auto               window = std::make_shared<TestWindow>();
+    WakingSystemWindow fake(window, onWake);
+    fake.layout();
+
+    std::thread worker([&window] { window->requestFrame(); });
+    inside.get_future().wait();
+    window->updateStylesAndLayout(); // The frame's, so that the next request wakes again
+    window->requestFrame();
+    release.set_value();
+    worker.join();
+    CHECK(inTime);
+    CHECK(wakes == 2);
 }

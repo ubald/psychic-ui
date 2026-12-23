@@ -39,6 +39,10 @@ namespace psychic_ui {
             throw std::invalid_argument("SDL3SystemWindow needs an SDL window");
         }
 
+        // What `wake` needs, which other threads may call as soon as the window is open
+        _windowID = SDL_GetWindowID(_sdlWindow);
+        wakeEventType();
+
         // The host may draw with this context too
         _sharesContext = true;
 
@@ -306,9 +310,12 @@ namespace psychic_ui {
 
     void SDL3SystemWindow::wake() {
         SDL_Event event{};
-        event.type             = wakeEventType();
-        event.user.windowID    = SDL_GetWindowID(_sdlWindow);
-        SDL_PushEvent(&event);
+        event.type           = wakeEventType();
+        event.user.timestamp = SDL_GetTicksNS();
+        event.user.windowID  = _windowID;
+        // Not SDL_PushEvent, which runs the host's event watches on this thread, under a lock that the UI thread holds
+        // while it draws from one (a live resize): it could wait for us there while we wait for it here
+        SDL_PeepEvents(&event, 1, SDL_ADDEVENT, 0, 0);
     }
 
     // endregion

@@ -14,6 +14,7 @@
 #include <mutex>
 #include <optional>
 #include <ratio>
+#include <shared_mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -112,7 +113,11 @@ namespace psychic_ui {
     void Window::open(SystemWindow *systemWindow) {
         // Skia's GPU objects belong to the previous system window's GL context
         releaseSkia();
-        _systemWindow = systemWindow;
+        {
+            // Waits for other threads to be out of the previous one's `wake`: it may be going away
+            const std::scoped_lock lock(_systemWindowMutex);
+            _systemWindow = systemWindow;
+        }
         if (_systemWindow) {
             handleColorSchemeChange(_systemWindow->colorScheme());
         }
@@ -642,7 +647,13 @@ namespace psychic_ui {
     }
 
     void Window::requestFrame() {
-        if (!_frameRequested.exchange(true) && _systemWindow) {
+        if (_frameRequested.exchange(true)) {
+            return;
+        }
+        // Held until `wake` returns, so that the system window isn't destroyed meanwhile; shared, so that the UI thread
+        // asking for a frame doesn't wait for another thread's wake
+        const std::shared_lock lock(_systemWindowMutex);
+        if (_systemWindow) {
             _systemWindow->wake();
         }
     }
