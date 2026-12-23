@@ -186,9 +186,9 @@ namespace psychic_ui {
         template<class T>
         requires std::derived_from<T, Div>
         T &add(std::shared_ptr<T> child) {
-            T &ref = *child;
+            T *const added = child.get(); // Null until insertChild checks it
             insertChild(std::nullopt, std::move(child));
-            return ref;
+            return *added;
         }
 
         /**
