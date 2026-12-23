@@ -424,11 +424,20 @@ namespace psychic_ui {
         return SkRect::Make(SkIRect::MakeXYWH(_x, _y, _width, _height)).contains(x, y);
     }
 
-    bool Div::boundsContains(const float x, const float y) const {
-        if (_computedStyle.overflow() == Overflow::Visible) {
-            return SkRect::Make(SkIRect::MakeLTRB(_boundsLeft, _boundsTop, _boundsRight, _boundsBottom)).contains(x, y);
+    namespace {
+        /**
+         * The part of a div's bounds that shows and takes the mouse: all of them, or only its own box when its overflow
+         * clips its children. Its bounds still hold what it clips, as a scroller's content size.
+         */
+        SkIRect unclippedBounds(const Div &div) {
+            return div.computedStyle().overflow() == Overflow::Visible
+                   ? SkIRect::MakeLTRB(div.boundsLeft(), div.boundsTop(), div.boundsRight(), div.boundsBottom())
+                   : SkIRect::MakeXYWH(div.x(), div.y(), div.getWidth(), div.getHeight());
         }
-        return contains(x, y);
+    }
+
+    bool Div::boundsContains(const float x, const float y) const {
+        return SkRect::Make(unclippedBounds(*this)).contains(x, y);
     }
 
     // endregion
@@ -1062,10 +1071,12 @@ namespace psychic_ui {
         for (auto &child: _children) {
             child->layoutUpdated();
 
-            _boundsLeft   = std::min(_boundsLeft, _x + child->boundsLeft());
-            _boundsTop    = std::min(_boundsTop, _y + child->boundsTop());
-            _boundsRight  = std::max(_boundsRight, _x + child->boundsRight() + endPaddingX);
-            _boundsBottom = std::max(_boundsBottom, _y + child->boundsBottom() + endPaddingY);
+            // What a child clips is no part of our content: we would scroll to it, into empty space
+            const SkIRect childBounds = unclippedBounds(*child);
+            _boundsLeft   = std::min(_boundsLeft, _x + childBounds.left());
+            _boundsTop    = std::min(_boundsTop, _y + childBounds.top());
+            _boundsRight  = std::max(_boundsRight, _x + childBounds.right() + endPaddingX);
+            _boundsBottom = std::max(_boundsBottom, _y + childBounds.bottom() + endPaddingY);
         }
         const SkRect previousBoundsRect = _boundsRect;
         _boundsRect = SkRect::Make(SkIRect::MakeLTRB(_boundsLeft, _boundsTop, _boundsRight, _boundsBottom));
