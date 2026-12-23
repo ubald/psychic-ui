@@ -1,5 +1,7 @@
+#include <cstddef>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -14,6 +16,10 @@
 #include <psychic-ui/style/Color.hpp>
 #include <psychic-ui/style/StyleSheet.hpp>
 #include <psychic-ui/themes/Theme.hpp>
+#include <psychic-ui/components/Button.hpp>
+#include <psychic-ui/skins/float/FloatSkins.hpp>
+#include <psychic-ui/skins/pivotal/PivotalSkins.hpp>
+#include "../backends/fake_system_window.hpp"
 
 using namespace psychic_ui;
 
@@ -59,15 +65,15 @@ TEST_CASE("switching themes loads the stylesheets again, in order, with the new 
     StyleManager manager;
     manager.loadStyleSheet<LookSheet>();
     manager.loadStyleSheet<AppSheet>();
-    manager.setValid();
 
     const Style dark = manager.computeStyle(div.get());
     REQUIRE(dark.backgroundColor() == themes::pivotalDark.palette.accent); // The app's rule wins
     REQUIRE(dark.color() == themes::pivotalDark.palette.text);
 
+    const std::size_t generation = manager.rulesGeneration();
     manager.theme(themes::oneLight);
     REQUIRE(loads == std::vector<std::string>{"look", "app", "look", "app"});
-    REQUIRE_FALSE(manager.valid());
+    REQUIRE(manager.rulesGeneration() != generation);
 
     const Style light = manager.computeStyle(div.get());
     REQUIRE(light.backgroundColor() == themes::oneLight.palette.accent); // Still the app's rule
@@ -146,3 +152,305 @@ TEST_CASE("every named theme has a panel elevation, lower than its overlays'", "
         CHECK(elevation.panel.offsetY <= elevation.overlay.offsetY);
     }
 }
+
+// region Windows sharing a style manager
+
+namespace {
+    /**
+     * What a `.probe` shows of the theme and of the density
+     */
+    struct ProbeSheet : StyleSheet {
+        void load(StyleManager *manager) override {
+            manager->style(".probe")
+                   .backgroundColor(manager->theme().palette.raised)
+                   .hitSlop(manager->sizes().hitSlop);
+        }
+    };
+
+    /**
+     * Declares a rule of its own at run time
+     */
+    struct RuntimeDiv : Div {
+        explicit RuntimeDiv(std::string name) : _name(std::move(name)) {
+            addClassName(_name);
+        }
+
+    protected:
+        void createStyles() override {
+            styleManager()->style("." + _name).margin(5.0f);
+        }
+
+    private:
+        std::string _name;
+    };
+
+    /**
+     * A window over a style manager it is given, with something to look at
+     */
+    struct SharingWindow {
+        std::shared_ptr<psychic_ui_tests::TestWindow> window{std::make_shared<psychic_ui_tests::TestWindow>()};
+        psychic_ui_tests::FakeSystemWindow            system{window};
+        Div                                           *probe{nullptr};
+        Button                                        *button{nullptr};
+        Div                                           *runtime{nullptr};
+
+        SharingWindow(const std::shared_ptr<StyleManager> &manager, const std::string &name) {
+            window->setStyleManager(manager);
+            probe   = &window->appContainer().add<Div>().addClassName("probe");
+            button  = &window->appContainer().add<Button>("Button");
+            runtime = &window->appContainer().add<RuntimeDiv>(name);
+        }
+
+        /**
+         * A frame, if the window needs one
+         */
+        bool frame() const {
+            if (!window->needsFrame()) {
+                return false;
+            }
+            window->updateStylesAndLayout();
+            return true;
+        }
+    };
+
+    /**
+     * Two windows, as a runner draws them: each when it needs a frame
+     */
+    struct TwoWindows {
+        std::shared_ptr<StyleManager> manager{std::make_shared<StyleManager>()};
+        SharingWindow                 a;
+        SharingWindow                 b;
+
+        TwoWindows() : a(prepared(manager), "in-a"), b(manager, "in-b") {
+            REQUIRE(settle());
+            a.system.wakes = 0;
+            b.system.wakes = 0;
+        }
+
+        static const std::shared_ptr<StyleManager> &prepared(const std::shared_ptr<StyleManager> &manager) {
+            manager->skinSet<PivotalSkins>();
+            manager->loadStyleSheet<ProbeSheet>();
+            return manager;
+        }
+
+        /**
+         * Whether both idle after a few frames
+         */
+        [[nodiscard]] bool settle() const {
+            constexpr int enough = 6;
+            for (int i = 0; i < enough; ++i) {
+                const bool drewA = a.frame();
+                const bool drewB = b.frame();
+                if (!drewA && !drewB) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    };
+}
+
+TEST_CASE("Two windows: a theme one switches reaches the other, which is woken for it", "[style][theme][windows]") {
+    const TwoWindows windows{};
+    const auto       &[manager, a, b] = windows;
+
+    a.window->theme(themes::oneLight);
+    CHECK(b.system.wakes == 1);
+    REQUIRE(a.frame());
+    CHECK(a.probe->computedStyle().backgroundColor() == themes::oneLight.palette.raised);
+
+    // The first window's style pass leaves the other one's to do
+    REQUIRE(b.frame());
+    CHECK(b.probe->computedStyle().backgroundColor() == themes::oneLight.palette.raised);
+    CHECK(windows.settle());
+}
+
+TEST_CASE("Two windows: a density one switches reaches the other", "[style][theme][windows]") {
+    const TwoWindows windows{};
+    const auto       &[manager, a, b] = windows;
+    REQUIRE(b.probe->computedStyle().hitSlop() == 0.0f);
+
+    a.window->handleInputModeChange(InputMode::Touch);
+    REQUIRE(a.frame()); // The density follows the input mode in the frame
+    REQUIRE(manager->density() == Density::Touch);
+    CHECK(b.system.wakes == 1);
+    REQUIRE(b.frame());
+    CHECK(b.probe->computedStyle().hitSlop() == manager->theme().metrics.touch.hitSlop);
+    CHECK(windows.settle());
+}
+
+TEST_CASE("Two windows: a skin set one switches gives the other its skins", "[style][theme][windows]") {
+    const TwoWindows windows{};
+    const auto       &[manager, a, b] = windows;
+    const std::weak_ptr<Div> skinA = a.button->children().front();
+    const std::weak_ptr<Div> skinB = b.button->children().front();
+
+    a.window->skinSet<FloatSkins>();
+    CHECK(b.system.wakes == 1);
+    REQUIRE(a.frame());
+    CHECK(skinA.expired());
+    REQUIRE(b.frame());
+    CHECK(skinB.expired());
+    CHECK(b.probe->computedStyle().backgroundColor() == manager->theme().palette.raised);
+    CHECK(windows.settle());
+}
+
+TEST_CASE("Two windows: a rule declared or changed at run time reaches both", "[style][theme][windows]") {
+    const TwoWindows windows{};
+    const auto       &[manager, a, b] = windows;
+
+    Style &rule = manager->style(".probe");
+    rule.padding(3.0f);
+    CHECK(a.system.wakes == 1);
+    CHECK(b.system.wakes == 1);
+    REQUIRE(a.frame());
+    REQUIRE(b.frame());
+    CHECK(a.probe->computedStyle().padding() == Length{3.0f});
+    CHECK(b.probe->computedStyle().padding() == Length{3.0f});
+    CHECK(windows.settle());
+
+    rule.padding(3.0f); // No change
+    CHECK_FALSE(a.window->needsFrame());
+    CHECK_FALSE(b.window->needsFrame());
+}
+
+TEST_CASE("C18: a theme or density switch keeps the other windows' runtime rules", "[style][theme][windows]") {
+    const TwoWindows windows{};
+    const auto       &[manager, a, b] = windows;
+    REQUIRE(b.runtime->computedStyle().margin() == Length{5.0f});
+
+    SECTION("a theme") {
+        a.window->theme(themes::oneLight);
+    }
+    SECTION("a density") {
+        a.window->handleInputModeChange(InputMode::Touch);
+    }
+    SECTION("a skin set") {
+        a.window->skinSet<FloatSkins>();
+    }
+    CHECK(windows.settle());
+    CHECK(a.runtime->computedStyle().margin() == Length{5.0f});
+    CHECK(b.runtime->computedStyle().margin() == Length{5.0f});
+    CHECK(manager->computeStyle(b.runtime).margin() == Length{5.0f}); // The rule is there, not only its last effect
+}
+
+TEST_CASE("Two windows: one that opens after a switch has the new look, and leaves the others idle", "[style][theme][windows]") {
+    const TwoWindows windows{};
+    const auto       &[manager, a, b] = windows;
+    a.window->theme(themes::oneLight);
+    REQUIRE(windows.settle());
+
+    const SharingWindow late(manager, "in-a"); // The same runtime rule as the first window's: nothing new
+    CHECK_FALSE(a.window->needsFrame());
+    CHECK_FALSE(b.window->needsFrame());
+    REQUIRE(late.frame());
+    CHECK(late.probe->computedStyle().backgroundColor() == themes::oneLight.palette.raised);
+    CHECK_FALSE(late.window->needsFrame());
+    CHECK_FALSE(a.window->needsFrame());
+    CHECK_FALSE(b.window->needsFrame());
+}
+
+TEST_CASE("Two windows: a hidden one catches up when it is shown", "[style][theme][windows]") {
+    const TwoWindows windows{};
+    const auto       &[manager, a, b] = windows;
+    b.window->setWindowVisible(false);
+
+    a.window->theme(themes::oneLight);
+    REQUIRE(a.frame());
+    CHECK_FALSE(a.window->needsFrame());
+
+    b.window->setWindowVisible(true);
+    REQUIRE(b.frame());
+    CHECK(b.probe->computedStyle().backgroundColor() == themes::oneLight.palette.raised);
+    CHECK(windows.settle());
+}
+
+TEST_CASE("Two windows: with different input modes, the last to switch decides and both idle", "[style][theme][windows]") {
+    TwoWindows windows{};
+    auto       &[manager, a, b] = windows;
+
+    a.window->handleInputModeChange(InputMode::Touch);
+    CHECK(windows.settle());
+    CHECK(manager->density() == Density::Touch); // The other one, in pointer mode, doesn't take it back
+
+    b.window->handleInputModeChange(InputMode::Touch);
+    CHECK(windows.settle());
+    b.window->handleInputModeChange(InputMode::Pointer);
+    CHECK(windows.settle());
+    CHECK(manager->density() == Density::Pointer);
+    CHECK(a.probe->computedStyle().hitSlop() == 0.0f);
+    CHECK(b.probe->computedStyle().hitSlop() == 0.0f);
+
+    // Drawing one that is up to date (input came) asks nothing of the other
+    a.system.wakes = 0;
+    b.system.wakes = 0;
+    a.window->updateStylesAndLayout();
+    b.window->updateStylesAndLayout();
+    CHECK(a.system.wakes == 0);
+    CHECK(b.system.wakes == 0);
+    CHECK_FALSE(a.window->needsFrame());
+    CHECK_FALSE(b.window->needsFrame());
+}
+
+TEST_CASE("Two windows: one destroyed leaves nothing behind in the style manager", "[style][theme][windows]") {
+    auto manager = std::make_shared<StyleManager>();
+    const SharingWindow a(TwoWindows::prepared(manager), "in-a");
+    std::weak_ptr<psychic_ui_tests::TestWindow> gone{};
+    {
+        const SharingWindow b(manager, "in-b");
+        gone = b.window;
+        b.frame();
+    }
+    CHECK(gone.expired());
+
+    a.window->theme(themes::oneLight);
+    REQUIRE(a.frame());
+    CHECK(a.probe->computedStyle().backgroundColor() == themes::oneLight.palette.raised);
+}
+
+TEST_CASE("A window given another style manager follows that one only", "[style][theme][windows]") {
+    TwoWindows windows{};
+    auto       &[manager, a, b] = windows;
+
+    const auto own = std::make_shared<StyleManager>();
+    b.window->setStyleManager(TwoWindows::prepared(own));
+    REQUIRE(b.frame());
+    CHECK_FALSE(b.window->needsFrame());
+    b.system.wakes = 0;
+
+    a.window->theme(themes::oneLight);
+    CHECK(b.system.wakes == 0);
+    CHECK_FALSE(b.window->needsFrame());
+
+    own->theme(themes::oneDark);
+    CHECK(b.system.wakes == 1);
+    REQUIRE(b.frame());
+    CHECK(b.probe->computedStyle().backgroundColor() == themes::oneDark.palette.raised);
+}
+
+TEST_CASE("A rule declared during a window's style pass reaches the divs already styled, in the next frame", "[style][theme][windows]") {
+    struct Declaring : Div {
+        bool declares{false};
+
+        void styleUpdated() override {
+            Div::styleUpdated();
+            if (declares) {
+                styleManager()->style(".probe").padding(7.0f);
+            }
+        }
+    };
+    const auto          manager = std::make_shared<StyleManager>();
+    const SharingWindow a(TwoWindows::prepared(manager), "in-a");
+    auto                &declaring = a.window->appContainer().add<Declaring>(); // After the probe
+    REQUIRE(a.frame());
+    REQUIRE_FALSE(a.window->needsFrame());
+
+    declaring.declares = true; // From the next pass on: adding it already styled it
+    manager->invalidate();
+    REQUIRE(a.frame());
+    REQUIRE(a.frame());
+    CHECK(a.probe->computedStyle().padding() == Length{7.0f});
+    CHECK_FALSE(a.window->needsFrame());
+}
+
+// endregion

@@ -576,6 +576,35 @@ TEST_CASE("SDL3: at Windows' 200 %, sizes asked for, hit tests and the text inpu
     CHECK(area.y == 40);
     CHECK(area.w == 60);
     CHECK(area.h == 80);
+    CHECK(cursor == 10);
+}
+
+TEST_CASE("SDL3: the text input area's caret is in window units, from the area's left edge", "[backend][sdl3][scale]") {
+    SDL3Fixture sdl;
+    SDL_Rect    area{};
+    int         cursor = -1;
+
+    sdl.adapter->scale = WindowScale::fromDisplay(1.0f, 1.0f);
+    sdl.adapter->handleEvent(sdl.event(SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED));
+    sdl.adapter->setTextInputArea(10, 20, 30, 40, 5);
+    REQUIRE(SDL_GetTextInputArea(sdl.sdlWindow, &area, &cursor));
+    CHECK(area.x == 10);
+    CHECK(cursor == 5);
+
+    sdl.adapter->scale = WindowScale::fromDisplay(1.0f, 2.0f);
+    sdl.adapter->handleEvent(sdl.event(SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED));
+    sdl.adapter->setTextInputArea(10, 20, 30, 40, 5);
+    REQUIRE(SDL_GetTextInputArea(sdl.sdlWindow, &area, &cursor));
+    CHECK(area.x == 20);
+    CHECK(cursor == 10);
+
+    // At 150 %, the left edge (16.5) rounds up: the caret (at 24) is 7 from it, not 5 * 1.5 rounded
+    sdl.adapter->scale = WindowScale::fromDisplay(1.0f, 1.5f);
+    sdl.adapter->handleEvent(sdl.event(SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED));
+    sdl.adapter->setTextInputArea(11, 20, 30, 40, 5);
+    REQUIRE(SDL_GetTextInputArea(sdl.sdlWindow, &area, &cursor));
+    CHECK(area.x == 17);
+    CHECK(area.x + cursor == 24);
 }
 
 TEST_CASE("SDL3: on macOS and Wayland, the scale is the density's and window units are logical", "[backend][sdl3][scale]") {

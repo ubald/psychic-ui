@@ -67,10 +67,11 @@ namespace psychic_ui {
     Window::Window(std::string title) :
         Div::Div(),
         _title(std::move(title)) {
-        setStyleManager(StyleManager::getInstance()); // NOTE: Each window could get its own style manager
+        // NOTE: Each window could get its own style manager
         // A window starts in pointer mode. The style manager is shared: its density follows the window that changed
         // its input mode last.
-        styleManager()->density(Density::Pointer);
+        StyleManager::getInstance()->density(Density::Pointer);
+        setStyleManager(StyleManager::getInstance());
         tag("Window");
         constexpr int initialWidth  = 1440;
         constexpr int initialHeight = 900;
@@ -425,15 +426,19 @@ namespace psychic_ui {
     // region Draw
 
     void Window::updateStylesAndLayout() {
-        // This frame draws what was asked for
+        updateDensity();
+        if (_restoredGeneration != _styleManager->clearedGeneration()) {
+            restoreRuntimeStyles(); // Another window switched themes, densities or skin sets
+        }
+
+        // This frame draws what was asked for, by the above too
         _frameRequested = false;
 
-        updateDensity();
-
-        // Styles first, since they are the layout's input
-        if (!_styleManager->valid()) {
+        // Styles first, since they are the layout's input. The rules' generation is read before the pass: one that a
+        // callback declares during it, after some divs were styled, waits for the next frame.
+        if (const std::size_t generation = _styleManager->rulesGeneration(); _appliedRules != generation) {
+            _appliedRules = generation;
             updateStyleRecursive();
-            _styleManager->setValid();
         }
 
         // `styleUpdated` callbacks can invalidate styles, so run the pass again until nothing is dirty,
@@ -628,7 +633,7 @@ namespace psychic_ui {
                || _hasPosted
                || animating()
                || densityDue()
-               || !_styleManager->valid()
+               || _appliedRules != _styleManager->rulesGeneration()
                || styleDirty()
                || YGNodeIsDirty(_yogaNode)
                || windowWidth() != _width
@@ -973,7 +978,21 @@ namespace psychic_ui {
 
     void Window::applyTheme(const Theme &theme) {
         styleManager()->theme(theme);
-        updateRuntimeStyles(); // Clearing the rules dropped the runtime ones too
+        restoreRuntimeStyles();
+    }
+
+    void Window::styleManagerChanged() {
+        // Its generations are its own
+        _appliedRules       = std::nullopt;
+        _restoredGeneration = _styleManager ? _styleManager->clearedGeneration() : 0;
+        _onRulesInvalidated = _styleManager
+                                  ? ScopedSlot{_styleManager->invalidated.subscribe([this] { requestFrame(); })}
+                                  : ScopedSlot{};
+    }
+
+    void Window::restoreRuntimeStyles() {
+        _restoredGeneration = styleManager()->clearedGeneration();
+        updateRuntimeStyles();
     }
 
     void Window::updateSkinSet(std::unique_ptr<SkinSet> skinSet) {
@@ -987,7 +1006,7 @@ namespace psychic_ui {
                                       ? picked
                                       : skinSet->theme(picked.scheme == ColorScheme::Light ? ColorScheme::Light : ColorScheme::Dark);
             styleManager()->skinSet(std::move(skinSet), theme);
-            updateRuntimeStyles(); // Clearing the rules dropped the runtime ones too
+            restoreRuntimeStyles();
             return;
         }
         if ((_lightTheme && !skinSet->hasTheme(*_lightTheme)) || (_darkTheme && !skinSet->hasTheme(*_darkTheme))) {
@@ -995,7 +1014,7 @@ namespace psychic_ui {
             _darkTheme  = std::nullopt;
         }
         styleManager()->skinSet(std::move(skinSet), _colorScheme);
-        updateRuntimeStyles();
+        restoreRuntimeStyles();
         if (_lightTheme || _darkTheme) {
             applySystemTheme(); // The window's own pair rather than the set's
         }
@@ -1066,7 +1085,7 @@ namespace psychic_ui {
         }
         _densityStale = false;
         if (styleManager()->density(_inputMode == InputMode::Touch ? Density::Touch : Density::Pointer)) {
-            updateRuntimeStyles(); // Reloading the stylesheets dropped the runtime rules
+            restoreRuntimeStyles();
         }
     }
 

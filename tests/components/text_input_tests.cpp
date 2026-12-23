@@ -91,6 +91,43 @@ namespace {
         mod.ctrl = true;
         return mod;
     }
+
+    /**
+     * Records when the window starts and stops the system's text input
+     */
+    struct TextInputWindow : FakeSystemWindow {
+        using FakeSystemWindow::FakeSystemWindow;
+        std::vector<std::string> calls{};
+
+        void startTextInput() override { calls.emplace_back("start"); }
+        void stopTextInput() override { calls.emplace_back("stop"); }
+    };
+
+    using Calls = std::vector<std::string>;
+
+    /**
+     * Two fields and a div that takes the focus, in a window that records its text input
+     */
+    struct TextInputFixture {
+        std::shared_ptr<TestWindow> window{std::make_shared<TestWindow>()};
+        TextInputWindow             systemWindow{window};
+        Div                         &group{window->appContainer().add<Div>()};
+        TextInput                   &first{group.add<TextInput>("first").width(200)};
+        TextInput                   &second{window->appContainer().add<TextInput>("second").width(200)};
+        Div                         &other{window->appContainer().add<Div>().focusEnabled(true).size(100, 20)};
+
+        TextInputFixture() { systemWindow.layout(); }
+
+        /**
+         * The calls since the last time
+         */
+        Calls calls() { return std::exchange(systemWindow.calls, {}); }
+
+        void focus(Div &div) {
+            window->requestFocus(&div);
+            systemWindow.layout();
+        }
+    };
 }
 
 TEST_CASE("TextInput: a press on its text focuses the field, which matches :focus", "[components][text-input][focus]") {
@@ -398,6 +435,113 @@ TEST_CASE("TextInput: one line scrolls to show its caret", "[components][text-in
     fixture.key(Key::A, ctrl());
     fixture.key(Key::BACKSPACE);
     CHECK(fixture.view().offsetX() == 0.0f);
+}
+
+TEST_CASE("TextInput: text input stops when the focused field is disabled, and starts when it is enabled again", "[components][text-input][text-input-state]") {
+    TextInputFixture fixture;
+    fixture.focus(fixture.first);
+    CHECK(fixture.calls() == Calls{"start"});
+
+    fixture.first.enabled(false);
+    CHECK(fixture.calls() == Calls{"stop"});
+    fixture.first.enabled(true); // It kept the focus
+    CHECK(fixture.calls() == Calls{"start"});
+
+    fixture.first.enabled(false);
+    fixture.focus(fixture.other);
+    CHECK(fixture.calls() == Calls{"stop"}); // Once: not again on the blur
+    fixture.first.enabled(true); // Without the focus
+    CHECK(fixture.calls().empty());
+}
+
+TEST_CASE("TextInput: text input stops when the focused field turns read-only, and starts when it is editable again", "[components][text-input][text-input-state]") {
+    TextInputFixture fixture;
+    fixture.focus(fixture.first);
+    fixture.calls();
+
+    fixture.first.readOnly(true);
+    CHECK(fixture.calls() == Calls{"stop"});
+    fixture.first.readOnly(false);
+    CHECK(fixture.calls() == Calls{"start"});
+
+    // Both in the way: it starts once neither is
+    fixture.first.readOnly(true);
+    fixture.first.enabled(false);
+    CHECK(fixture.calls() == Calls{"stop"});
+    fixture.first.readOnly(false);
+    CHECK(fixture.calls().empty());
+    fixture.first.enabled(true);
+    CHECK(fixture.calls() == Calls{"start"});
+
+    fixture.first.readOnly(true);
+    fixture.focus(fixture.other);
+    CHECK(fixture.calls() == Calls{"stop"});
+    fixture.focus(fixture.first); // Read-only, it doesn't start
+    CHECK(fixture.calls().empty());
+}
+
+TEST_CASE("TextInput: text input stops once when the focused field leaves its window", "[components][text-input][text-input-state]") {
+    TextInputFixture fixture;
+    fixture.focus(fixture.first);
+    fixture.calls();
+
+    SECTION("removed") {
+        fixture.group.remove(fixture.first);
+        CHECK(fixture.calls() == Calls{"stop"});
+    }
+    SECTION("removed with its container") {
+        fixture.window->appContainer().remove(fixture.group);
+        CHECK(fixture.calls() == Calls{"stop"});
+    }
+    SECTION("removed while disabled") {
+        fixture.first.enabled(false);
+        fixture.group.remove(fixture.first);
+        CHECK(fixture.calls() == Calls{"stop"});
+    }
+    SECTION("moved to another window") {
+        TextInputFixture another;
+        const auto       field = fixture.group.children().front();
+        another.group.add(field);
+        another.systemWindow.layout();
+        CHECK(fixture.calls() == Calls{"stop"});
+        CHECK(another.calls().empty()); // The focus stayed behind
+
+        another.focus(*field);
+        CHECK(another.calls() == Calls{"start"});
+        another.focus(another.other);
+        CHECK(another.calls() == Calls{"stop"});
+        CHECK(fixture.calls().empty());
+    }
+}
+
+TEST_CASE("TextInput: text input stays on when the focus goes from one field to another", "[components][text-input][text-input-state]") {
+    TextInputFixture fixture;
+    fixture.focus(fixture.first);
+    CHECK(fixture.calls() == Calls{"start"});
+    fixture.focus(fixture.second);
+    CHECK(fixture.calls() == Calls{"stop", "start"});
+    fixture.focus(fixture.first); // Backwards in document order
+    CHECK(fixture.calls() == Calls{"stop", "start"});
+
+    // From a field disabled meanwhile
+    fixture.first.enabled(false);
+    fixture.focus(fixture.second);
+    CHECK(fixture.calls() == Calls{"stop", "start"});
+}
+
+TEST_CASE("TextInput: edits and caret moves leave text input as it is", "[components][text-input][text-input-state]") {
+    TextInputFixture fixture;
+    fixture.focus(fixture.first);
+    fixture.calls();
+    fixture.window->handleType(icu::UnicodeString("x"));
+    fixture.window->handleKeyPress(Key::RIGHT, Mod{});
+    fixture.first.text("set");
+    fixture.systemWindow.layout();
+    CHECK(fixture.calls().empty());
+
+    // Focused again (a press on it), it asks again: the on-screen keyboard may have been dismissed
+    fixture.focus(fixture.first);
+    CHECK(fixture.calls() == Calls{"start"});
 }
 
 TEST_CASE("TextInput: setting its own text from onChange keeps typing in order", "[components][text-input]") {

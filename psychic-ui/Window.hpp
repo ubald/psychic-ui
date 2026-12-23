@@ -478,7 +478,7 @@ namespace psychic_ui {
         template<typename T>
         void loadStyleSheet(bool reset = false) {
             styleManager()->loadStyleSheet<T>(reset);
-            updateRuntimeStyles();
+            restoreRuntimeStyles();
         }
 
         /**
@@ -740,6 +740,12 @@ namespace psychic_ui {
         void updateSkinSet(std::unique_ptr<SkinSet> skinSet);
         void updateFollowSystemTheme(const Theme *light, const Theme *dark);
         void applySystemTheme();
+        void styleManagerChanged() override;
+
+        /**
+         * Declare the divs' runtime rules (`createStyles`) again, which the style manager drops with the others
+         */
+        void restoreRuntimeStyles();
 
         // region Default DIVs
 
@@ -814,6 +820,10 @@ namespace psychic_ui {
          */
         void settleExits();
 
+        // The style manager's generations this window is at: it is shared, so another window may have changed the rules
+        std::optional<std::size_t> _appliedRules{};      // `rulesGeneration` of the last whole style pass, if any
+        std::size_t                _restoredGeneration{0}; // `clearedGeneration` its runtime rules were declared for
+
         std::uint64_t _slidePass{0};       // Layout transitions: the passes after a layout (`Div::layoutOffsetX`)
         std::size_t   _slideGeneration{0}; // The rules, and the window size, of the last one
         int           _slideWidth{0};
@@ -837,6 +847,9 @@ namespace psychic_ui {
         sk_sp<GrDirectContext> _sk_context{nullptr};
         sk_sp<SkSurface>       _sk_surface{nullptr};
         SkCanvas               *_sk_canvas{nullptr};
+
+        // Asks for a frame when the style manager's rules change. After what `requestFrame` uses, so that it ends first
+        ScopedSlot _onRulesInvalidated{};
 
         // endregion
 
