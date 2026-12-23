@@ -330,6 +330,22 @@ TEST_CASE("TextEditing copies and cuts the selection", "[text][editing-model]") 
     CHECK(model.text() == "Hello ");
 }
 
+TEST_CASE("TextEditing keeps the selection when the clipboard has no text to paste", "[text][editing-model]") {
+    Model model{"Hello world"};
+    model.editing.select(6, 11);
+    CHECK(model.key(Key::V, ctrl) == Edit::None);
+    CHECK(model.text() == "Hello world");
+    CHECK(model.editing.selection() == std::pair{6u, 11u});
+    CHECK(model.editing.keeps(Key::V, ctrl)); // Still the field's key
+
+    SECTION("a line return is text: on one line, a space replaces the selection") {
+        model.clipboard.text = "\r\n";
+        CHECK(model.key(Key::V, ctrl) == Edit::TextAndCaret);
+        CHECK(model.text() == "Hello  ");
+        CHECK(model.editing.selection() == std::pair{7u, 7u});
+    }
+}
+
 TEST_CASE("TextEditing moves between lines in the column it keeps", "[text][editing-model]") {
     // Columns: 6, 2, 8
     Model model{"abcdef\nab\nabcdefgh", true};
