@@ -640,3 +640,18 @@ TEST_CASE("TextInput: an onChange that sets another text keeps the caret where o
         agree();
     }
 }
+
+// UB-115: typing nothing replaced the selection with it
+TEST_CASE("UB-115: typing an empty string changes nothing", "[components][text-input]") {
+    Field fixture;
+    int   typed = 0;
+    fixture.window->onType([&typed] { ++typed; });
+    fixture.focus();
+    fixture.input.selection(6, 11);
+    CHECK_FALSE(fixture.window->handleType(icu::UnicodeString{}));
+    fixture.layout();
+    CHECK(fixture.input.text() == "Hello world");
+    CHECK(fixture.input.selection() == std::pair{6u, 11u});
+    CHECK(fixture.changes.empty());
+    CHECK(typed == 0); // Nor does it reach the app
+}

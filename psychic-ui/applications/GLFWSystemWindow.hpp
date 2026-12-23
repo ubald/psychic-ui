@@ -33,7 +33,8 @@ namespace psychic_ui {
      * Install your own callbacks before creating the adapter: it calls the ones it replaces first, then
      * handles the event. Destroy the adapter before the window: it puts those callbacks back.
      *
-     * Limits are GLFW's: no input method composition (characters arrive as typed), and on Wayland the
+     * Limits are GLFW's: no input method composition (characters arrive as typed, one code point at a time, so
+     * an emoji made of several is as many edits in a text field), and on Wayland the
      * window can't be moved from inside (`supportsDrag()` is false), so use system decorations there
      * rather than a custom title bar. GLFW has no touch input either: the window stays in pointer mode,
      * whatever the system makes of fingers, and the adapter never changes the mode, so a host with touch

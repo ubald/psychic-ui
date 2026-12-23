@@ -4,12 +4,14 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "include/core/SkImageInfo.h"
 #include "include/core/SkRefCnt.h"
 #include "include/core/SkSurface.h"
+#include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/psychic-ui.hpp>
 #include <psychic-ui/style/Values.hpp>
 #define GLFW_INCLUDE_NONE
@@ -304,4 +306,28 @@ TEST_CASE("GLFW: scrolls carry the modifiers of the last key or button event", "
     CHECK(presses[0].clickCount == 1);
     CHECK(presses[1].clickCount == 2);
     CHECK(presses[1].source == InputMode::Pointer);
+}
+
+TEST_CASE("UB-115: GLFW gives one code point at a time, each an edit of its own", "[backend][glfw][text-input]") {
+    GLFWHost                 host;
+    auto                     &input = host.window->appContainer().add<TextInput>("");
+    std::vector<std::string> changes{};
+    input.onChange([&](const std::string &text) { changes.push_back(text); });
+    const GLFWSystemWindow adapter(host.window, host.glfwWindow);
+    host.layout();
+    host.window->requestFocus(&input);
+
+    auto character = glfwSetCharCallback(host.glfwWindow, nullptr);
+    glfwSetCharCallback(host.glfwWindow, character);
+    character(host.glfwWindow, 0x65E5);
+    character(host.glfwWindow, 0x1F600);
+    CHECK(changes == std::vector<std::string>{"日", "日😀"});
+    CHECK(input.caret() == 3);
+
+    // Not a code point: no text, which doesn't erase the selection
+    input.selection(0, 1);
+    character(host.glfwWindow, 0x110000);
+    CHECK(input.text() == "日😀");
+    CHECK(input.selection() == std::pair{0u, 1u});
+    CHECK(changes.size() == 2);
 }

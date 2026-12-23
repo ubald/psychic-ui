@@ -4,7 +4,9 @@
 #include <cstddef>
 #include <optional>
 #include <set>
+#include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -30,9 +32,12 @@
 #include <psychic-ui/WindowScale.hpp>
 #include <psychic-ui/applications/SDL3SystemWindow.hpp>
 #include <psychic-ui/components/Button.hpp>
+#include <psychic-ui/components/NumberStepper.hpp>
 #include <psychic-ui/components/Range.hpp>
 #include <psychic-ui/components/ScrollBar.hpp>
 #include <psychic-ui/components/Scroller.hpp>
+#include <psychic-ui/components/SearchField.hpp>
+#include <psychic-ui/components/TextArea.hpp>
 #include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/components/TitleBar.hpp>
 #include <psychic-ui/psychic-ui.hpp>
@@ -53,6 +58,9 @@ namespace {
      */
     constexpr SDL_TouchID touchScreen = 1;
     constexpr SDL_TouchID trackpad    = 2;
+
+    const std::string      family       = "👨‍👩‍👧"; // Three people, two joiners: five code points
+    constexpr unsigned int familyLength = 8;       // In UTF-16 units
 
     struct TouchAdapter : SDL3SystemWindow {
         using SDL3SystemWindow::SDL3SystemWindow;
@@ -159,6 +167,15 @@ namespace {
                 sdlEvent.button.x      = x;
                 sdlEvent.button.y      = y;
             }
+            adapter->handleEvent(sdlEvent);
+        }
+
+        /**
+         * A text event, as SDL makes one for a character typed or an input method's whole commit
+         */
+        void type(const char *text) const {
+            auto sdlEvent = event(SDL_EVENT_TEXT_INPUT);
+            sdlEvent.text.text = text;
             adapter->handleEvent(sdlEvent);
         }
 
@@ -412,11 +429,11 @@ TEST_CASE("SDL3: keys and text reach the focused div", "[backend][sdl3]") {
     int                ups     = 0;
     Mod                lastMod{};
     icu::UnicodeString typed{};
-    int                characters = 0;
+    int                commits = 0;
     div.onKeyPress([&](Key key, Mod mod) { downs.push_back(key); lastMod = mod; });
     div.onKeyRepeat([&](Key, Mod) { ++repeats; });
     div.onKeyRelease([&](Key, Mod) { ++ups; });
-    div.onType([&](const icu::UnicodeString &character) { typed += character; ++characters; });
+    div.onType([&](const icu::UnicodeString &text) { typed += text; ++commits; });
 
     auto key = sdl.event(SDL_EVENT_KEY_DOWN);
     key.key.key = SDLK_A;
@@ -434,12 +451,142 @@ TEST_CASE("SDL3: keys and text reach the focused div", "[backend][sdl3]") {
     CHECK(repeats == 1);
     CHECK(ups == 1);
 
-    // An input method commits several characters at once: they arrive one code point at a time
-    auto text = sdl.event(SDL_EVENT_TEXT_INPUT);
-    text.text.text = "é日本";
-    sdl.adapter->handleEvent(text);
-    CHECK(characters == 3);
+    // An input method commits several characters at once: they arrive together
+    sdl.type("é日本");
+    CHECK(commits == 1);
     CHECK(typed == icu::UnicodeString::fromUTF8("é日本"));
+
+    // An event without text types nothing
+    sdl.type("");
+    sdl.type(nullptr);
+    CHECK(commits == 1);
+}
+
+// UB-115: the adapter split each text event into code points, each an edit with its own `onChange`
+TEST_CASE("UB-115: one SDL text event is one edit in every text field", "[backend][sdl3][text-input]") {
+    SDL3Fixture              sdl;
+    auto                     &content = sdl.window->appContainer();
+    std::vector<std::string> changes{};
+
+    // The caret is after the whole text by the time the field tells
+    const auto check = [&](auto &field) {
+        std::vector<unsigned int> carets{};
+        field.onChange([&changes, &carets, &field](const std::string &text) {
+            changes.push_back(text);
+            carets.push_back(field.caret());
+        });
+        sdl.layout();
+        sdl.window->requestFocus(&field);
+        sdl.layout();
+
+        sdl.type(family.c_str());
+        CHECK(changes == std::vector{family});
+        CHECK(carets == std::vector{familyLength});
+
+        // Over a selection
+        field.text("Hello world").selection(6, 11);
+        sdl.type("日本語");
+        CHECK(field.text() == "Hello 日本語");
+        CHECK(changes == std::vector<std::string>{family, "Hello 日本語"});
+        CHECK(carets == std::vector{familyLength, 9u});
+        CHECK(field.selection() == std::pair{9u, 9u});
+
+        // However long
+        const std::string text(20'000, 'a');
+        field.text("");
+        sdl.type(text.c_str());
+        REQUIRE(changes.size() == 3);
+        CHECK(changes.back() == text);
+        CHECK(carets.back() == 20'000);
+
+        // An event without text doesn't erase the selection
+        field.text("Hello world").selection(6, 11);
+        sdl.type("");
+        CHECK(field.text() == "Hello world");
+        CHECK(field.selection() == std::pair{6u, 11u});
+        CHECK(changes.size() == 3);
+    };
+
+    SECTION("TextInput") {
+        check(content.add<TextInput>(""));
+    }
+    SECTION("TextArea") {
+        check(content.add<TextArea>(""));
+    }
+    SECTION("SearchField") {
+        check(content.add<SearchField>());
+    }
+}
+
+TEST_CASE("UB-115: a NumberStepper tells its value once an SDL text event is set, not as it is typed", "[backend][sdl3][text-input]") {
+    SDL3Fixture         sdl;
+    std::vector<double> changes{};
+    auto                &stepper = sdl.window->appContainer().add<NumberStepper>(5.0).range(0, 1000);
+    stepper.onChange([&](const double value) { changes.push_back(value); });
+    sdl.layout();
+    sdl.window->requestFocus(&stepper);
+    stepper.selection(0, 1);
+
+    sdl.type("123");
+    CHECK(stepper.text() == "123");
+    CHECK(stepper.caret() == 3);
+    CHECK(changes.empty());
+    sdl.window->handleKeyPress(Key::ENTER, Mod{});
+    CHECK(changes == std::vector{123.0});
+}
+
+TEST_CASE("UB-115: line returns in an SDL text event are kept on several lines, spaces on one", "[backend][sdl3][text-input]") {
+    SDL3Fixture sdl;
+    auto        &input = sdl.window->appContainer().add<TextInput>("");
+    auto        &area  = sdl.window->appContainer().add<TextArea>("");
+    sdl.layout();
+
+    sdl.window->requestFocus(&input);
+    sdl.type("a\r\nb\nc");
+    CHECK(input.text() == "a b c"); // As pasted: "\r\n" is one line return
+
+    sdl.window->requestFocus(&area);
+    sdl.type("a\nb\nc");
+    CHECK(area.text() == "a\nb\nc");
+}
+
+TEST_CASE("UB-115: an onChange that upper-cases gets a whole SDL text event", "[backend][sdl3][text-input]") {
+    SDL3Fixture sdl;
+    auto        &input = sdl.window->appContainer().add<TextInput>("ad");
+    int         changes = 0;
+    input.onChange([&](std::string text) {
+        ++changes;
+        for (char &character: text) {
+            character = character >= 'a' && character <= 'z' ? static_cast<char>(character - 'a' + 'A') : character;
+        }
+        input.text(text);
+    });
+    sdl.layout();
+    sdl.window->requestFocus(&input);
+    input.selection(1, 1);
+
+    sdl.type("bc");
+    CHECK(changes == 1);
+    CHECK(input.text() == "ABCD");
+    CHECK(input.caret() == 3);
+    sdl.type("xy");
+    CHECK(changes == 2);
+    CHECK(input.text() == "ABCXYD");
+    CHECK(input.caret() == 5);
+}
+
+TEST_CASE("UB-115: invalid UTF-8 in an SDL text event is replaced", "[backend][sdl3][text-input]") {
+    SDL3Fixture sdl;
+    auto        &input = sdl.window->appContainer().add<TextInput>("");
+    int         changes = 0;
+    input.onChange([&] { ++changes; });
+    sdl.layout();
+    sdl.window->requestFocus(&input);
+
+    sdl.type("a\xFF" "b\xE6\x97"); // Never a byte of UTF-8, then a character cut short
+    CHECK(changes == 1);
+    CHECK(input.text() == "a\uFFFD" "b\uFFFD");
+    CHECK(input.caret() == 4);
 }
 
 TEST_CASE("SDL3: resizing changes the size the window is laid out at", "[backend][sdl3]") {
