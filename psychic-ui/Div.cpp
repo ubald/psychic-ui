@@ -215,10 +215,20 @@ namespace psychic_ui {
             // Temporary, will be updated once we're on the render list
             _depth  = _parent ? _parent->depth() + 1 : 0;
             if (_parent) {
+                // Any of these may be overridden to remove us or move us elsewhere, which did it all: we're done then
                 added();
+                if (_parent != parent) {
+                    return;
+                }
                 _parent->childAdded(*this);
+                if (_parent != parent) {
+                    return;
+                }
                 if (window()) {
                     addedToRenderRecursive();
+                    if (_parent != parent) {
+                        return;
+                    }
                 }
                 // Here we force update the style instead of relying on the invalidation
                 // because styles control the layout, and we don't want the div
@@ -226,6 +236,7 @@ namespace psychic_ui {
                 // `addedToRenderRecursive` since it can make calls that would change
                 // the styling.
                 updateStyleRecursive();
+                joined(); // Last: it may have freed our parent, and what holds it
             }
         }
     }
@@ -235,6 +246,8 @@ namespace psychic_ui {
     }
 
     void Div::added() {}
+
+    void Div::joined() {}
 
     void Div::removed() {}
 
@@ -311,10 +324,9 @@ namespace psychic_ui {
         // The current first/last children may lose their :first-child/:last-child state
         invalidateEndChildrenStyle();
         // Insert before setting the parent so that the child's first style pass sees its index
-        Div *added = child.get();
-        _children.insert(_children.cbegin() + position, std::move(child));
-        YGNodeInsertChild(_yogaNode, added->_yogaNode, position);
-        added->setParent(this);
+        _children.insert(_children.cbegin() + position, child); // A copy: we hold it until it has joined
+        YGNodeInsertChild(_yogaNode, child->_yogaNode, position);
+        child->setParent(this); // Last: `joined()` may have removed it, or freed us
     }
 
     void Div::remove(const std::shared_ptr<Div> &child) {

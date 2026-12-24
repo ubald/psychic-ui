@@ -81,6 +81,16 @@ namespace psychic_ui {
         }
     }
 
+    void SelectableRow::joined() {
+        Div::joined();
+        if (!_selected) {
+            return;
+        }
+        if (RowGroup *rows = group()) {
+            rows->selectJoined({this});
+        }
+    }
+
     void SelectableRow::updateSelected(const bool selected) {
         RowGroup *rows = group();
         if (!rows) {
@@ -197,10 +207,26 @@ namespace psychic_ui {
         } else if (row != _tabStop) {
             row->_focusEnabled = false;
         }
-        if (row->_selected && row != _selection) {
-            row->_selected = false; // Selected before it joined: it becomes the group's selection
-            updateSelection(row);
+    }
+
+    void RowGroup::selectJoined(const std::vector<SelectableRow *> &joined) {
+        SelectableRow *row = nullptr;
+        for (SelectableRow *candidate: joined) {
+            if (candidate->_selected && candidate != _selection) {
+                if (row) {
+                    row->setSelected(false); // Only one stays: the handler hears of that one alone
+                }
+                row = candidate;
+            }
         }
+        if (!row) {
+            return;
+        }
+        const auto weakRow  = row->weak_from_this();
+        const auto weakRows = weak_from_this();
+        row->_selected = false;
+        updateSelection(row);
+        stillIn(weakRows, weakRow); // Its handler may have removed the row, or us: forget the row then
     }
 
     void RowGroup::updateTabStop(SelectableRow *row) {
