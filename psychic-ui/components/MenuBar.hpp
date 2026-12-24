@@ -23,5 +23,9 @@ namespace psychic_ui {
         ScopedSlot _menuClosedSlot{}; // On the window, while we're in it
         bool       _menuOpen{false};
         MenuItem *currentMenuItem{nullptr};
+
+    private:
+        std::weak_ptr<Menu> _menu{};
+        void resetMenu();
     };
 }

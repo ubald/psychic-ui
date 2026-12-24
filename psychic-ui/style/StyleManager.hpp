@@ -75,10 +75,13 @@ namespace psychic_ui {
             return skinSet(std::make_unique<S>());
         }
 
+        /**
+         * Use a skin set with its theme for the scheme, std::invalid_argument for no set
+         */
         StyleManager &skinSet(std::unique_ptr<SkinSet> skinSet, ColorScheme scheme = ColorScheme::Unknown);
 
         /**
-         * Use a skin set with that theme rather than its own
+         * Use a skin set with the given theme, std::invalid_argument for no set
          */
         StyleManager &skinSet(std::unique_ptr<SkinSet> skinSet, Theme theme);
 

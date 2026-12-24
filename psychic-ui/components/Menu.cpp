@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 #include "Menu.hpp"
 #include "Label.hpp"
@@ -15,9 +16,16 @@
 
 namespace psychic_ui {
 
+    void internal::validateMenuItems(const MenuItems &items) {
+        if (std::ranges::any_of(items, [](const auto &item) { return !item; })) {
+            throw std::invalid_argument("Menu: null item");
+        }
+    }
+
     Menu::Menu(const MenuItems &items) :
         Popup(),
         _items(items) {
+        internal::validateMenuItems(items);
         tag("Menu");
         modal(true);
         trapFocus(true);
@@ -107,8 +115,15 @@ namespace psychic_ui {
             return;
         }
         // A disabled row isn't highlighted, but the arrows go on from it
+        const bool enabled = index >= 0 && _rows[index]->enabled();
+        if (openSubmenu && enabled) {
+            // Hovering would move the highlight before opening the submenu.
+            if (const auto *sub = dynamic_cast<const SubMenuItem *>(_rowItems[index])) {
+                internal::validateMenuItems(sub->items);
+            }
+        }
         _moveFrom    = index;
-        _highlighted = index >= 0 && _rows[index]->enabled() ? index : -1;
+        _highlighted = enabled ? index : -1;
         for (std::size_t i = 0; i < _rows.size(); ++i) {
             _rows[i]->selected(std::cmp_equal(i, _highlighted));
         }
@@ -162,10 +177,16 @@ namespace psychic_ui {
             }
             return;
         }
+        if (focus) {
+            // A click or key opens it directly. Hover has checked the items in highlight().
+            internal::validateMenuItems(sub->items);
+        }
         closeSubmenu(); // Also notes one that closed by itself, to bring it back below
 
-        // Back onto the row whose submenu is still fading out: it comes back from where it is
+        // Back onto the row whose submenu is still fading out: it comes back from where it is, but with no row
+        // highlighted, as a new one, so that what the keys do next doesn't depend on how fast they came
         if (auto closed = _closedSubmenu.lock(); closed && closed->exiting() && _closedSubmenuRow == index) {
+            closed->highlight(-1);
             closed->_takeFocus = focus;
             _submenu    = closed;
             _submenuRow = index;
@@ -283,7 +304,8 @@ namespace psychic_ui {
                 move(-1);
                 return true;
             case Key::RIGHT:
-                if (_highlighted >= 0 && dynamic_cast<const SubMenuItem *>(_rows[_highlighted]->menuItem())) {
+                if (_highlighted >= 0 && _rows[_highlighted]->enabled() &&
+                    dynamic_cast<const SubMenuItem *>(_rows[_highlighted]->menuItem())) {
                     openSubmenu(_highlighted, true);
                 } else if (const Menu *top = root(); top->navigatedOut) {
                     auto out = top->navigatedOut;

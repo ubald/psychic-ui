@@ -30,12 +30,9 @@ namespace psychic_ui {
     void CheckBoxSkinBase::draw(SkCanvas */*canvas*/) {}
 
     void CheckBoxSkinBase::drawChrome(SkCanvas *canvas, const paint::Box &box, SkinState /*state*/) {
-        const Style &style = _box->computedStyle();
-        paint::fill(canvas, box.outer, style.backgroundColor(), style.antiAlias());
-        if (box.border > 0) {
-            paint::stroke(canvas, box.strokeLine(), style.borderColor(), box.border, style.antiAlias());
-        }
+        drawSkinBox(canvas, *_box, box);
         if (const CheckBox *check = component(); check && check->checked()) {
+            const Style &style = _box->computedStyle();
             // The mark is 2 px smaller than the box, as Pivotal draws it (12 px in 14), in the box's icon stroke
             const SkRect mark = box.outer.rect().makeInset(1.0f, 1.0f);
             paint::icon(canvas, "check", mark, style.color(), style.iconStrokeWidth());
