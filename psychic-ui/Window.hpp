@@ -269,11 +269,13 @@ namespace psychic_ui {
         /**
          * Open a menu (closing the open one), at a point in window coordinates: below it and to its right, flipped and
          * shifted to stay inside the window
+         * @throws std::invalid_argument for a null item, before closing the open menu
          */
         Menu &openMenu(const MenuItems &items, int x, int y);
 
         /**
          * Open a menu beside a div, on a side of it (below by default), lined up with its start
+         * @throws std::invalid_argument for a null item, before closing the open menu
          */
         Menu &openMenu(const MenuItems &items, Div &anchor, Side side = Side::Bottom, PopupAlign align = PopupAlign::Start);
 
@@ -286,6 +288,7 @@ namespace psychic_ui {
          * Open a context menu at a point (window coordinates), like `openMenu` there, with the `context` class.
          * `Div::contextMenu(items)` calls it when a context menu is asked for on the div; `fromKeyboard` (the Menu
          * key, Shift+F10) gives the menu the focus with its first item highlighted.
+         * @throws std::invalid_argument for a null item, before closing the open menu
          */
         Menu &openContextMenu(const MenuItems &items, float x, float y, bool fromKeyboard = false);
 
@@ -369,7 +372,9 @@ namespace psychic_ui {
          * Called by the backends with the device each input event came from: a change restyles the window
          * (`:touch`) and emits `inputModeChanged`, the same mode again does nothing. The style manager's density
          * follows with the next frame that has no finger down, no button held and no drag, so that a gesture ends on
-         * the layout it started on.
+         * the layout it started on. A window given a style manager at another density than its input mode's (shared
+         * with a window in touch mode) leaves it so until its first input, which the density follows even in the same
+         * mode.
          */
         virtual void handleInputModeChange(InputMode mode);
 
@@ -419,7 +424,8 @@ namespace psychic_ui {
          * A second finger ends the first one's gesture without a click, a tap or a fling (except a drag, which
          * ignores it), and both pinch: the next `updateGestures` after they moved emits a `ZoomEvent` around their
          * center (`scale` their distance's change, `pan` their center's move), one for all the moves in between.
-         * Lifting either ends the pinch, and the other does nothing until it lifts. Other fingers are ignored.
+         * Lifting either ends the pinch. Other fingers are ignored. Once a gesture is over, the fingers still down, and
+         * those landing beside them, do nothing until all have lifted.
          */
         void handleTouchPress(float x, float y, GestureTime time, std::uint64_t finger = 0);
         void handleTouchMove(float x, float y, GestureTime time, std::uint64_t finger = 0);
@@ -500,6 +506,9 @@ namespace psychic_ui {
             return self;
         }
 
+        /**
+         * Use a skin set made elsewhere, std::invalid_argument for no set
+         */
         template<class Self>
         Self &skinSet(this Self &self, std::unique_ptr<SkinSet> skinSet) {
             static_cast<Window &>(self).updateSkinSet(std::move(skinSet));
@@ -581,10 +590,26 @@ namespace psychic_ui {
         static void focusables(Div *div, std::vector<Div *> &list);
 
         /**
-         * Focus a div (and the path to it). `visible` is whether the focus should show (`:focus-visible`):
+         * Focus a div (and the path to it), or nothing. `visible` is whether the focus should show (`:focus-visible`):
          * true when it moved with the keyboard, false for a press.
+         *
+         * The divs that lose the focus emit `blurred`, then those of the new path `focused`, each outermost first. Their
+         * handlers may ask for the focus too: it moves at once, before `requestFocus` returns to them, and the move
+         * they were called for stops there. What it hadn't focused yet emits nothing, what it had emits `blurred` if
+         * it isn't on the new path, and what keeps the focus isn't told again. Asking for the div being focused
+         * already only changes `visible`. The last request wins, up to `maxFocusRequests` inside one another. (Other
+         * handlers of the event being emitted still run, after the events of the move that one of them asked for.)
+         *
+         * They may also remove or disable what is being focused: the path stops at the parent of what they did it to.
          */
         void requestFocus(Div *component, bool visible = false);
+
+        /**
+         * How many focus requests may run inside one another, each from a focus or blur handler of the one before: two
+         * divs that send the focus to each other would never stop. The next ones are ignored, so the focus stays on
+         * the div focused last.
+         */
+        static constexpr int maxFocusRequests = 64;
 
         /**
          * Whether the focus moved with the keyboard, so that the focused div shows a focus ring (`:focus-visible`)
@@ -592,9 +617,16 @@ namespace psychic_ui {
         bool focusVisible() const { return _focusVisible; }
 
         /**
+         * Show the focus or not where it is (`:focus-visible`), without moving it: unlike `requestFocus` on what
+         * already has it, nothing is focused again (no `focused`, no text input started)
+         */
+        void focusVisible(bool visible);
+
+        /**
          * Move the focus to the next div that takes it (focusEnabled, enabled, visible), in document order,
-         * or the previous one with `backwards`; wraps around. Tab and Shift+Tab do it. While a popup that traps the
-         * focus is open (a menu, a dialog), only among its divs.
+         * or the previous one with `backwards`; wraps around. It goes on from the focused div's place, even if that
+         * one doesn't take the focus or was hidden since. Tab and Shift+Tab do it. While a popup that traps the focus
+         * is open (a menu, a dialog), only among its divs.
          * @return Whether a div took the focus
          */
         bool focusNext(bool backwards = false);
@@ -718,8 +750,7 @@ namespace psychic_ui {
         void stopTextInput();
 
         /**
-         * Where text is being typed, for the system window (`SystemWindow::setTextInputArea`): text fields
-         * tell it in touch mode, so that the on-screen keyboard leaves their caret visible
+         * Where text is being typed, for the on-screen keyboard and an input method's candidates
          */
         void setTextInputArea(int x, int y, int width, int height, int cursor);
 
@@ -746,6 +777,7 @@ namespace psychic_ui {
     protected:
 
         void updateReducedMotion(bool reduced);
+        void finishAnimations(const std::vector<std::weak_ptr<Animation>> &scheduled);
         void updateTheme(const Theme &theme);
         void applyTheme(const Theme &theme);
         void updateSkinSet(std::unique_ptr<SkinSet> skinSet);
@@ -811,6 +843,7 @@ namespace psychic_ui {
         float                                 _animationSpeed{1.0f};
         bool                                  _animationClockFresh{false}; // From updateAnimations to the end of drawAll
         bool                                  _reducedMotion{false};
+        std::uint64_t                         _motionReductions{0}; // Even if a callback turns motion back on
         std::atomic<bool>                     _frameRequested{true}; // Until the first frame
         std::mutex                            _postedMutex{};
         std::vector<std::function<void()>>    _posted{};          // `post`'s queue, under `_postedMutex`
@@ -844,6 +877,7 @@ namespace psychic_ui {
         void slideLayout();
 
         friend class Div;
+        friend class Overlay;
 
         // endregion
 
@@ -882,6 +916,12 @@ namespace psychic_ui {
 
         InputMode _inputMode{InputMode::Pointer};
         bool      _densityStale{false}; // The input mode changed since the density last followed it
+        bool      _densityInherited{false}; // Its style manager came at another density, and no input since
+
+        /**
+         * The density for the input mode
+         */
+        [[nodiscard]] Density inputDensity() const;
 
         /**
          * Whether the density has to follow the input mode, and nothing is held that it would move the layout under
@@ -945,10 +985,11 @@ namespace psychic_ui {
             Panning,  // Scrolling _panTarget
             Pinching, // Two fingers down: zooming
             Dragging, // Dragging from a drag source, since a long press on it
-            Ignored   // Stopped kinetic scrolling, or left of a pinch: nothing more until it lifts
+            Ignored   // The gesture is over, or was none (it stopped kinetic scrolling): nothing until all have lifted
         };
 
         TouchPhase                _touchPhase{TouchPhase::None};
+        std::vector<std::uint64_t> _fingers{};       // The ids of all the fingers down, followed or not
         std::uint64_t             _touchFinger{0};   // The first finger's id
         std::uint64_t             _pinchFinger{0};   // The second finger's id, while pinching
         float                     _pinchX{0};        // And where it is
@@ -975,13 +1016,18 @@ namespace psychic_ui {
         void touchEnd();
 
         /**
+         * What a gesture leaves: fingers still down do nothing until they have all lifted
+         */
+        [[nodiscard]] TouchPhase phaseAfterGesture() const;
+
+        /**
          * A long press: starts a drag from the drag source where the finger landed
          * @return whether a drag started, which then takes the finger's moves and its lifting
          */
         bool touchDragStart();
 
         /**
-         * End the first finger's gesture without a click, a tap or a fling, the finger still down: a press is
+         * End the first finger's gesture without a click, a tap or a fling, whether or not it is still down: a press is
          * released without clicking, a pan stops, a pending tap or long press is dropped
          */
         void touchAbort();
@@ -999,7 +1045,7 @@ namespace psychic_ui {
         /**
          * A pinch's finger lifted: its last moves zoom, and the other finger does nothing more until it lifts
          */
-        void pinchEnd(std::uint64_t finger);
+        void pinchEnd();
 
         /**
          * Scroll the pan target, keeping the fractions for the next move
@@ -1044,12 +1090,43 @@ namespace psychic_ui {
 
         // region Focus
 
+        /**
+         * The path the focus is moving to, while its events are emitted; null once a handler moved it elsewhere
+         */
+        const std::vector<Div *> *_focusTarget{nullptr};
+        int                       _focusMoves{0}; // The requests running inside one another
+
+        /**
+         * Tell these divs, those that have the focus and aren't on the path it is moving to, that they lost it
+         * @return Whether the move goes on: false once a handler asked for another
+         */
+        bool blurLeaving(const std::vector<Div *> &leaving);
+
+        /**
+         * Whether a div is on the path of the focus, or on the one it is moving to
+         */
+        bool focusGoesTo(const Div &div) const;
+
+        /**
+         * A div leaves its parent, maybe with the focus: it goes to the parent, or on to where it is moving
+         */
+        void releaseFocus(Div &removed);
+
         std::vector<Div *> _focusPath{};
+
+        // A scroll or a display scale change can move the caret without a layout.
+        bool                              _textInputAreaDirty{false};
+        std::optional<std::array<int, 5>> _sentTextInputArea{};
 
         /**
          * Take the focus out of a container disabled or hidden since. A div disabled itself keeps it.
          */
         void settleFocus();
+
+        /**
+         * The disabled or hidden div the focus path stopped at the parent of, if it did: Tab goes on from its place
+         */
+        std::weak_ptr<Div> _focusLost{};
 
         /**
          * A div that moves the window, while `when` answers true if it is set

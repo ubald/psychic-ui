@@ -2,6 +2,7 @@
 #include <any>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -1126,6 +1127,201 @@ TEST_CASE("a source that ignores the mouse mid-drag goes on dragging", "[drag][m
 
 // endregion
 
+// region Divs that aren't displayed
+
+namespace {
+    /**
+     * Hides a div with `display: none` and shows it again, inline or by a rule
+     */
+    struct Displaying {
+        Dragging &drag;
+        bool      rule;
+
+        Displaying(Dragging &dragging, const bool byRule) : drag(dragging), rule(byRule) {
+            drag.window->styleManager()->style(".drag-test-gone").display(Display::None);
+            drag.sys.layout();
+        }
+
+        /**
+         * By a rule, it only changes with the next frame
+         */
+        void hide(Div &div) const {
+            if (rule) {
+                div.addClassName("drag-test-gone");
+                drag.sys.layout();
+            } else {
+                div.display(Display::None);
+            }
+        }
+
+        void show(Div &div) const {
+            if (rule) {
+                div.removeClassName("drag-test-gone");
+            } else {
+                div.display(Display::Flex);
+            }
+            drag.sys.layout();
+        }
+    };
+}
+
+TEST_CASE("a target that isn't displayed takes no drop", "[drag][display]") {
+    Dragging   drag;
+    const bool finger = GENERATE(false, true);
+    const bool rule   = GENERATE(false, true);
+    const bool frame  = GENERATE(false, true); // Whether a frame lays it out hidden before the pointer moves
+    CAPTURE(finger, rule, frame);
+    Hand           hand{drag, finger};
+    const Displaying display{drag, rule};
+    const auto     hide = [&](Div &div) {
+        display.hide(div);
+        if (frame) {
+            drag.sys.layout();
+        }
+    };
+
+    SECTION("hidden before the drag") {
+        hide(*drag.warm);
+        REQUIRE(hand.start());
+        CHECK_FALSE(Dragging::has(*drag.warm, "drop-target"));
+        hand.move(220, 30);
+        CHECK_FALSE(Dragging::has(*drag.warm, "drag-over"));
+        CHECK(drag.sys.cursor == Cursor::NotAllowed);
+
+        SECTION("until the drop") {
+            hand.release(220, 30);
+            CHECK(drag.log == Log{"item0 start", "item0 end"});
+        }
+        SECTION("then shown") {
+            display.show(*drag.warm);
+            hand.move(222, 30);
+            CHECK(Dragging::has(*drag.warm, "drop-target"));
+            CHECK(Dragging::has(*drag.warm, "drag-over"));
+            hand.release(222, 30);
+            CHECK(drag.log == Log{
+                "item0 start", "warm enter", "warm move", "warm move", "warm drop", "item0 end accepted"
+            });
+        }
+    }
+
+    SECTION("hidden during the drag") {
+        REQUIRE(hand.start());
+        hand.move(220, 30);
+        REQUIRE(Dragging::has(*drag.warm, "drag-over"));
+        drag.log.clear();
+        hide(*drag.warm);
+
+        SECTION("told with the next move, then shown again") {
+            hand.move(222, 30);
+            CHECK(drag.log == Log{"warm exit"});
+            CHECK_FALSE(Dragging::has(*drag.warm, "drag-over"));
+            CHECK_FALSE(Dragging::has(*drag.warm, "drop-target"));
+            CHECK(drag.sys.cursor == Cursor::NotAllowed);
+
+            display.show(*drag.warm);
+            hand.move(224, 30);
+            CHECK(Dragging::has(*drag.warm, "drag-over"));
+            CHECK(Dragging::has(*drag.warm, "drop-target"));
+            hand.release(224, 30);
+            CHECK(drag.log == Log{
+                "warm exit", "warm enter", "warm move", "warm move", "warm drop", "item0 end accepted"
+            });
+        }
+        SECTION("the drop comes without a move") {
+            hand.release(220, 30);
+            CHECK(drag.log == Log{"warm exit", "item0 end"});
+        }
+        SECTION("no longer under the pointer") {
+            hand.move(150, 30);
+            CHECK_FALSE(Dragging::has(*drag.warm, "drop-target"));
+            hand.release(150, 30);
+            CHECK(drag.log == Log{"warm exit", "item0 end"});
+        }
+    }
+
+    SECTION("hidden as the release's move reaches it") {
+        REQUIRE(hand.start());
+        hand.move(220, 30);
+        drag.log.clear();
+        const ScopedSlot hiding{drag.warm->dragMoved.subscribe([&] { hide(*drag.warm); })};
+        hand.release(220, 30);
+        CHECK(drag.log == Log{"warm move", "warm exit", "item0 end"});
+    }
+
+    SECTION("a target inside it neither") {
+        drag.inner->dropTarget(drag.warm->dropTarget());
+        hide(*drag.warm);
+        drag.sys.layout();
+        REQUIRE(hand.start());
+        CHECK_FALSE(Dragging::has(*drag.inner, "drop-target"));
+        hand.move(270, 70);
+        hand.release(270, 70);
+        CHECK(drag.log == Log{"item0 start", "item0 end"});
+    }
+
+    CHECK_FALSE(Dragging::has(*drag.warm, "drag-over"));
+    CHECK_FALSE(Dragging::has(*drag.warm, "drop-target"));
+    CHECK_FALSE(drag.window->dragAndDrop().active());
+}
+
+TEST_CASE("a source that isn't displayed starts no drag, but a live one goes on", "[drag][display]") {
+    Dragging   drag;
+    const bool finger = GENERATE(false, true);
+    const bool rule   = GENERATE(false, true);
+    CAPTURE(finger, rule);
+    Hand           hand{drag, finger};
+    const Displaying display{drag, rule};
+
+    SECTION("hidden before the press") {
+        display.hide(*drag.item1);
+        CHECK_FALSE(hand.start(50, 60));
+        CHECK(drag.sourceCalls == 0);
+        hand.release(60, 60);
+        CHECK(drag.log.empty());
+    }
+
+    SECTION("its container hidden before the press") {
+        display.hide(*drag.list);
+        drag.sys.layout();
+        CHECK_FALSE(hand.start(50, 60));
+        CHECK(drag.sourceCalls == 0);
+        hand.release(60, 60);
+        CHECK(drag.log.empty());
+    }
+
+    SECTION("hidden between the press and the drag") {
+        if (finger) {
+            drag.window->handleTouchPress(50, 60, hand.time);
+            display.hide(*drag.item1);
+            drag.window->updateGestures(hand.time += 500ms);
+        } else {
+            drag.press(50, 60);
+            REQUIRE(drag.window->dragAndDrop().state() == DragAndDrop::State::Armed);
+            display.hide(*drag.item1);
+            drag.move(60, 60);
+        }
+        CHECK(drag.window->dragAndDrop().state() == DragAndDrop::State::Idle);
+        CHECK(drag.sourceCalls == 0);
+        hand.release(60, 60);
+        CHECK(drag.log.empty());
+    }
+
+    SECTION("hidden during the drag") {
+        REQUIRE(hand.start(50, 60));
+        display.hide(*drag.item1);
+        hand.move(220, 30);
+        CHECK(Dragging::has(*drag.warm, "drag-over"));
+        hand.release(220, 30);
+        CHECK(drag.log == Log{
+            "item1 start", "warm enter", "warm move", "warm move", "warm drop", "item1 end accepted"
+        });
+    }
+
+    CHECK_FALSE(drag.window->dragAndDrop().active());
+}
+
+// endregion
+
 // region Several devices at once
 
 namespace {
@@ -1424,14 +1620,17 @@ TEST_CASE("only the device that armed a drag starts it", "[drag][devices]") {
     CAPTURE(holder, other);
     Devices devices;
     auto   &drag = devices.drag;
-    devices.press(holder, 50, 20);
-    REQUIRE(drag.window->dragAndDrop().state() == DragAndDrop::State::Armed);
-    devices.forget();
+    const auto arm = [&] {
+        devices.press(holder, 50, 20);
+        REQUIRE(drag.window->dragAndDrop().state() == DragAndDrop::State::Armed);
+        devices.forget();
+    };
 
     SECTION("another device's move doesn't") {
         if (other == InputMode::Touch) {
-            devices.press(other, 450, 50);
+            devices.press(other, 450, 50); // Already down when the drag is armed
         }
+        arm();
         devices.move(other, 452, 50);
         CHECK(drag.window->dragAndDrop().state() == DragAndDrop::State::Armed);
         devices.move(holder, 60, 20);
@@ -1443,6 +1642,7 @@ TEST_CASE("only the device that armed a drag starts it", "[drag][devices]") {
     }
 
     SECTION("another device's press disarms it, and is an ordinary one") {
+        arm();
         devices.press(other, 450, 50);
         devices.release(other, 450, 50);
         CHECK(devices.clicks == 1);
@@ -1453,6 +1653,7 @@ TEST_CASE("only the device that armed a drag starts it", "[drag][devices]") {
     }
 
     SECTION("another device's drag takes over") {
+        arm();
         devices.dragOverWarm(other, 50, 60);
         CHECK(drag.window->dragAndDrop().source().get() == drag.item1);
         devices.move(holder, 450, 50);
@@ -1469,6 +1670,67 @@ TEST_CASE("only the device that armed a drag starts it", "[drag][devices]") {
     devices.checkOrdinary(other);
 }
 
+TEST_CASE("a finger landing disarms a mouse or pen drag", "[drag][devices]") {
+    const auto holder = GENERATE(InputMode::Pointer, InputMode::Pen);
+    CAPTURE(holder);
+    Devices devices;
+    auto   &drag = devices.drag;
+    drag.cold->overflow(Overflow::Scroll).add<Div>().height(300).shrink(0);
+    drag.sys.layout();
+
+    devices.press(holder, 50, 20);
+    REQUIRE(drag.window->dragAndDrop().state() == DragAndDrop::State::Armed);
+    devices.press(InputMode::Touch, 450, 80);
+    CHECK(drag.window->dragAndDrop().state() == DragAndDrop::State::Idle);
+
+    SECTION("moving past the threshold while the finger is down leaves its tap alone") {
+        devices.move(holder, 60, 20);
+        CHECK_FALSE(devices.active());
+        devices.release(InputMode::Touch, 450, 80);
+        CHECK(devices.clicks == 1);
+        devices.release(holder, 60, 20);
+    }
+
+    SECTION("moving past the threshold after a pan is still an ordinary press") {
+        devices.move(InputMode::Touch, 450, 30);
+        devices.release(InputMode::Touch, 450, 30);
+        CHECK(drag.cold->scrollY() == -50);
+        CHECK(devices.clicks == 0);
+        devices.move(holder, 60, 20);
+        CHECK_FALSE(devices.active());
+        devices.release(holder, 60, 20);
+        CHECK(drag.clicks == 1);
+    }
+
+    SECTION("moving past the threshold while the finger is down leaves its long press alone") {
+        devices.move(holder, 60, 20);
+        CHECK_FALSE(devices.active());
+        devices.hold();
+        CHECK(devices.contextRequests == 1);
+        devices.release(InputMode::Touch, 450, 80);
+        CHECK(devices.clicks == 0);
+        devices.release(holder, 60, 20);
+    }
+
+    SECTION("moving past the threshold while the finger is down leaves its pinch alone") {
+        int zooms = 0;
+        drag.cold->onZoom([&zooms] { ++zooms; });
+        devices.move(holder, 60, 20);
+        CHECK_FALSE(devices.active());
+        drag.window->handleTouchPress(450, 60, devices.time, 1);
+        drag.window->handleTouchMove(450, 40, devices.time, 1);
+        drag.window->updateGestures(devices.time);
+        CHECK(zooms == 1);
+        drag.window->handleTouchRelease(450, 40, devices.time, 1);
+        devices.release(InputMode::Touch, 450, 80);
+        devices.release(holder, 60, 20);
+    }
+
+    CHECK(drag.log.empty());
+    devices.checkOrdinary(holder);
+    devices.checkOrdinary(InputMode::Touch);
+}
+
 TEST_CASE("a button held since before a finger's drag asks for no context menu", "[drag][devices]") {
     Devices devices;
     devices.drag.window->contextMenuOnRelease(true);
@@ -1479,6 +1741,191 @@ TEST_CASE("a button held since before a finger's drag asks for no context menu",
     CHECK(devices.untouched());
     devices.release(InputMode::Touch, 220, 30);
     CHECK(devices.drag.log == Log{"warm move", "warm drop", "item0 end accepted"});
+}
+
+namespace {
+    /**
+     * The `Devices` window at the touch density, two fingers (1 and 2) pinching over the cold target
+     */
+    struct Pinched : Devices {
+        int zooms{0};
+
+        Pinched() {
+            drag.window->onZoom([this] { ++zooms; });
+            Devices::press(InputMode::Touch, 450, 50);
+            Devices::release(InputMode::Touch, 450, 50);
+            time += 1s;
+            drag.sys.layout();
+            REQUIRE(density() == Density::Touch);
+            land(1, 420, 50);
+            land(2, 480, 50);
+            forget();
+        }
+
+        Pinched(const Pinched &) = delete;
+        Pinched &operator=(const Pinched &) = delete;
+        Pinched(Pinched &&) = delete;
+        Pinched &operator=(Pinched &&) = delete;
+
+        ~Pinched() {
+            drag.window->styleManager()->density(Density::Pointer); // The style manager is shared
+        }
+
+        [[nodiscard]] Density density() const {
+            return drag.window->styleManager()->density();
+        }
+
+        void land(const std::uint64_t finger, const float x, const float y) {
+            time += 20ms;
+            drag.window->handleTouchPress(x, y, time, finger);
+        }
+
+        void slide(const std::uint64_t finger, const float x, const float y) {
+            time += 20ms;
+            drag.window->handleTouchMove(x, y, time, finger);
+        }
+
+        void lift(const std::uint64_t finger, const bool cancelled = false) {
+            time += 20ms;
+            if (cancelled) {
+                drag.window->handleTouchCancel(time, finger);
+            } else {
+                drag.window->handleTouchRelease(450, 50, time, finger);
+            }
+        }
+
+        /**
+         * A finger still down, moving and held: nothing comes of it, and the sizes don't change under it
+         */
+        void checkIgnored(const std::uint64_t finger) {
+            CAPTURE(finger);
+            slide(finger, 50, 60);
+            slide(finger, 450, 90);
+            hold();
+            CHECK(zooms == 0);
+            CHECK(untouched());
+            CHECK_FALSE(drag.window->dragAndDrop().heldBy(InputMode::Touch));
+            drag.sys.layout();
+            CHECK(density() == Density::Touch);
+        }
+    };
+}
+
+TEST_CASE("fingers that pinched before another device's drag do nothing until both lift", "[drag][devices]") {
+    const auto          holder    = GENERATE(InputMode::Pointer, InputMode::Pen);
+    const std::uint64_t first     = GENERATE(1, 2); // The first to lift
+    const bool          cancelled = GENERATE(false, true);
+    const int           dropAfter = GENERATE(0, 1, 2); // How many have lifted when the drag drops
+    CAPTURE(holder, first, cancelled, dropAfter);
+    Pinched devices;
+    devices.dragOverWarm(holder);
+
+    for (int lifted = 0; lifted <= 2; ++lifted) {
+        CAPTURE(lifted);
+        CHECK(devices.active(holder) == (lifted <= dropAfter));
+        if (lifted == dropAfter) {
+            CHECK(devices.drag.log.empty());
+            devices.release(holder, 220, 30);
+            CHECK(devices.drag.log == Log{"warm move", "warm drop", "item0 end accepted"});
+        }
+        if (lifted == 0) {
+            devices.checkIgnored(first);
+        }
+        if (lifted < 2) {
+            devices.checkIgnored(3 - first);
+            devices.lift(lifted == 0 ? first : 3 - first, cancelled);
+        }
+    }
+    CHECK(devices.drag.log == Log{"warm move", "warm drop", "item0 end accepted"});
+    CHECK(devices.untouched());
+
+    // Nothing is down any more
+    devices.drag.sys.layout();
+    CHECK(devices.density() == Density::Pointer);
+    devices.checkOrdinary(InputMode::Touch);
+    devices.checkOrdinary(holder);
+}
+
+TEST_CASE("a third finger beside fingers that pinched does nothing until all lift", "[drag][devices]") {
+    const auto holder = GENERATE(InputMode::Pointer, InputMode::Pen);
+    CAPTURE(holder);
+    Pinched devices;
+    auto   &drag = devices.drag;
+
+    SECTION("landed during the pinch") {
+        devices.land(3, 450, 90);
+        devices.dragOverWarm(holder);
+        devices.lift(1);
+        devices.lift(2);
+        devices.checkIgnored(3);
+        CHECK(devices.active(holder));
+        devices.release(holder, 220, 30);
+        CHECK(drag.log == Log{"warm move", "warm drop", "item0 end accepted"});
+        devices.checkIgnored(3);
+        devices.lift(3);
+    }
+
+    SECTION("landing during the drag, which it cancels") {
+        devices.dragOverWarm(holder);
+        devices.lift(1);
+        devices.land(3, 50, 60);
+        CHECK_FALSE(devices.active());
+        CHECK(drag.log == Log{"warm exit", "item0 end"});
+        devices.release(holder, 220, 30);
+        SECTION("and lifting first") {
+            devices.lift(3);
+            devices.checkIgnored(2);
+            devices.lift(2);
+        }
+        SECTION("and lifting last") {
+            devices.lift(2);
+            devices.checkIgnored(3);
+            devices.lift(3);
+        }
+        CHECK(drag.log == Log{"warm exit", "item0 end"});
+    }
+
+    SECTION("landing after the drag") {
+        devices.dragOverWarm(holder);
+        devices.lift(1);
+        devices.release(holder, 220, 30);
+        devices.land(3, 50, 60);
+        devices.checkIgnored(2);
+        devices.lift(3);
+        devices.checkIgnored(2);
+        devices.lift(2);
+    }
+
+    CHECK(devices.untouched());
+    CHECK(devices.zooms == 0);
+    devices.checkOrdinary(InputMode::Touch);
+    devices.checkOrdinary(holder);
+}
+
+TEST_CASE("a finger beside a finger's drag does nothing until both lift", "[drag][devices]") {
+    Devices devices;
+    auto   &window = *devices.drag.window;
+    devices.dragOverWarm(InputMode::Touch);
+    window.handleTouchPress(50, 60, devices.time, 2);
+    CHECK(devices.active(InputMode::Touch));
+
+    SECTION("it lifts first") {
+        window.handleTouchRelease(50, 60, devices.time, 2);
+        CHECK(devices.active(InputMode::Touch));
+        devices.release(InputMode::Touch, 220, 30);
+    }
+
+    SECTION("it lifts last") {
+        devices.release(InputMode::Touch, 220, 30);
+        // Another lands beside it: neither taps nor pinches
+        window.handleTouchPress(50, 60, devices.time + 10ms, 3);
+        window.handleTouchRelease(50, 60, devices.time + 20ms, 3);
+        window.handleTouchRelease(50, 60, devices.time + 30ms, 2);
+    }
+
+    CHECK(devices.drag.log == Log{"warm move", "warm drop", "item0 end accepted"});
+    CHECK(devices.untouched());
+    devices.checkOrdinary(InputMode::Touch);
 }
 
 TEST_CASE("a finger down before another device's drag does nothing until it lifts", "[drag][devices]") {

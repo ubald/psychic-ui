@@ -88,6 +88,18 @@ namespace {
     };
 }
 
+TEST_CASE("GLFW: refusing a null window leaves the host's callbacks in place", "[backend][glfw]") {
+    GLFWHost host;
+    CHECK_THROWS_AS(GLFWSystemWindow(nullptr, host.glfwWindow), std::invalid_argument);
+    CHECK(host.keyCallback() == hostKeyCallback);
+    CHECK(host.buttonCallback() == hostButtonCallback);
+    CHECK(host.cursorCallback() == nullptr);
+
+    const GLFWSystemWindow adapter(host.window, host.glfwWindow);
+    CHECK(host.window->systemWindow() == &adapter);
+    CHECK(host.keyCallback() != hostKeyCallback);
+}
+
 TEST_CASE("GLFW: the adapter chains to the host's callbacks and gives them back", "[backend][glfw]") {
     GLFWHost host;
     auto &div = host.window->appContainer().add<Div>();
@@ -274,6 +286,21 @@ namespace {
             }
         }
     }
+}
+
+TEST_CASE("UB-126: GLFW keeps typing across a scale change without a text input area", "[backend][glfw][scale][text-input]") {
+    GLFWHost host;
+    ScaledAdapter adapter(host.window, host.glfwWindow);
+    auto &input = host.window->appContainer().add<TextInput>("ab").readOnly(true);
+    host.layout();
+    host.window->requestFocus(&input);
+    input.selection(1, 1).readOnly(false);
+    changeScale(host, adapter, 2.0f, ScaleRead::ContentScale);
+    host.layout();
+    auto character = glfwSetCharCallback(host.glfwWindow, nullptr);
+    glfwSetCharCallback(host.glfwWindow, character);
+    character(host.glfwWindow, 'x');
+    CHECK(input.text() == "axb");
 }
 
 TEST_CASE("GLFW: after a scale change, a still mouse presses, releases and scrolls where it is", "[backend][glfw][scale][mouse]") {

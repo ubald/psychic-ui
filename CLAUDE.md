@@ -182,7 +182,8 @@ posted tasks with `runPosted()` themselves (`tests/backends/post_tests.cpp`); a 
 `updateAnimations` starts at its time (`tests/animation/animation_tests.cpp`). The shared `TestWindow`
 (`tests/backends/fake_system_window.hpp`) reduces motion, so tests that don't care about motion see end values after a
 style pass; tests of motion turn it back off. It also asks for context menus on the right button's press on every
-platform (`contextMenuOnRelease(false)`, which Windows defaults to true); tests of the release turn it on.
+platform (`contextMenuOnRelease(false)`, which Windows defaults to true); tests of the release turn it on. Destroyed, it
+puts the shared style manager back to the pointer density, which constructing a window doesn't.
 
 ```sh
 ctest --preset debug                                       # all tests, through CTest
@@ -307,8 +308,10 @@ lives in `namespace psychic_ui`.
   the DOM moves a node; within the same parent the index is among the others, less those that leave with it, a
   `SidebarItem`'s nested items; past their end it goes back where it was and `add` throws). `children()` returns the
   vector by reference, in document order. The computed style is the only input of its Yoga node (`updateLayout` pushes
-  it); `x()`/`y()`/`getWidth()`/`getHeight()` read the last layout. A component's own defaults go in `_defaultStyle`,
-  which stylesheets override.
+  it); `x()`/`y()`/`getWidth()`/`getHeight()` read the last layout, and `contentWidth()`/`contentHeight()` how far the
+  content goes from the div's top left corner, what a scroller scrolls through: what sticks out above or left of it is in
+  the bounds (`boundsLeft()`..., for culling and hit testing) but adds nothing there, as in CSS (a box wholly above or
+  left of it adds nothing either way). A component's own defaults go in `_defaultStyle`, which stylesheets override.
 - **The API is chainable**: every style property has a setter on `Div` itself, generated from the property table,
   writing the inline style (`div.padding(24).overflow(Overflow::Scroll)`; read values back from `computedStyle()`, or
   `style()` for the inline ones), plus helpers (`row()`, `column()`, `size(w, h)`, `style(const Style &)` to overlay a
@@ -334,9 +337,10 @@ lives in `namespace psychic_ui`.
   the popups' placement (`Overlay::place`) and the styles again (their new places, sides and origins), laid out and
   placed again until nothing moves, then the starting classes let go (`Div::startingClass`) and the styles again (their
   transitions start), then the exits that are over leave (`Div::exit`), then the layout and the popups' placement again
-  if anything changed it (at most `maxLayoutPasses` layouts a frame, and one for what the last left; the rest waits for
-  the next frame), then, once, when a layout ran, the layout transitions (`slideLayout`), then `render()` on the Skia
-  canvas, which only paints: per Div, its shadows (`shadow*`, a blurred copy of its border box outside it, grown or
+  if anything changed it. After `maxLayoutPasses` layouts, one last layout can run for what remains. If it runs, the
+  window places and styles the popups again against their latest anchors. A changed position leaves Yoga dirty for the
+  next frame. If any layout ran, the window updates layout transitions once (`slideLayout`). Finally, `render()` paints
+  on the Skia canvas. For each Div it paints its shadows (`shadow*`, a blurred copy of its border box outside it, grown or
   shrunk by `shadowSpread`, like CSS `box-shadow`; `shadow2*` is a second layer under the first, for two-layer
   elevations), `draw()`, its children (clipped by `overflow`), then its `outline*` (a line `outlineOffset` outside the
   border box, over the children), so any Div gets a shadow or a focus ring whatever its `draw`; neither is inherited, so
@@ -352,11 +356,25 @@ lives in `namespace psychic_ui`.
   rounded div as CSS's, the band between the rounded border box and the padding box (whose corners' radii are the border
   box's less the sides' widths), so a side thins out along a corner and none is drawn where there's no width; equal
   sides of one color are one stroke at the layout's width, whether `border` or the sides set it (black when nothing sets
-  a color), and those of their own colors are drawn as that band, on a square div too. `dotGrid*` paints a canvas's dot
+  a color), and those of their own colors are drawn as that band, on a square div too; unequal sides of a square div are
+  bands of its border box, without anti-aliasing, the top and bottom ones over the corners, nothing outside the box.
+  `dotGrid*` paints a canvas's dot
   grid over a div's background, under its children (`dotGridColor`, none while transparent; `dotGridSpacing` apart, the
   first half a step in from the corner; discs of `dotGridRadius`), clipped to its border box, only the visible dots in
   one `drawPoints`: a style property rather than a paint primitive, so a skin set's rules can give any div a canvas
   (Float's `AppShell`) without a skin or a subclass.
+- **Focus requests from handlers**: `requestFocus` emits `blurred` on what loses the focus, then `focused` on the new
+  path, each outermost first; `focusedDiv()` is the old one until the first `focused`, and a div `hasFocus()` from its
+  own `focused` to its own `blurred`. A handler of either may call `requestFocus`: the focus moves at once, and the move
+  the handler was called for stops (`_focusTarget` no longer points at its path); what it hadn't focused yet emits
+  nothing, what it had emits `blurred` unless it is on the new path, whose divs that keep the focus aren't told again.
+  So the last request wins, and each div gets one `blurred` for its `focused` (a second handler of the same event still
+  runs, after the nested move's events). Asking for the div being focused already only changes `focusVisible()`.
+  Requests nest up to `Window::maxFocusRequests` (64): two divs that send the focus to each other stop there, the next
+  requests ignored, but for those along the current path (a removed div's). What a handler removes, or disables, before
+  the focus gets there stops the path at its parent; what it hides, the next frame settles (see **Focus**). A div removed
+  while the focus is leaving it for elsewhere is told, and doesn't redirect it (`Window::releaseFocus`), nor does a
+  popup that closes then (`Window::focusGoesTo`).
 - **Focus**: a press focuses the deepest div under it (`Window::requestFocus`), the whole path from the root to it;
   `:focus` matches a focused div that is `focusEnabled`. A disabled or hidden div doesn't take the focus: when the
   deepest `focusEnabled` div on the path is one, the path stops at its parent (a press on a disabled field focuses what
@@ -365,15 +383,19 @@ lives in `namespace psychic_ui`.
   disabled, hidden or `display: none`; `:disabled` and how it looks stay its own): the focus path stops at the
   container's parent, and a container disabled or hidden while something in it has the focus loses it at the next frame
   or key (`Window::settleFocus`; a div only disabled itself keeps it); nothing in it is pressed, clicked, dragged,
-  dropped on, zoomed or asked for a context menu, though it still keeps presses from what is around the container; what
+  dropped on, zoomed or asked for a context menu, though it still keeps the presses and clicks it would take from what
+  is around the container (even one that ignores the mouse itself, `mouseEnabled(false)`); what
   was pressed in it is released, without a click, on the next move or release, which ends its drag. A disabled container
   still scrolls (the wheel, a finger), over its controls too, which don't get the wheel. Tab and Shift+Tab
   (`Window::focusNext`) move the focus through the divs that take it (focusEnabled, enabled, visible; the topmost
-  popup's that traps the focus, a menu or a dialog, else the app's), in document order, wrapping around; focus moved by
-  the keyboard sets `Window::focusVisible()`, which `:focus-visible` also requires (like CSS's: a ring for the keyboard,
-  none for a click). Buttons, check boxes, ranges and sidebar items take the focus: Space or Enter clicks a button (in a
-  dialog, Enter clicks its default button instead, see **Dialogs**), Space toggles a check box, the arrows, Home and End
-  move a range (ten steps with Shift). **Keys** bubble up the focus path, as DOM events do: in `Window::handleKeyPress`,
+  popup's that traps the focus, a menu or a dialog, else the app's), in document order, wrapping around, going on from
+  the focused div's place whether or not it takes the focus (a label pressed, a control hidden since), or from that of
+  the disabled or hidden div the focus path stopped at the parent of (`_focusLost`); a removed div's place is its
+  parent's; focus moved by the keyboard sets `Window::focusVisible()`, which `:focus-visible` also requires (like CSS's:
+  a ring for the keyboard, none for a click). Buttons, check boxes, ranges and sidebar items take the focus: Space or
+  Enter clicks a button (in a dialog, Enter clicks its default button instead, see **Dialogs**), Space toggles a check
+  box, the arrows, Home and End move a range (ten steps with Shift).
+  **Keys** bubble up the focus path, as DOM events do: in `Window::handleKeyPress`,
   Escape first closes the topmost popup (unless a div on the path `takesEscape()`, a search field with text), Tab moves
   the focus, and the Menu key or Shift+F10 asks for a context menu; then the divs around the focused one, outermost
   first, may take the key before it does (`Div::captureKey`, a virtual, as the DOM's capture phase: a dialog takes Enter
@@ -416,6 +438,8 @@ lives in `namespace psychic_ui`.
   are pixels (1440×900 asked for is 2880×1800 at 200 %), then shows them. `SDL3Application` is the only runner: SDL
   init, one SDL window and GL context per `Window`, the loop. There is no application interface; embedding hosts have no
   application object. A system window detaches from its `Window` in its destructor, with its context still current.
+  `SDL3Application::open` and the `SystemWindow` constructor throw `std::invalid_argument` for a null `Window` before
+  creating or attaching to a native window.
 - **Frames and idling**: nothing redraws by itself. A window says what it needs: `needsFrame()` (a frame was asked for
   with `requestFrame()` — the first one, a resize, a visibility change, `Div::scrollTo`, `reducedMotion(true)` ending
   what moves, or app code whose `draw` reads something that changed without input —, tasks posted and not run yet, dirty
@@ -465,9 +489,11 @@ lives in `namespace psychic_ui`.
   (`startAnimation`), so they end with their owner. A tween started after `updateAnimations` and before `drawAll` ends
   starts at that time (`animationClock()`); one started between frames (from an event) starts with the next frame.
   Everything jumps when the owner isn't in a window, the timing is instant, or `Window::reducedMotion()` (off by
-  default: SDL doesn't expose the system's preference; turning it on ends what moves); a tween whose owner has left the
-  window by its next `updateAnimations` goes to its end then (`Div::animate`'s callback gets the target), so one removed
-  and added back between two frames goes on. `Window::animationSpeed(s)` (1 by default) runs the animation clock at `s`
+  default because SDL doesn't expose the system's preference). Turning it on ends what moves. Inside an animation callback,
+  the window finishes the frame's remaining animations as soon as the callback returns, including the caller if it
+  still moves, even if the callback turned motion back on. A tween whose owner has left the window by its next
+  `updateAnimations` goes to its end then (`Div::animate`'s callback gets the target), so one removed and added back
+  between two frames goes on. `Window::animationSpeed(s)` (1 by default) runs the animation clock at `s`
   times the real one, for slow motion; timers keep the real time. **Entering and leaving**, CSS's `@starting-style` and
   Base UI's starting and ending styles, for any div: `startingClass("entering")` gives it that class for its first style
   in a window only (its descendants' first styles see it too); nothing of it transitions while it has it (`starting()`),
@@ -517,12 +543,16 @@ lives in `namespace psychic_ui`.
   fling (`touchAbort`, the one place that does), then both pinch (a touch drag ignores it instead, and goes on)
   (`TouchPhase::Pinching`): their moves are recorded and the next `updateGestures` emits one `ZoomEvent` (`source`
   `Touch`) for them, around their center, `scale` their distance's change and `pan` their center's move (a finger
-  lifting emits its last moves at once). Lifting either ends the pinch, and the other finger does nothing until it
-  lifts; a third finger is ignored. A pen is a mouse in pen mode (tip left, barrel buttons right and middle). GLFW has
-  no touch input: its adapter never changes the mode. A focused text field that can be typed into (enabled, not
-  read-only) tells the system window its caret's line in every input mode, whenever the caret moves or the field is laid
-  out after an edit (`TextField::revealCaret`, `Window::setTextInputArea`, `SDL_SetTextInputArea` in SDL3), so the
-  on-screen keyboard avoids it and an input method places its candidates by it.
+  lifting emits its last moves at once). Lifting either ends the pinch; a third finger is ignored. The window keeps the
+  ids of all the fingers down (`_fingers`): once a gesture is over (a pinch, a touch drag, or one that another device's
+  drag aborted), those still down and any landing beside them do nothing until all have lifted (`TouchPhase::Ignored`),
+  and only then may the density change. A pen is a mouse in pen mode (tip left, barrel buttons right and middle). GLFW
+  has no touch input: its adapter never changes the mode. A focused text field that can be typed into (enabled, not
+  read-only) tells the system window its caret's line in every input mode, so the on-screen keyboard avoids it and an
+  input method places its candidates by it. `TextFieldBase::updateTextInputArea` reports it when text input starts and
+  when the caret moves, waiting for layout if needed. The window checks again after layout, scrolling or a resize,
+  without scrolling back to the caret. `Window::setTextInputArea` skips unchanged coordinates until the next start or
+  resize. A resize can mean a new display scale even at the same logical size, so SDL3 converts the area again.
 - **Light and dark**: a window follows the system's color scheme until a theme is picked (`followsSystemTheme()`): the
   skin set's `lightTheme()` while the system is light, its `darkTheme()` while it is dark, its `defaultTheme()` while it
   doesn't say (`SkinSet::theme(scheme)`; light and dark default to the default theme, Pivotal Dark for the default set,
@@ -572,12 +602,12 @@ lives in `namespace psychic_ui`.
   path (`hitPath`, used by hit slop, touch panning and tooltips) follows the same rule, and `isDragArea` is false under
   a modal popup or on a popup. Dismissal: before a press is dispatched, `Window::handleMouseButtonChange` calls
   `Overlay::pressOutside`, which closes, topmost first, the popups the press is outside of (outside their `surface()`, a
-  dialog's panel) that `dismissOnOutsidePress` (the default), stopping at one it is inside of, a pass-through div, or a
-  modal popup that stays; when that closed a modal popup, the press and its release go no further, except a right press
-  that only closed popups that `passesContextPress` (menus): it goes on, so that a right press elsewhere while a context
+  dialog's panel) that `dismissOnOutsidePress` (the default), stopping at one it is inside of, a pass-through div, or the
+  first modal popup, even if it closes. Closing a modal popup consumes the press and its release unless it is a right
+  press and the popup `passesContextPress` (menus). That press goes on, so that a right press elsewhere while a context
   menu is open opens the context menu there (or the new target's), as macOS and Windows do. Escape closes the topmost
   popup that `dismissOnEscape` before the focus path sees the key (`Overlay::dismissTop`), unless a div on the focus
-  path has a use for it (`Div::takesEscape()`: a `SearchField` with text clears it, a `NumberStepper` whose typed text
+  path has a use for it (`Div::takesEscape()`: a `SearchField` clears editable text, a `NumberStepper` whose typed text
   isn't its value reverts), as browsers do: then the key goes to the focus path, and the next Escape closes the popup.
   Focus: `trapFocus` keeps Tab within the topmost popup that traps it (`Overlay::focusScope`); a popup notes what had
   the focus when it opened and, closing with the focus inside it, gives it back (`restoreFocus`, the default), with a
@@ -585,12 +615,16 @@ lives in `namespace psychic_ui`.
   with the mouse, nor after a press, which `pressOutside` makes the focus not visible for. `Window::updatePopups(now)`
   advances what goes with time (tooltip delays, toast timers), from `drawAll` with the system window's `gestureTime()`
   like `updateGestures`, and from tests with explicit times.
+  While a modal popup remains open, `Overlay::handleContextMenuRequest` keeps unanswered context presses from
+  reaching the window, even on a submenu or a pass-through trigger.
 - **Menus** (`components/Menu.hpp`): items are data (`MenuItem`: label, shortcut, icon, `enabled`, `danger`), made into
   rows each time a menu opens, so they keep their state: `Menu::item(label, callback, shortcut, icon)`,
   `Menu::item(label, items)` (a submenu), `Menu::check(label, checked, callback)` (toggled when chosen, the menu stays
   open), `Menu::radio(group, label, value)` (a `MenuRadioGroup` holds the value and its callback; `closes` makes
-  choosing one close the menu, as a select's list does), `Menu::separator()`, `Menu::group(label)` (a group label). A
-  `Menu` is a modal popup of `MenuButton` rows (`rows()`), `.separator` divs and `.group-label` labels; when one row has
+  choosing one close the menu, as a select's list does), `Menu::separator()`, `Menu::group(label)` (a group label).
+  `Menu` and `Div::contextMenu(items)` throw `std::invalid_argument` for a null item before replacing the current menu.
+  Each submenu's items are checked when it opens, since they can change after the parent menu is made.
+  A `Menu` is a modal popup of `MenuButton` rows (`rows()`), `.separator` divs and `.group-label` labels; when one row has
   an icon every row keeps the icon column, and when one is checkable every row keeps the check column
   (`MenuButton::setColumns`; the `.check` part before the icon, or the `.indicator` part after the label with
   `checksAfter(true)`); a checked row has the `checked` class, a danger one `danger`. One row is highlighted
@@ -599,7 +633,8 @@ lives in `namespace psychic_ui`.
   disabled rows), Home, End, Right or Enter on a submenu row opens the submenu and moves into it, Left in a submenu
   closes it, Enter or Space chooses (`choose(index)`), Escape closes the topmost menu; Left or Right past a menu bar's
   menu opens its neighbor (`navigatedOut`). Submenus open beside their row (`Side::Right`, first rows level), flip left
-  at the window's edge, and are not modal so that the mouse still reaches their menu; hovering opens them without moving
+  at the window's edge, and are not modal so that the mouse still reaches their menu; one brought back while it leaves
+  has no row highlighted, as a new one (its first enabled row from the keyboard); hovering opens them without moving
   the focus. `Window::openMenu(items, x, y)` (at a point), `openMenu(items, anchor, side, align)` (beside a div, 6 px
   away) and `openMenu(shared_ptr<Menu>)` close the open menu first, emit `menuOpened`, and `menuClosed` when it closes;
   `closeMenu()` closes it. `Div::contextMenu(items)` gives a div a context menu: it subscribes to its
@@ -607,7 +642,8 @@ lives in `namespace psychic_ui`.
   `Window::openContextMenu(items, x, y, fromKeyboard)`, which opens it at the point with the `context` class; from the
   keyboard (`MouseEvent::fromKeyboard`, set by `mouseEventAtCenter`: the Menu key, Shift+F10) the menu takes the focus
   visibly at its first enabled row. A touch long press is the context press first; only when it opened nothing does the
-  tooltip show. `MenuBar` opens its menus under their triggers, as pass-through.
+  tooltip show. `MenuBar` opens its menus under their triggers, as pass-through. Removing the bar or an ancestor
+  closes its menu and clears the trigger selection immediately, even if the bar returns before the next layout.
 - **Select** (`components/Select.hpp`): a focusable closed field (`.value`, with the `placeholder` class while nothing
   is chosen, then `.chevron`) whose options (`options`, `selectedIndex`, `value()`, `placeholder`) open in a `Menu` with
   the `listbox` class below it, at least its width, the chosen option highlighted and checked after its label; a click,
@@ -638,7 +674,8 @@ lives in `namespace psychic_ui`.
   (`Dialog::captureKey`, not while under another popup that traps the focus) and clicks the default one
   (`Button::click`); from anything else Enter bubbles up to it, so a control that uses it keeps it (a `TextArea`, a
   `Select`, a `SearchField`, a `Tree`, a sort header, a `Switch`, a `NumberStepper` with something typed) by returning
-  true. The keypad's Enter reaching the dialog is sent again as Enter, for the controls that only know that one.
+  true. Controls handle either Enter themselves, inside and outside dialogs. An unused keypad Enter bubbles up once
+  as `Key::KP_ENTER`, so a dialog's `onKeyPress` sees the original key even when the default action closes the dialog.
 - **Toasts** (`components/Toast.hpp`): `Window::toast(ToastOptions)` adds a `Toast` (title, description, `ToastVariant`
   `Info`, `Success`, `Warning` or `Danger` as a class and the icon's tile, actions, a close button) to the window's
   `ToastStack` (`Window::toasts()`, a non-modal popup in the bottom right corner that Escape and outside presses leave
@@ -665,12 +702,12 @@ lives in `namespace psychic_ui`.
   has the `dragging` class, every target accepting the payload `drop-target`, the deepest accepting one under the
   pointer `drag-over` (found on the hit path, so modal popups block; as with hovering, a div that ignores the mouse lets
   the target behind it take the drop); a source or target must take the mouse (`mouseEnabled`, its ancestors'
-  `mouseChildren`) and, like its ancestors, be enabled, visible and not `exiting()` (`takesDrags` in
+  `mouseChildren`) and, like its ancestors, be enabled, visible, displayed and not `exiting()` (`takesDrags` in
   `DragAndDropManager.cpp`), checked again on every move for targets, while a live drag only loses its source when it
   leaves; signals `dragStarted`, `dragEntered`, `dragMoved`, `dragExited`, `dropped`, `dragEnded` (`DragEvent`,
   `accepted` on a drop) with their `on…` subscribers; cursor `Move` or `NotAllowed`. Only the device that pressed it
   (the mouse, a pen or that finger: `DragAndDrop::heldBy`) moves, drops or releases it: another's moves do nothing, not
-  even hover, and a finger already down when the mouse or a pen starts one does nothing more until it lifts. Escape, the
+  even hover, and fingers already down when the mouse or a pen starts one do nothing more until all lift. Escape, the
   window losing the focus or being hidden, the press of another button or device (a finger landing too), which then goes
   nowhere, its release included, or `cancelDrag()` cancel it; one only armed is disarmed by another device's press, an
   ordinary one.
@@ -774,7 +811,10 @@ lives in `namespace psychic_ui`.
   window does when it enters or leaves touch mode, in the first frame (`Window::updateDensity`, from
   `updateStylesAndLayout`) with no finger down, no button held and no drag, so that a gesture ends on the layout it
   started on (`inputMode()` and `:touch` change at once, so rules under `:touch` shouldn't change sizes: those come from
-  `sizes()`; a new window starts at the pointer density; the manager is shared, so the last window to switch decides).
+  `sizes()`; a new style manager starts at the pointer density; the manager is shared, so the last window to switch
+  decides; constructing a window never changes it: one given a manager at another density than its input mode's, as when
+  it opens beside a window in touch mode, leaves it so until its first input, which the density follows even if the mode
+  stays the same: `Window::_densityInherited`).
   When the window loses focus or is hidden, `Window::cancelPresses` ends gestures and releases held buttons without
   a click or a drop. The next frame can apply the density even if the system never sends the release. A late release
   is ignored.
@@ -794,7 +834,8 @@ lives in `namespace psychic_ui`.
   set's). `window.skinSet<PivotalSkins>()` (or `StyleManager::skinSet<S>()`, or `loadStyleSheet<S>()`) installs one per
   style manager (the window picks the theme as **Light and dark** says, the style manager alone the set's theme for a
   scheme or a given one, `StyleManager::skinSet(set, theme)`; `window.skinSet(std::unique_ptr<SkinSet>)` takes a set
-  made elsewhere) and bumps `skinsGeneration()`; `Component::styleUpdated` hatches
+  made elsewhere) and bumps `skinsGeneration()`. Both the window and the style manager throw `std::invalid_argument`
+  for a null set, leaving the set, theme and rules in place. `Component::styleUpdated` hatches
   `styleManager()->skin<SkinT>(variant)` when the `skin` style property (the variant name, "" for the default) or the
   generation changes: the variant from the set or its fallbacks, else the interface's default, so never no skin once a
   set is in use. `.skin(std::make_shared<MySkin>())` sets one by hand, kept until the property or the set changes. On a
@@ -823,7 +864,10 @@ lives in `namespace psychic_ui`.
   rows), `.icon` (`MenuItem::icon`, displayed in menus with icons), `.label`, `.shortcut`, `.indicator` (the check after
   the label, in a select's list), `.arrow` (a chevron, displayed for a submenu), and the row's `checked` and `danger`
   classes; and calls one `drawChrome(canvas, box, SkinState)` hook from `draw`, the override point for a skin that only
-  changes the chrome; the check box's draws the check mark). Skins only draw and say where things are (decision D4):
+  changes the chrome; the check box's draws the check mark). The check box's `.box` and the avatar use
+  `Div::drawSkinBox` to fill the whole box and paint the border with each side's width and color, as on a div.
+  Uniform borders keep the skin's single inset stroke. A colorful Pivotal avatar covers the hairline with its tint.
+  Skins only draw and say where things are (decision D4):
   components own the input, so a new look never reimplements it. `Range` handles presses and drags and asks its skin
   `valueAt(x, y)` (the linear value at a point), `ScrollBar` drags the thumb from its skin's `trackRect()` and
   `thumbRect()`, and one directory per set: `pivotal/` is `PivotalSkins` (named "Default": the library's own set), its
@@ -943,8 +987,9 @@ lives in `namespace psychic_ui`.
   (`onClick`) without becoming current; the sidebar is a `RowGroup` of `SidebarItem`s (`SelectableRow`s whose selection
   is the current item, the `current` class) whose selection doesn't follow the focus: one item is in the Tab order (the
   current one, else the first; it goes back there when the focus leaves the sidebar), Up, Down, Home and End move the
-  focus along the items across sections (nested ones too, unless their parent is collapsed: `Sidebar::rows()`), Enter or
-  Space clicks the focused one, Right expands a parent, Left collapses it or moves from a nested item to its parent.
+  focus along the items across sections (nested ones too, unless their parent is collapsed: `Sidebar::rows()`). Enter
+  (including keypad Enter) or Space clicks the focused item if enabled. Otherwise the key bubbles up. Right expands a
+  parent and Left collapses it or moves from a nested item to its parent.
   `PageHeader` is a page's title bar (icon and title, then what is added to it), the sidebar header's height so that
   their lines meet. A set's rules may also target skins' tags (`Button ButtonSkinBase.primary`,
   `Range RangeSkinBase .track`), which binds them to those skins. Widgets are in `psychic-ui/components/`.
@@ -954,7 +999,8 @@ lives in `namespace psychic_ui`.
   selection, else the first; picked again each time Tab looks for its next stop, `Div::updateTabStops`), the keyboard
   only going to rows that are enabled, visible and displayed, as what holds them in the group is (`RowGroup::reaches`);
   Up, Down, Home and End move the focus and the selection and scroll the row into view in its nearest scrolling ancestor
-  (`Div::scrollIntoView`), Space selects the focused row (a group whose `selectionFollowsFocus()` is false, the sidebar,
+  (`Div::scrollIntoView`), Space selects the focused row if the keyboard reaches it, else (it was disabled or hidden
+  meanwhile) the key bubbles up (a group whose `selectionFollowsFocus()` is false, the sidebar,
   only moves the focus, and Enter or Space is its own); keys reach the group because the window gives them to the
   deepest subscriber on the focus path. Their event is `onSelectionChange`/`selectionChanged` (typed: `ListRow *`,
   `DataGridRow *`, `TreeNode *`), not `onSelect`/`selected`, which is the rows' state getter. `ListRow` has parts made
@@ -990,11 +1036,13 @@ lives in `namespace psychic_ui`.
   `ColorSwatches.hpp`; their base skins in `skins/base/`, which the default set registers as they are), Pivotal's, each
   taking the focus with a `:focus-visible` ring (the fields an accent border instead) and hit slop by touch.
   `TextInput::placeholder("…")` shows the skin's `.placeholder` part while empty
-  (`TextInputSkin::setPlaceholder(text, shown)`); its `"bare"` skin variant (`skin("bare")`, `TextInputSkinBase.bare` in
+  (`TextInputSkin::setPlaceholder(text, shown)`; in the base skins a `Placeholder`, `skins/base/Placeholder.hpp`, a
+  `Label` out of the layout, so it never sizes the field, and as wide as the text view, so `textAlign` puts it where the
+  text will be); its `"bare"` skin variant (`skin("bare")`, `TextInputSkinBase.bare` in
   rules) has no chrome and no padding, for read-only text one selects and copies. `SearchField` (a `TextField`;
   `placeholder`, "Search" by default): its skin's `.icon`, `.field` (the `.text` view and the `.placeholder` under it)
-  and `.clear` button, shown while it has text (`SearchFieldSkin::setClearable`; a press where the skin's
-  `clearAt(x, y)` says clears it, through `TextField::fieldPress`); Escape clears, Enter emits `onSubmit`/`submitted`
+  and `.clear` button, shown while editable and nonempty (`SearchFieldSkin::setClearable`). A press on the button
+  (`TextField::fieldPress`, `clearAt(x, y)`) or Escape clears the text. Enter emits `onSubmit`/`submitted`
   (`fieldKey`), `onChange` the text as it is edited or cleared; disabled, it refuses input and the focus. `Switch`
   (`checked()`, `.checked` class; parts `.track`, `.thumb`, `.label`): a click, Space or Enter flips it, the thumb drags
   (past `dragThreshold`) and lands on the nearer side; the skin places the thumb by the `grow` of the `.thumb-space` on
@@ -1085,7 +1133,8 @@ lives in `namespace psychic_ui`.
   left press with Control and no other modifier, which the window turns into the right button for the press and its
   release (no click; GLFW gets it too); a touch long press always on the press (it is held), and from the Menu key or
   Shift+F10 on the focused div, at its center, before the keys reach `keyPressed`; the deepest div with a subscriber on
-  the hit or focus path gets it, once. `Button` and `SidebarItem` clicked by Enter or Space emit `clicked` at their
+  the hit or focus path gets it, once. Keyboard requests need focus and go only as far as the popup that traps it,
+  including the popup itself. `Button` and `SidebarItem` clicked by Enter or Space emit `clicked` at their
   center (`Div::mouseEventAtCenter()`). The virtual dispatch methods the window and backends call use the same verb,
   `handle` + the connector's verb, and take the event in the parent's coordinates: `handleClick`, `handleMousePress`,
   `handleMouseButtonChange`, `handleMouseMove`, `handleContextMenuRequest`, `handleKeyPress`, `handleType`, ... A press
@@ -1142,8 +1191,14 @@ lives in `namespace psychic_ui`.
   (`text/TextGeometry.hpp`: `caretRect(index)`, `indexAt(x, y)`), which `Text` implements in its own coordinates; the
   clipboard is a `TextEditing::Clipboard`. Its tests need no Div (`tests/text/text_editing_tests.cpp`, a fake monospaced
   geometry). `TextLayout` wraps SkParagraph (shaping, bidi, font fallback, wrapping, alignment) and answers the
-  geometry: `caretRect(index)` (a zero-width rectangle a line high) and `indexAt(x, y)`; indices are UTF-16, and it
-  keeps the text once, as the `std::u16string` its paragraph is built from. Colors aren't part of the layout:
+  geometry: `caretRect(index)` (a zero-width rectangle a line high; on an empty line, where the alignment puts the first
+  character; paragraphs are left to right whatever `textDirection`, which only Yoga gets) and `indexAt(x, y)`;
+  a line that ends the text or before a line return is aligned with its trailing spaces as far as they fit, moved from
+  where SkParagraph, which leaves them out, puts it (`placeLines`, for the carets, hits, glyphs and selection alike), so
+  the text makes room for a space typed; those that don't fit, and those where a line wraps, hang past the edge, the
+  caret and the selection stopping at it, except on a line aligned to its start, left as SkParagraph has it;
+  indices are UTF-16, and it keeps the text once, as the `std::u16string` its paragraph is built from. Colors aren't
+  part of the layout:
   `paint(canvas, x, y, color)` paints through a `ParagraphPainter` that gives every glyph run that color, so a color
   transition never builds or lays out the paragraph again (SkParagraph's `updateForegroundPaint` would not: a painted
   line keeps its runs' paints in cached text blobs until it is laid out again; `TextLayout::paragraphsBuilt()` counts

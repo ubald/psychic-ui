@@ -249,6 +249,27 @@ TEST_CASE("Touch: a finger drag pans, kinetic scrolling decelerates and a touch 
     CHECK(fixture.contentPresses == 0);
 }
 
+// UB-129
+TEST_CASE("Touch: content sticking out above a scroller isn't panned past its end", "[backend][touch][scroll]") {
+    ScrollFixture fixture;
+    fixture.content.position(Position::Absolute).left(0.0f);
+
+    SECTION("a pan stops at the end") {
+        fixture.content.top(-870.0f); // Ends 30 px under the scroller
+        fixture.systemWindow.layout();
+        fixture.swipeUp();
+        CHECK(fixture.viewport.scrollY() == -30);
+        CHECK(fixture.contentPresses == 0);
+    }
+    SECTION("with nothing under the scroller there's no pan: the content gets the drag") {
+        fixture.content.top(-900.0f);
+        fixture.systemWindow.layout();
+        fixture.swipeUp();
+        CHECK(fixture.viewport.scrollY() == 0);
+        CHECK(fixture.contentPresses == 1);
+    }
+}
+
 TEST_CASE("Touch: kinetic scrolling stops by itself", "[backend][touch][scroll]") {
     ScrollFixture fixture(100000.0f);
     fixture.swipeUp();
@@ -967,6 +988,21 @@ TEST_CASE("Density: touch sizes wait for the end of the gesture", "[backend][tou
         window.handleTouchRelease(80.0f, 36.0f, 1s + 30ms, 2);
     }
 
+    SECTION("a pinch beside a third finger, until all three lift") {
+        window.handleTouchPress(20.0f, 36.0f, 1s, 1);
+        window.handleTouchPress(80.0f, 36.0f, 1s + 10ms, 2);
+        window.handleTouchPress(50.0f, 36.0f, 1s + 20ms, 3);
+        window.handleTouchRelease(20.0f, 36.0f, 1s + 30ms, 1);
+        window.handleTouchCancel(1s + 40ms, 2);
+        fixture.checkHeld(Density::Pointer);
+        // A finger landing beside it doesn't start a gesture
+        window.handleTouchPress(50.0f, 12.0f, 1s + 50ms, 4);
+        window.handleTouchRelease(50.0f, 12.0f, 1s + 60ms, 4);
+        fixture.checkHeld(Density::Pointer);
+        window.handleTouchRelease(50.0f, 36.0f, 1s + 70ms, 3);
+        CHECK(fixture.log.empty());
+    }
+
     SECTION("a touch cancel") {
         window.handleTouchPress(50.0f, 36.0f, 1s);
         fixture.checkHeld(Density::Pointer);
@@ -981,6 +1017,18 @@ TEST_CASE("Density: touch sizes wait for the end of the gesture", "[backend][tou
         window.setWindowVisible(true);
         fixture.checkApplied(Density::Touch);
         // The next finger is a first one, not a pinch's second
+        window.handleTouchPress(50.0f, 90.0f, 3s, 7);
+        window.handleTouchRelease(50.0f, 90.0f, 3s + 50ms, 7);
+        CHECK(fixture.log == std::vector<std::string>{"second"});
+        return;
+    }
+
+    SECTION("two fingers lost while the window was hidden") {
+        window.handleTouchPress(20.0f, 36.0f, 1s, 1);
+        window.handleTouchPress(80.0f, 36.0f, 1s + 10ms, 2);
+        window.setWindowVisible(false);
+        window.setWindowVisible(true);
+        fixture.checkApplied(Density::Touch);
         window.handleTouchPress(50.0f, 90.0f, 3s, 7);
         window.handleTouchRelease(50.0f, 90.0f, 3s + 50ms, 7);
         CHECK(fixture.log == std::vector<std::string>{"second"});
@@ -1143,6 +1191,9 @@ TEST_CASE("Density: a new window starts with the pointer density", "[backend][to
         window->updateStylesAndLayout();
         CHECK(window->styleManager()->density() == Density::Touch);
     }
+    // With a new style manager: one shared with a window in touch mode keeps its density (style/theme_tests.cpp)
     auto window = std::make_shared<TestWindow>();
+    window->setStyleManager(std::make_shared<StyleManager>());
+    window->updateStylesAndLayout();
     CHECK(window->styleManager()->density() == Density::Pointer);
 }
