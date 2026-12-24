@@ -23,6 +23,7 @@
 #include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/components/Tree.hpp>
 #include <psychic-ui/psychic-ui.hpp>
+#include <psychic-ui/style/StyleManager.hpp>
 #include <psychic-ui/style/Values.hpp>
 #include "../backends/fake_system_window.hpp"
 
@@ -133,6 +134,65 @@ TEST_CASE("UB-116: the last of a dialog's primary actions is its default", "[dia
         last.skin("danger");
         CHECK(fixture.dialog.defaultButton() == &fixture.ok);
     }
+}
+
+TEST_CASE("UB-144: a danger action made primary takes Enter before the next style pass", "[dialog][default-button][keyboard]") {
+    Default fixture{};
+    fixture.ok.skin("danger");
+    fixture.focus(fixture.ok);
+    REQUIRE(fixture.ok.computedStyle().skin() == "danger");
+
+    fixture.ok.skin("primary");
+    CHECK_FALSE(fixture.ok.danger());
+    CHECK(fixture.dialog.defaultButton() == &fixture.ok);
+    CHECK(fixture.key(Key::ENTER));
+    CHECK(fixture.accepted == 1);
+}
+
+TEST_CASE("UB-144: a primary action made dangerous blocks Enter before the next style pass", "[dialog][default-button][keyboard]") {
+    Default fixture{};
+    fixture.focus(fixture.ok);
+    REQUIRE(fixture.ok.computedStyle().skin() == "primary");
+
+    fixture.ok.skin("danger");
+    CHECK(fixture.ok.danger());
+    CHECK(fixture.dialog.defaultButton() == nullptr);
+    CHECK(fixture.key(Key::ENTER));
+    CHECK(fixture.accepted == 0);
+}
+
+TEST_CASE("UB-144: a stylesheet can make a footer button the default", "[dialog][default-button][keyboard]") {
+    Default fixture{};
+    fixture.window->styleManager()->style(".save").skin("primary");
+    int   saved = 0;
+    auto &save  = fixture.dialog.footer().add<Button>("Save").addClassName("save").onClick([&] { ++saved; });
+    fixture.focus(fixture.cancel);
+    REQUIRE(save.computedStyle().skin() == "primary");
+
+    CHECK(fixture.dialog.defaultButton() == &save);
+    CHECK(fixture.key(Key::ENTER));
+    CHECK(saved == 1);
+    CHECK(fixture.accepted == 0);
+}
+
+TEST_CASE("UB-144: even an empty inline skin overrides a danger rule until unset", "[dialog][default-button]") {
+    struct Action : Button {
+        void unsetSkin() { _inlineStyle.unset(Property::skin); }
+    };
+    Default fixture{};
+    fixture.window->styleManager()->style(".remove").skin("danger");
+    auto &action = fixture.dialog.footer().add<Action>().addClassName("remove");
+    fixture.sys.layout();
+    REQUIRE(action.danger());
+
+    action.skin(GENERATE("", "primary"));
+    CHECK_FALSE(action.danger());
+    fixture.sys.layout();
+    CHECK_FALSE(action.danger());
+
+    action.unsetSkin();
+    fixture.sys.layout();
+    CHECK(action.danger());
 }
 
 TEST_CASE("UB-116: a danger action is never a dialog's default", "[dialog][default-button][keyboard]") {

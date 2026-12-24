@@ -87,6 +87,11 @@ namespace psychic_ui {
         bool active() const override;
 
         /**
+         * The inline skin variant (even "" for the default), or the computed one from the last style pass
+         */
+        Atom skinVariant() const;
+
+        /**
          * Whether it is an action that destroys, by its skin variant: "danger"
          */
         bool danger() const;

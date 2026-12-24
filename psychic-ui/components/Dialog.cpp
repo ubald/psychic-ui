@@ -114,7 +114,7 @@ namespace psychic_ui {
             button = dynamic_cast<Button *>(_defaultButton->lock().get());
         } else {
             for (const auto &child: std::views::reverse(_footer->children())) {
-                if (auto *action = dynamic_cast<Button *>(child.get()); action && action->style().skin() == "primary") {
+                if (auto *action = dynamic_cast<Button *>(child.get()); action && action->skinVariant() == "primary") {
                     button = action;
                     break;
                 }
