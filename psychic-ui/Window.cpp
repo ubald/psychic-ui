@@ -2138,8 +2138,9 @@ namespace psychic_ui {
             return true;
         }
         // Escape closes the topmost popup before anyone else sees it, unless the focus is in a field that has a use
-        // for it (a search field with text, a number being typed), as browsers do
-        if (key == Key::ESCAPE
+        // for it (a search field with text, a number being typed), as browsers do. With Ctrl, Alt or Super it is a
+        // shortcut, which bubbles like any other
+        if (key == Key::ESCAPE && !mod.shortcut()
             && std::ranges::none_of(_focusPath, [](const Div *div) { return div->takesEscape(); })
             && _overlay->dismissTop()) {
             return true;

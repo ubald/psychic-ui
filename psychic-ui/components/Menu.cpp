@@ -9,6 +9,7 @@
 #include <psychic-ui/components/MenuButton.hpp>
 #include <psychic-ui/Window.hpp>
 #include <psychic-ui/Div.hpp>
+#include <psychic-ui/Overlay.hpp>
 #include <psychic-ui/Popup.hpp>
 #include <psychic-ui/psychic-ui.hpp>
 #include <psychic-ui/style/Values.hpp>
@@ -323,6 +324,9 @@ namespace psychic_ui {
                     out(-1);
                 }
                 return true;
+            case Key::ESCAPE:
+                // The window took it already, but with Ctrl, Alt or Super: here every key does the same with those
+                return window() && window()->overlay().dismissTop();
             default:
                 return false;
         }

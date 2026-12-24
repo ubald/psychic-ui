@@ -32,6 +32,7 @@
 #include <psychic-ui/components/SplitterDivider.hpp> // NOLINT(misc-include-cleaner): complete, to convert to a Div *
 #include <psychic-ui/components/Switch.hpp>
 #include <psychic-ui/components/TextArea.hpp>
+#include <psychic-ui/components/TextField.hpp>
 #include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/components/Tree.hpp>
 #include <psychic-ui/psychic-ui.hpp>
@@ -1088,6 +1089,122 @@ TEST_CASE("A key doesn't leave a menu over a dialog, nor then the dialog", "[key
     fixture.send();
     CHECK(dialogKeys == 1);
     fixture.checkReached(0);
+}
+
+TEST_CASE("UB-166: Escape with Ctrl, Alt or Super reaches the app rather than close a popup", "[keyboard][focus][popup]") {
+    Modified app{};
+    auto    &button = app.app.add<Button>("Send");
+    app.sys.layout();
+    auto popup = std::make_shared<Popup>(); // Traps nothing, as a popover beside what one works on
+    popup->width(200).height(100);
+    app.window->overlay().open(popup);
+    auto &inside = popup->add<Button>("Inside");
+
+    SECTION("from a control of the page") {
+        app.focus(button);
+    }
+    SECTION("from a control of the popup") {
+        app.focus(inside);
+    }
+    app.letsThrough({Key::ESCAPE});
+    CHECK(popup->isOpen());
+
+    // Alone or with Shift, which makes no shortcut, it closes it
+    const Mod mod{.shift = GENERATE(false, true)};
+    CHECK(app.window->handleKeyPress(Key::ESCAPE, mod));
+    CHECK_FALSE(popup->isOpen());
+    CHECK(app.keys == 0);
+}
+
+TEST_CASE("UB-166: Escape with Ctrl, Alt or Super leaves a dialog open, its field edited or not", "[keyboard][focus][popup][dialog]") {
+    Modified   app{};
+    const auto dialog     = std::make_shared<Dialog>("Tempo");
+    int        dialogKeys = 0;
+    dialog->onKeyPress([&] { ++dialogKeys; });
+    app.window->overlay().open(dialog);
+
+    TextFieldBase *field = nullptr;
+    std::string    text{};
+    bool           edited = false;
+    SECTION("an empty SearchField") {
+        field = &dialog->body().add<SearchField>();
+    }
+    SECTION("a SearchField with text") {
+        text   = "cue";
+        edited = true;
+        field  = &dialog->body().add<SearchField>(text);
+    }
+    SECTION("an unedited NumberStepper") {
+        text  = "5";
+        field = &dialog->body().add<NumberStepper>(5);
+    }
+    SECTION("an edited NumberStepper") {
+        text   = "12";
+        edited = true;
+        field  = &dialog->body().add<NumberStepper>(5);
+        field->text(text);
+    }
+    app.focus(*field);
+    REQUIRE(field->takesEscape() == edited);
+
+    for (const Mod &mod: Modified::modifiers()) {
+        CAPTURE(mod.shift, mod.ctrl, mod.alt, mod.super);
+        dialogKeys = 0;
+        app.window->handleKeyPress(Key::ESCAPE, mod);
+        CHECK(dialog->isOpen());
+        CHECK(field->text() == text);
+        CHECK(dialogKeys == 1);
+        CHECK(app.keys == 0); // It doesn't leave the dialog, as any key
+    }
+
+    // Alone, the field's first when it has a use for it, then the dialog's
+    CHECK(app.window->handleKeyPress(Key::ESCAPE, Mod{}));
+    CHECK(dialog->isOpen() == edited);
+    if (edited) {
+        CHECK(app.window->handleKeyPress(Key::ESCAPE, Mod{}));
+        CHECK_FALSE(dialog->isOpen());
+    }
+    CHECK(app.keys == 0);
+}
+
+TEST_CASE("UB-166: Escape closes the topmost menu whatever the modifiers", "[keyboard][focus][popup][menu]") {
+    // As its other keys do (Ctrl+Enter chooses): a menu traps every key, so it is no shortcut of the app's there
+    for (const Mod &mod: Modified::modifiers()) {
+        CAPTURE(mod.shift, mod.ctrl, mod.alt, mod.super);
+        Submenus    fixture{};
+        const auto  menu = fixture.open(fixture.button).shared_from_this();
+        const auto &top  = static_cast<Menu &>(*menu);
+        fixture.hover(*top.rows()[1]);
+        const auto sub = top.submenu()->shared_from_this();
+        REQUIRE(fixture.window->focusedDiv() == menu.get()); // Hovering leaves the focus
+
+        CHECK(fixture.window->handleKeyPress(Key::ESCAPE, mod));
+        CHECK_FALSE(static_cast<Menu &>(*sub).isOpen());
+        CHECK(top.isOpen());
+        CHECK(fixture.window->handleKeyPress(Key::ESCAPE, mod));
+        CHECK_FALSE(top.isOpen());
+        CHECK(fixture.keys == 0);
+
+        // With no menu left, it is the app's
+        fixture.window->handleKeyPress(Key::ESCAPE, mod);
+        CHECK(fixture.keys == 1);
+    }
+}
+
+TEST_CASE("UB-166: Escape with a modifier hides a tooltip and reaches the app", "[keyboard][focus][popup][tooltip]") {
+    using namespace std::chrono_literals;
+    for (const Mod &mod: Modified::modifiers()) {
+        CAPTURE(mod.shift, mod.ctrl, mod.alt, mod.super);
+        Submenus fixture{};
+        fixture.button.tooltip("Tip");
+        fixture.hover(fixture.button);
+        fixture.window->updatePopups(1000ms);
+        fixture.window->updatePopups(1000ms + Window::tooltipDelay);
+        REQUIRE(fixture.window->tooltip() != nullptr);
+        fixture.window->handleKeyPress(Key::ESCAPE, mod);
+        CHECK(fixture.window->tooltip() == nullptr);
+        CHECK(fixture.keys == 1);
+    }
 }
 
 TEST_CASE("A popup that is leaving keeps no key", "[keyboard][focus][popup][menu]") {

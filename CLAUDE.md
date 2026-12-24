@@ -397,7 +397,8 @@ lives in `namespace psychic_ui`.
   Enter clicks a button (in a dialog, Enter clicks its default button instead, see **Dialogs**), Space toggles a check
   box, the arrows, Home and End move a range (ten steps with Shift).
   **Keys** bubble up the focus path, as DOM events do: in `Window::handleKeyPress`,
-  Escape first closes the topmost popup (unless a div on the path `takesEscape()`, a search field with text), Tab moves
+  Escape first closes the topmost popup (unless a div on the path `takesEscape()`, a search field with text; not with
+  Ctrl, Alt or Super, then a shortcut that bubbles like any other, though a menu still closes on it), Tab moves
   the focus, and the Menu key or Shift+F10 asks for a context menu; then the divs around the focused one, outermost
   first, may take the key before it does (`Div::captureKey`, a virtual, as the DOM's capture phase: a dialog takes Enter
   from its buttons); otherwise each div of the path, deepest first, gets `keyPressed` (`keyRepeated`, `keyReleased` and
@@ -613,6 +614,7 @@ lives in `namespace psychic_ui`.
   popup that `dismissOnEscape` before the focus path sees the key (`Overlay::dismissTop`), unless a div on the focus
   path has a use for it (`Div::takesEscape()`: a `SearchField` clears editable text, a `NumberStepper` whose typed text
   isn't its value reverts), as browsers do: then the key goes to the focus path, and the next Escape closes the popup.
+  With Ctrl, Alt or Super (not Shift alone) it dismisses nothing and goes to the focus path.
   `Overlay::focusScope` keeps Tab and Shift+Tab in the topmost open popup with `trapFocus`, except when a non-modal
   popup leaves the focus in its owner. Then Tab stays with the focused owner, even through several levels of submenus.
   A modal popup that traps the focus always stops the search. A popup notes what had
@@ -637,7 +639,8 @@ lives in `namespace psychic_ui`.
   (`highlight(index)`, its `selected` state, `:active` in rules) by hovering it or by the keyboard (the menu has the
   focus), never a disabled one (hovering it highlights none, and the arrows go on from it): Up and Down (wrapping, over
   disabled rows), Home, End, Right or Enter on a submenu row opens the submenu and moves into it, Left in a submenu
-  closes it, Enter or Space chooses (`choose(index)`), Escape closes the topmost menu; Left or Right past a menu bar's
+  closes it, Enter or Space chooses (`choose(index)`), Escape closes the topmost menu (all of them whatever the
+  modifiers, as a menu traps every key: Ctrl+Escape closes it too); Left or Right past a menu bar's
   menu opens its neighbor (`navigatedOut`). Submenus open beside their row (`Side::Right`, first rows level), flip left
   at the window's edge, and are not modal so that the mouse still reaches their menu; one brought back while it leaves
   has no row highlighted, as a new one (its first enabled row from the keyboard); hovering opens them without moving
