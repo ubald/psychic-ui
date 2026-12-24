@@ -66,6 +66,8 @@ def enter_environment():
         if not found or not vcvars.exists():
             sys.exit("Visual Studio's Build Tools are missing: run tools\\windows\\setup.ps1 first.")
         os.environ["VSCMD_SKIP_SENDTELEMETRY"] = "1"
+        # vcvars64.bat runs vswhere by its bare name, which prints an error where the current directory isn't searched
+        os.environ["PATH"] += os.pathsep + str(vswhere.parent)
         done = subprocess.run(f'cmd.exe /d /s /c ""{vcvars}" >NUL && set"', stdout=subprocess.PIPE, check=True)
         for line in done.stdout.decode("oem", errors="replace").splitlines():
             name, separator, value = line.partition("=")
