@@ -45,9 +45,13 @@ namespace psychic_ui {
     protected:
         friend class RowGroup;
 
-        bool     _selected{false};
-        RowGroup *_owner{nullptr}; // The group it joined, while it is in it
+        bool               _selected{false};
+        std::weak_ptr<Div> _owner{}; // The group it joined, while it is in it
 
+        /**
+         * The group it joined, while it is still alive
+         */
+        std::shared_ptr<RowGroup> owner() const;
         void updateSelected(bool selected);
         void added() override;
 
