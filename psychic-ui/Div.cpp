@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <iostream>
 #include <iterator>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -1524,30 +1523,31 @@ namespace psychic_ui {
             return;
         }
 
-        // Each color clipped to its sides' parts of the band: two sides meet on the line from the outer corner through
-        // the inner one, as CSS's, which goes on past a rounded corner's curve, until it meets another corner's (there
-        // the parts share out the whole box); beside a side without a width, the corner is the side's whole
-        const auto across = [](float length, float both) {
-            return both > 0 ? length / both : std::numeric_limits<float>::max();
+        // Two sides meet on the line from the outer corner through the padding box's corner. Extend it past
+        // the inner curve to the chord between that curve's ends (x/rx + y/ry = 1, measured from the corner).
+        // The chord lies inside the padding box, so the join crosses the whole band without reaching another
+        // corner. With one width zero the line runs along the edge and the other side owns the whole corner.
+        const auto join = [&](SkPoint outer, SkPoint corner, SkRRect::Corner which) {
+            const SkVector r     = innerRect.radii(which);
+            const SkVector inset = corner - outer;
+            if (r.x() == 0 || r.y() == 0 || inset.isZero()) {
+                return corner;
+            }
+            const float scale = 1.0f / (std::abs(inset.x()) / r.x() + std::abs(inset.y()) / r.y());
+            return corner + inset * scale;
         };
-        const float reach = std::min(
-            across(_rect.width(), _borderLeft + _borderRight),
-            across(_rect.height(), _borderTop + _borderBottom)
-        );
-        const float left   = _rect.left() + (_borderLeft * reach);
-        const float top    = _rect.top() + (_borderTop * reach);
-        const float right  = _rect.right() - (_borderRight * reach);
-        const float bottom = _rect.bottom() - (_borderBottom * reach);
+        const SkPoint topLeft     = join(_rect.TL(), inner.TL(), SkRRect::kUpperLeft_Corner);
+        const SkPoint topRight    = join(_rect.TR(), inner.TR(), SkRRect::kUpperRight_Corner);
+        const SkPoint bottomRight = join(_rect.BR(), inner.BR(), SkRRect::kLowerRight_Corner);
+        const SkPoint bottomLeft  = join(_rect.BL(), inner.BL(), SkRRect::kLowerLeft_Corner);
 
-        const SkPoint topLeft     = SkPoint::Make(_rect.left(), _rect.top());
-        const SkPoint topRight    = SkPoint::Make(_rect.right(), _rect.top());
-        const SkPoint bottomRight = SkPoint::Make(_rect.right(), _rect.bottom());
-        const SkPoint bottomLeft  = SkPoint::Make(_rect.left(), _rect.bottom());
-        const std::array<std::array<SkPoint, 4>, 4> parts{{
-            {topLeft, SkPoint::Make(left, top), SkPoint::Make(left, bottom), bottomLeft},
-            {topLeft, SkPoint::Make(left, top), SkPoint::Make(right, top), topRight},
-            {topRight, SkPoint::Make(right, top), SkPoint::Make(right, bottom), bottomRight},
-            {bottomLeft, SkPoint::Make(left, bottom), SkPoint::Make(right, bottom), bottomRight}
+        // Close the clips inside the padding box so they don't cut into the band's antialiased inner edge.
+        const SkPoint center = (topLeft + topRight + bottomRight + bottomLeft) * 0.25f;
+        const std::array<std::array<SkPoint, 5>, 4> parts{{
+            {_rect.TL(), topLeft, center, bottomLeft, _rect.BL()},
+            {_rect.TL(), topLeft, center, topRight, _rect.TR()},
+            {_rect.TR(), topRight, center, bottomRight, _rect.BR()},
+            {_rect.BL(), bottomLeft, center, bottomRight, _rect.BR()}
         }};
         for (std::size_t i = 0; i < parts.size(); ++i) {
             const std::optional<Color> color = colors.at(i);

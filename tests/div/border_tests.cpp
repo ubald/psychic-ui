@@ -133,6 +133,90 @@ TEST_CASE("a rounded div doesn't draw a side without a color", "[div][border]") 
     CHECK(white(scene.at(99, 50)));
 }
 
+TEST_CASE("a thick border leaves the opposite rounded corners to their adjacent sides", "[div][border]") {
+    Scene scene;
+    scene.box->antiAlias(false).borderRadius(40).border(2).borderColor(argb(0xFFFF0000));
+    const Color thick    = argb(0xFF0000FF);
+    const Color opposite = argb(0xFF00FF00);
+
+    SECTION("thick top") {
+        scene.box->borderTop(30).borderTopColor(thick).borderBottomColor(opposite);
+        scene.render();
+        CHECK(blue(scene.at(50, 29)));
+        CHECK(green(scene.at(12, 88)));
+        CHECK(red(scene.at(9, 84)));
+        CHECK(green(scene.at(84, 90)));
+        CHECK(red(scene.at(90, 84)));
+    }
+    SECTION("thick bottom") {
+        scene.box->borderBottom(30).borderBottomColor(thick).borderTopColor(opposite);
+        scene.render();
+        CHECK(blue(scene.at(50, 70)));
+        CHECK(green(scene.at(12, 11)));
+        CHECK(red(scene.at(9, 15)));
+        CHECK(green(scene.at(84, 9)));
+        CHECK(red(scene.at(90, 15)));
+    }
+    SECTION("thick left") {
+        scene.box->borderLeft(30).borderLeftColor(thick).borderRightColor(opposite);
+        scene.render();
+        CHECK(blue(scene.at(29, 50)));
+        CHECK(green(scene.at(88, 12)));
+        CHECK(red(scene.at(84, 9)));
+        CHECK(green(scene.at(90, 84)));
+        CHECK(red(scene.at(84, 90)));
+    }
+    SECTION("thick right") {
+        scene.box->borderRight(30).borderRightColor(thick).borderLeftColor(opposite);
+        scene.render();
+        CHECK(blue(scene.at(70, 50)));
+        CHECK(green(scene.at(11, 12)));
+        CHECK(red(scene.at(15, 9)));
+        CHECK(green(scene.at(9, 84)));
+        CHECK(red(scene.at(15, 90)));
+    }
+}
+
+TEST_CASE("a side beside a missing border owns the whole rounded corner", "[div][border]") {
+    Scene scene;
+    scene.box->size(132, 76).antiAlias(false).borderRadius(35).borderHorizontal(2).borderTop(24)
+        .borderLeftColor(argb(0xFFFF0000)).borderRightColor(argb(0xFF00FF00)).borderTopColor(argb(0xFF0000FF));
+    scene.render();
+    CHECK(red(scene.at(9, 64)));
+    CHECK(green(scene.at(122, 64)));
+    CHECK(white(scene.at(66, 75)));
+    // At the top left the join follows the ratio of the two widths (2 to 24).
+    CHECK(blue(scene.at(2, 24)));
+    CHECK(red(scene.at(2, 31)));
+}
+
+TEST_CASE("unequal sides of different colors cover the rounded band exactly once", "[div][border]") {
+    const int top = GENERATE(13, 74); // At 74 the top and bottom meet.
+    CAPTURE(top);
+    Scene solid;
+    Scene split;
+    for (Scene *scene: {&solid, &split}) {
+        scene->box->size(132, 76).antiAlias(false).borderRadiusTopRight(35).borderRadiusTopLeft(4)
+            .borderLeft(10).borderTop(top).borderRight(3).borderBottom(2).borderColor(argb(0x80FF0000));
+    }
+    split.box->borderTopColor(argb(0x8000FF00)).borderRightColor(argb(0x80FFFF00)).borderBottomColor(argb(0x80000000));
+    solid.render();
+    split.render();
+
+    // All four colors have the same alpha and no blue. Over white, a gap raises blue and a second coat lowers it.
+    SkPixmap band;
+    SkPixmap sides;
+    REQUIRE(solid.surface->peekPixels(&band));
+    REQUIRE(split.surface->peekPixels(&sides));
+    int different = 0;
+    for (int y = 0; y < band.height(); ++y) {
+        for (int x = 0; x < band.width(); ++x) {
+            different += SkColorGetB(band.getColor(x, y)) != SkColorGetB(sides.getColor(x, y)) ? 1 : 0;
+        }
+    }
+    CHECK(different == 0);
+}
+
 // region Equal widths
 
 TEST_CASE("sides of the same width are drawn in their own colors", "[div][border]") {
