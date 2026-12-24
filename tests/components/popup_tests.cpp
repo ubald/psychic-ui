@@ -924,6 +924,108 @@ TEST_CASE("A data container builds its children once for the data set since the 
     CHECK(built == 3);
 }
 
+TEST_CASE("Removing a menu bar closes its menu before the next layout", "[popup][menu]") {
+    Popups fixture{};
+    auto   &app   = fixture.window->appContainer();
+    auto   parent = std::make_shared<Div>();
+    auto   bar    = std::make_shared<MenuBar>(barItems({"File", "Edit"}));
+    app.add(parent);
+    parent->add(bar);
+    fixture.layout();
+    int closed = 0;
+    fixture.window->onMenuClose([&]() { ++closed; });
+    fixture.click(triggerAt(*bar, 0));
+    REQUIRE(triggerAt(*bar, 0).selected());
+    REQUIRE(fixture.top<Menu>());
+    const auto menu = std::static_pointer_cast<Menu>(fixture.top<Menu>()->shared_from_this());
+
+    const auto checkClosed = [&]() {
+        CHECK_FALSE(menu->isOpen());
+        CHECK_FALSE(menu->navigatedOut);
+        CHECK(closed == 1);
+        CHECK_FALSE(triggerAt(*bar, 0).selected());
+        CHECK_FALSE(triggerAt(*bar, 1).selected());
+    };
+    const auto checkReattached = [&](Popups &destination) {
+        destination.layout();
+        destination.hover(triggerAt(*bar, 1));
+        CHECK_FALSE(destination.top<Menu>());
+        destination.click(triggerAt(*bar, 0));
+        REQUIRE(destination.top<Menu>());
+        CHECK(destination.top<Menu>()->anchorDiv() == &triggerAt(*bar, 0));
+        CHECK(triggerAt(*bar, 0).selected());
+    };
+
+    SECTION("reattached after the overlay has checked the anchor") {
+        parent->remove(bar);
+        checkClosed();
+        fixture.layout();
+        parent->add(bar);
+        fixture.layout();
+        fixture.click(triggerAt(*bar, 0)); // The first click on the same trigger opens it
+        REQUIRE(fixture.top<Menu>());
+        CHECK(triggerAt(*bar, 0).selected());
+    }
+    SECTION("reattached in the same frame") {
+        parent->remove(bar);
+        checkClosed();
+        parent->add(bar);
+        checkReattached(fixture);
+    }
+    SECTION("its ancestor leaves") {
+        app.remove(parent);
+        checkClosed();
+        fixture.layout();
+        app.add(parent);
+        checkReattached(fixture);
+    }
+    SECTION("moved to another window") {
+        Popups other{};
+        other.window->appContainer().add(bar);
+        checkClosed();
+        checkReattached(other);
+        fixture.layout();
+        CHECK(triggerAt(*bar, 0).selected());
+    }
+    SECTION("destroyed while the old menu is still held") {
+        std::weak_ptr<MenuBar> weak = bar;
+        parent->remove(bar);
+        checkClosed();
+        bar.reset();
+        CHECK(weak.expired());
+        fixture.click(fixture.first);
+        CHECK(fixture.firstClicks == 1);
+    }
+    SECTION("a separate menu is open on the overlay") {
+        auto &other = fixture.window->overlay().open<Menu>(barItems({"Other"}));
+        parent->remove(bar);
+        checkClosed();
+        CHECK(fixture.top<Menu>() == &other);
+    }
+    fixture.layout();
+    CHECK(closed == 1);
+}
+
+TEST_CASE("Removing a menu bar from menuOpened leaves it closed", "[popup][menu]") {
+    Popups fixture{};
+    auto   &app = fixture.window->appContainer();
+    auto   bar  = std::make_shared<MenuBar>(barItems({"File", "Edit"}));
+    app.add(bar);
+    fixture.layout();
+    int closed = 0;
+    fixture.window->onMenuClose([&]() { ++closed; });
+    fixture.window->onMenuOpen([&]() { app.remove(bar); });
+    triggerAt(*bar, 0).click(); // No layout to notice a missing anchor
+    CHECK_FALSE(fixture.top<Menu>());
+    CHECK(closed == 1);
+    CHECK_FALSE(triggerAt(*bar, 0).selected());
+    app.add(bar);
+    fixture.layout();
+    fixture.hover(triggerAt(*bar, 1));
+    CHECK_FALSE(fixture.top<Menu>());
+    CHECK(closed == 1);
+}
+
 TEST_CASE("A menu bar given data by its open menu closes it and starts over", "[popup][menu][data]") {
     Popups  fixture{};
     MenuBar *bar  = nullptr;

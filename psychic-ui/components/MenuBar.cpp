@@ -63,9 +63,19 @@ namespace psychic_ui {
         }
 
         // Under its trigger; the bar still takes the mouse, so that hovering another trigger switches menus
-        Menu &menu = window()->openMenu(sub->items, *menuItemButton, Side::Bottom, PopupAlign::Start);
+        const auto keepAlive = shared_from_this(); // A menuOpened handler can remove the bar
+        Window    *w = window();
+        Menu      &menu = w->openMenu(sub->items, *menuItemButton, Side::Bottom, PopupAlign::Start);
+        if (window() != w) {
+            menuItemButton->selected(false);
+            menu.close();
+            return;
+        }
         menu.passThrough(*this);
         menu.navigatedOut = [this](const int step) { openNeighbor(step); };
+        _menu           = std::static_pointer_cast<Menu>(menu.shared_from_this());
+        currentMenuItem = sub;
+        _menuOpen       = true;
 
         for (auto &child: _children) {
             auto menuButton = std::dynamic_pointer_cast<Button>(child);
@@ -73,9 +83,6 @@ namespace psychic_ui {
                 menuButton->selected(menuButton.get() == menuItemButton);
             }
         }
-
-        currentMenuItem = sub;
-        _menuOpen      = true;
     }
 
     void MenuBar::openNeighbor(const int step) {
@@ -98,29 +105,41 @@ namespace psychic_ui {
         }
     }
 
+    void MenuBar::resetMenu() {
+        if (!_menuOpen) {
+            return;
+        }
+        if (auto menu = _menu.lock()) {
+            menu->navigatedOut = nullptr;
+        }
+        _menu.reset();
+        _menuOpen       = false;
+        currentMenuItem = nullptr;
+        for (auto &child: _children) {
+            if (auto button = std::dynamic_pointer_cast<Button>(child)) {
+                button->selected(false);
+            }
+        }
+    }
+
     void MenuBar::addedToRender() {
         DataContainer<std::shared_ptr<MenuItem>>::addedToRender();
-        _menuClosedSlot = window()->menuClosed.subscribe(
-            [this]() {
-                if (!_menuOpen) {
-                    return;
-                }
-
-                _menuOpen      = false;
-                currentMenuItem = nullptr;
-                for (auto &child: _children) {
-                    auto menuButton = std::dynamic_pointer_cast<Button>(child);
-                    if (menuButton) {
-                        menuButton->selected(false);
-                    }
-                }
+        _menuClosedSlot = window()->menuClosed.subscribe([this]() {
+            if (auto menu = _menu.lock(); !menu || !menu->isOpen()) {
+                resetMenu();
             }
-        );
+        });
     }
 
     void MenuBar::removedFromRender() {
         DataContainer<std::shared_ptr<MenuItem>>::removedFromRender();
         _menuClosedSlot.disconnect();
+        // The overlay checks anchors at layout. The bar may be back (or gone for good) by then.
+        const auto menu = _menu.lock();
+        resetMenu();
+        if (menu) {
+            menu->close();
+        }
     }
 
 }
