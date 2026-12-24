@@ -409,6 +409,10 @@ namespace psychic_ui {
             if (!around->_enabled || !around->_visible || around->_computedStyle.display() == Display::None) {
                 return true;
             }
+            // An inline hide takes effect for input even before the next style pass.
+            if (around->_styleDirty && (!around->_inlineStyle.visible() || around->_inlineStyle.display() == Display::None)) {
+                return true;
+            }
         }
         return false;
     }
