@@ -1043,7 +1043,8 @@ namespace psychic_ui {
         std::vector<Div *> _focusPath{};
 
         /**
-         * Take the focus out of a container disabled or hidden since. A div disabled itself keeps it.
+         * Take the focus from a div hidden since, or out of a container disabled or hidden since. A div only
+         * disabled itself keeps it.
          */
         void settleFocus();
 

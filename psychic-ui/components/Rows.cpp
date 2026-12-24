@@ -114,12 +114,20 @@ namespace psychic_ui {
                     return false;
                 }
                 // The row with the focus (the focus is in the group, maybe deeper), else the selection
-                SelectableRow *row = nullptr;
+                SelectableRow *row  = nullptr;
+                SelectableRow *lost = nullptr;
                 for (SelectableRow *candidate: rows()) {
                     if (candidate->hasFocus()) {
                         row = candidate;
                         break;
                     }
+                    if (candidate == _tabStop && !reaches(*candidate)) {
+                        lost = candidate;
+                    }
+                }
+                // A row hidden while it had the focus lost it to the group: Up and Down go on from its place
+                if (!row && (key == Key::UP || key == Key::DOWN)) {
+                    row = lost;
                 }
                 return handleRowKey(row ? row : _selection, key, mod);
             }

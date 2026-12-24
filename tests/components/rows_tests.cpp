@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <psychic-ui/components/Button.hpp>
 #include <psychic-ui/components/DataGrid.hpp>
 #include <psychic-ui/components/List.hpp>
@@ -111,6 +112,68 @@ TEST_CASE("List: the row the keyboard is on can be hidden", "[components][list][
     SECTION("Home goes to the first row that shows") { t.key(Key::HOME); }
     CHECK(t.list.selection() == &t.second);
     CHECK(t.window->focusedDiv() == &t.second);
+}
+
+TEST_CASE("UB-119: a hidden focused row loses the focus, the arrows go on from its place", "[components][list][focus]") {
+    const bool displayed = GENERATE(false, true);
+    CAPTURE(displayed);
+    ThreeRows t;
+    t.first.enabled(false); // Tab to the second row, which doesn't select it
+    t.sys.layout();
+    REQUIRE(t.tabFromBefore() == &t.second);
+    t.first.enabled(true);
+    if (displayed) {
+        t.second.visible(false);
+    } else {
+        t.second.display(Display::None);
+    }
+    t.sys.layout();
+    CHECK_FALSE(t.second.hasFocus());
+    CHECK(t.window->focusedDiv() == &t.list);
+
+    SECTION("Down") {
+        t.key(Key::DOWN);
+        CHECK(t.window->focusedDiv() == &t.third);
+        CHECK(t.list.selection() == &t.third);
+    }
+    SECTION("Up") {
+        t.key(Key::UP);
+        CHECK(t.window->focusedDiv() == &t.first);
+        CHECK(t.list.selection() == &t.first);
+    }
+    SECTION("Space selects nothing") {
+        t.key(Key::SPACE);
+        CHECK(t.list.selection() == nullptr);
+    }
+    SECTION("Tab goes to a row that shows") { CHECK(t.tabFromBefore() == &t.first); }
+}
+
+TEST_CASE("UB-119: a hidden focused sidebar item loses the focus, the arrows go on from its place", "[components][sidebar][focus]") {
+    Keyboard k;
+    auto     &section = k.window->appContainer().add<Sidebar>().section("Section");
+    auto     &first   = section.item("First");
+    auto     &second  = section.item("Second");
+    auto     &third   = section.item("Third");
+    int      clicks   = 0;
+    second.onClick([&] { ++clicks; });
+    k.sys.layout();
+    REQUIRE(k.tabFromBefore() == &first);
+    k.key(Key::DOWN); // Moves the focus only
+    REQUIRE(second.hasFocus());
+    second.display(Display::None);
+    k.sys.layout();
+    CHECK_FALSE(second.hasFocus());
+
+    SECTION("Down") {
+        k.key(Key::DOWN);
+        CHECK(k.window->focusedDiv() == &third);
+    }
+    SECTION("Up") {
+        k.key(Key::UP);
+        CHECK(k.window->focusedDiv() == &first);
+    }
+    SECTION("Enter clicks nothing") { k.key(Key::ENTER); }
+    CHECK(clicks == 0);
 }
 
 TEST_CASE("List: hiding the Tab stop gives it to a row that shows", "[components][list][focus]") {
