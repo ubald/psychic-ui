@@ -352,10 +352,14 @@ set(SOURCE_FILES
     psychic-ui/Div.hpp
     psychic-ui/DragAndDrop.cpp
     psychic-ui/DragAndDrop.hpp
+    psychic-ui/DragAndDropManager.cpp
+    psychic-ui/DragAndDropManager.hpp
     psychic-ui/DragEvent.hpp
     psychic-ui/DragPayload.hpp
     psychic-ui/DragPreview.cpp
     psychic-ui/DragPreview.hpp
+    psychic-ui/HitPath.cpp
+    psychic-ui/HitPath.hpp
     psychic-ui/Measure.hpp
     psychic-ui/Overlay.cpp
     psychic-ui/Overlay.hpp

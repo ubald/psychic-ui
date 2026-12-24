@@ -37,9 +37,8 @@
 #include "include/gpu/ganesh/gl/GrGLTypes.h"
 #include "Div.hpp"
 #include "DragAndDrop.hpp"
-#include "DragEvent.hpp"
-#include "DragPayload.hpp"
-#include "DragPreview.hpp"
+#include "DragAndDropManager.hpp"
+#include "HitPath.hpp"
 #include "Overlay.hpp"
 #include "Popup.hpp"
 #include "SystemWindow.hpp"
@@ -344,16 +343,6 @@ namespace psychic_ui {
      * Whether the point, in `div`'s coordinates, is on a visible descendant that handles mouse buttons or clicks
      */
     namespace {
-        /**
-         * The deepest div of a path (the root first) that `accept`s, if one does
-         */
-        template<class Accept>
-        Div *deepest(const std::vector<Div *> &path, Accept accept) {
-            const auto reversed = std::views::reverse(path);
-            const auto found    = std::ranges::find_if(reversed, accept);
-            return found != reversed.end() ? *found : nullptr;
-        }
-
         bool interactiveChildAt(const Div &div, const int x, const int y) {
             return std::ranges::any_of(div.children(), [x, y](const auto &child) {
                 const int localX = x - child->x();
@@ -852,19 +841,24 @@ namespace psychic_ui {
         return toasts().add(options);
     }
 
-    namespace {
-        /**
-         * The divs a press at this point (in `div`'s parent's coordinates) goes through, outermost first,
-         * found the way the mouse events are dispatched. The overlay is only on the path where a popup takes the
-         * mouse, or everywhere under a modal popup.
-         */
-        bool hitPath(const Overlay &overlay, Div *div, float x, float y, std::vector<Div *> &path, bool hover = false);
-    }
-
     Div *Window::tooltipTargetAt(const float x, const float y) {
         std::vector<Div *> path{};
         hitPath(*_overlay, this, x, y, path);
         return deepest(path, [](const Div *div) { return !div->tooltip().empty(); });
+    }
+
+    bool Window::dragMove(const float x, const float y, const InputMode device) {
+        const bool live  = dragAndDrop().active();
+        const bool taken = _drags.move(x, y, device);
+        if (taken && !live) {
+            // It just started
+            hideTooltip(false);
+            if (_touchPhase != TouchPhase::None) {
+                touchAbort(); // A finger already down beside the mouse or the pen does nothing more until it lifts
+                _touchPhase = TouchPhase::Ignored;
+            }
+        }
+        return taken;
     }
 
     MouseEventStatus Window::handleMouseMove(const MouseEvent &event, const bool handled) {
@@ -1058,7 +1052,7 @@ namespace psychic_ui {
         // New sizes move the layout: not under a finger, a held button or a drag (another device's release may have
         // cleared its button), whose release would land on something else
         return _densityStale && _touchPhase == TouchPhase::None && _buttons == 0
-               && _dragAndDrop.state() == DragAndDrop::State::Idle;
+               && dragAndDrop().state() == DragAndDrop::State::Idle;
     }
 
     void Window::updateDensity() {
@@ -1079,65 +1073,6 @@ namespace psychic_ui {
         float seconds(const Window::GestureTime time) {
             return std::chrono::duration<float>(time).count();
         }
-
-        /**
-         * The divs a press at this point (in `div`'s parent's coordinates) goes through, outermost first,
-         * found the way the mouse events are dispatched. With `hover`, as moves are rather than presses: a div that
-         * ignores the mouse, with nothing under the point in it that takes it, lets what is behind it have it.
-         */
-        bool hitPath(
-            const Overlay &overlay, Div *div, const float x, const float y, std::vector<Div *> &path, const bool hover
-        ) {
-            if (!div->visible() || !div->boundsContains(x, y)) {
-                return false;
-            }
-            const float localX = x - static_cast<float>(div->x() + div->scrollX());
-            const float localY = y - static_cast<float>(div->y() + div->scrollY());
-            if (div == &overlay) {
-                // Only where a popup takes the mouse, or under a modal popup
-                const std::size_t size = path.size();
-                path.push_back(div);
-                for (const auto &popup: std::views::reverse(overlay.allPopups())) {
-                    if ((popup->mouseEnabled() || popup->mouseChildren())
-                        && hitPath(overlay, popup.get(), localX, localY, path, hover)) {
-                        return true;
-                    }
-                    if (popup->modal()) {
-                        return true;
-                    }
-                }
-                path.resize(size);
-                return false;
-            }
-            path.push_back(div);
-            bool hit = !hover || div->mouseEnabled();
-            if (div->mouseChildren()) {
-                const auto &children = div->children();
-                for (const auto &child: std::views::reverse(children)) {
-                    if (hitPath(overlay, child.get(), localX, localY, path, hover)) {
-                        hit = true;
-                        break;
-                    }
-                }
-            }
-            if (!hit) {
-                path.pop_back();
-            }
-            return hit;
-        }
-    }
-
-    namespace {
-        /**
-         * Whether a div handles presses itself: what a press lands on keeps it, from hit slop and from a drag source
-         * around it
-         */
-        bool takesPresses(const Div &div) {
-            return div.mouseEnabled()
-                   && (div.mouseButtonChanged.hasSubscriptions() || div.mousePressed.hasSubscriptions()
-                       || div.mouseReleased.hasSubscriptions() || div.clicked.hasSubscriptions()
-                       || div.contextMenuRequested.hasSubscriptions() || static_cast<bool>(div.dragSource()));
-        }
     }
 
     Div *Window::scrollTargetAt(const float x, const float y, const bool horizontal) {
@@ -1152,7 +1087,7 @@ namespace psychic_ui {
     void Window::handleTouchPress(const float x, const float y, const GestureTime time, const std::uint64_t finger) {
         handleInputModeChange(InputMode::Touch);
         // As another button's, a finger's press cancels the mouse's or a pen's drag and does nothing else
-        const bool cancels = _dragAndDrop.active() && !_dragAndDrop.heldBy(InputMode::Touch);
+        const bool cancels = dragAndDrop().active() && !dragAndDrop().heldBy(InputMode::Touch);
         if (cancels) {
             cancelDrag();
         }
@@ -1234,26 +1169,24 @@ namespace psychic_ui {
         float x = _touchStartX;
         float y = _touchStartY;
         hitSlopTarget(_touchStartX, _touchStartY, x, y);
-        dragArm(touchEvent(x, y, MouseButton::LEFT, true));
-        if (_dragAndDrop.state() != DragAndDrop::State::Armed) {
+        _drags.arm(touchEvent(x, y, MouseButton::LEFT, true));
+        if (dragAndDrop().state() != DragAndDrop::State::Armed) {
             return false;
         }
-        if (!_dragAndDrop.start()) {
-            _dragAndDrop.cancel();
-            return false; // The source refused: the long press is the context press
-        }
+        hideTooltip(false);
         _touchPhase = TouchPhase::Dragging;
-        _dragAndDrop.move(_touchX, _touchY);
-        dragBegin();
-        if (_dragAndDrop.active()) {
-            dragOver(_touchX, _touchY);
+        if (!_drags.start(_touchX, _touchY)) {
+            if (_touchPhase == TouchPhase::Dragging) {
+                _touchPhase = TouchPhase::Pending;
+            }
+            return false; // The source refused: the long press is the context press
         }
         return true;
     }
 
     void Window::touchAbort() {
         // A finger's drag ends with its gesture, without a drop
-        if (_dragAndDrop.heldBy(InputMode::Touch)) {
+        if (dragAndDrop().heldBy(InputMode::Touch)) {
             cancelDrag();
         }
         if (_touchPhase == TouchPhase::Pressing) {
@@ -1305,7 +1238,7 @@ namespace psychic_ui {
 
     void Window::touchEnd() {
         // Nothing stays under the mouse once the finger is gone, but the hover doesn't change under another device's drag
-        if (!_dragAndDrop.active()) {
+        if (!dragAndDrop().active()) {
             handleMouseExit(touchEvent(_touchX, _touchY));
         }
         _touchPhase = TouchPhase::None;
@@ -1387,7 +1320,7 @@ namespace psychic_ui {
                 break;
 
             case TouchPhase::Dragging:
-                if (!dragMove(x, y, InputMode::Touch)) {
+                if (!_drags.move(x, y, InputMode::Touch)) {
                     _touchPhase = TouchPhase::Ignored; // Cancelled meanwhile: nothing more until it lifts
                 }
                 break;
@@ -1436,7 +1369,7 @@ namespace psychic_ui {
                 break;
 
             case TouchPhase::Dragging:
-                dragRelease(_touchX, _touchY, InputMode::Touch); // Drops where it lifts
+                _drags.release(_touchX, _touchY, InputMode::Touch); // Drops where it lifts
                 break;
 
             case TouchPhase::Panning:
@@ -1496,285 +1429,6 @@ namespace psychic_ui {
     }
 
     // endregion
-
-    // region Drag and drop
-
-    namespace {
-        /**
-         * Whether the div, or one around it, is leaving (`Div::exit`)
-         */
-        bool leaving(const Div &div) {
-            for (const Div *around = &div; around; around = around->parent()) {
-                if (around->exiting()) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /**
-         * Whether a drag can start from the div, or drop on it: it gets the mouse, and it isn't disabled, hidden or
-         * leaving, nor inside a div that is
-         */
-        bool takesDrags(const Div &div) {
-            if (!div.visible() || !div.enabled() || !div.mouseEnabled() || div.inert() || leaving(div)) {
-                return false;
-            }
-            for (const Div *around = div.parent(); around; around = around->parent()) {
-                if (!around->mouseChildren()) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        /**
-         * Whether a live drag lost its source: out of the window, or on its way out. One that is disabled or ignores
-         * the mouse meanwhile goes on: the window has the pointer by then.
-         */
-        bool sourceGone(const std::shared_ptr<Div> &source, const Window *window) {
-            return !source || source->window() != window || leaving(*source);
-        }
-
-        /**
-         * The visible and enabled divs with a drop target, from `div` down, their ancestors up to it too
-         */
-        void dropTargets(Div &div, std::vector<std::shared_ptr<Div>> &targets) {
-            if (!div.visible() || !div.enabled()) {
-                return;
-            }
-            if (div.dropTarget()) {
-                if (auto target = div.weak_from_this().lock()) {
-                    targets.push_back(std::move(target));
-                }
-            }
-            for (const auto &child: div.children()) {
-                dropTargets(*child, targets);
-            }
-        }
-
-        constexpr const char *draggingClass   = "dragging";
-        constexpr const char *dropTargetClass = "drop-target";
-        constexpr const char *dragOverClass   = "drag-over";
-    }
-
-    void Window::cancelDrag() {
-        if (_dragAndDrop.active()) {
-            dragEnd(false);
-        } else {
-            _dragAndDrop.cancel();
-        }
-    }
-
-    void Window::dragArm(const MouseEvent &press) {
-        presses(press.source).dragged = false;
-        if (_dragAndDrop.active()) {
-            return;
-        }
-        std::vector<Div *> path{};
-        hitPath(*_overlay, this, press.x, press.y, path);
-        Div *source = deepest(path, [](const Div *div) { return div->dragSource() && takesDrags(*div); });
-        // A control inside the source keeps its press
-        if (source && std::any_of(std::next(std::ranges::find(path, source)), path.end(), [](const Div *div) {
-                return takesPresses(*div);
-            })) {
-            source = nullptr;
-        }
-        if (!source) {
-            _dragAndDrop.cancel();
-            return;
-        }
-        int originX = 0;
-        int originY = 0;
-        source->localToGlobal(originX, originY);
-        MouseEvent local = press;
-        local.x          = press.windowX - static_cast<float>(originX);
-        local.y          = press.windowY - static_cast<float>(originY);
-        _dragAndDrop.press(source->weak_from_this(), local, source->dragSource());
-    }
-
-    bool Window::dragMove(const float x, const float y, const InputMode device) {
-        if (!_dragAndDrop.heldBy(device)) {
-            return _dragAndDrop.active();
-        }
-        if (sourceGone(_dragAndDrop.source(), this)) {
-            // A source gone from the window ends its drag, or starts none
-            cancelDrag();
-            return false;
-        }
-        if (_dragAndDrop.active()) {
-            _dragAndDrop.move(x, y);
-            dragOver(x, y);
-            return true;
-        }
-        if (!takesDrags(*_dragAndDrop.source())) {
-            cancelDrag(); // It, or its container, was disabled, hidden or taken from the mouse since the press
-            return false;
-        }
-        if (!_dragAndDrop.move(x, y)) {
-            return false;
-        }
-        dragBegin();
-        if (_touchPhase != TouchPhase::None) {
-            touchAbort(); // A finger already down beside the mouse or the pen does nothing more until it lifts
-            _touchPhase = TouchPhase::Ignored;
-        }
-        if (_dragAndDrop.active()) {
-            dragOver(x, y);
-        }
-        return true;
-    }
-
-    bool Window::dragRelease(const float x, const float y, const InputMode device) {
-        if (!_dragAndDrop.heldBy(device)) {
-            // Another device's, or none: only its click is ours to tell
-        } else if (!_dragAndDrop.active()) {
-            _dragAndDrop.release(x, y); // Disarms
-        } else if (sourceGone(_dragAndDrop.source(), this)) {
-            cancelDrag();
-        } else {
-            _dragAndDrop.move(x, y);
-            dragOver(x, y);
-            if (_dragAndDrop.active()) {
-                dragEnd(true);
-            }
-        }
-        return std::exchange(presses(device).dragged, false);
-    }
-
-    void Window::dragBegin() {
-        const auto source = _dragAndDrop.source();
-        _dragPayload       = std::make_shared<const DragPayload>(*_dragAndDrop.payload());
-        const auto payload = _dragPayload;
-        _cursorBeforeDrag  = _cursor;
-        presses(_dragAndDrop.inputMode()).dragged = true;
-        hideTooltip(false);
-        source->addClassName(draggingClass);
-
-        // Every target that takes the payload shows it while the drag lasts
-        std::vector<std::shared_ptr<Div>> targets{};
-        dropTargets(*this, targets);
-        for (const auto &target: targets) {
-            if (target->dropTarget()(*payload)) {
-                _dropTargets.push_back(target);
-            }
-        }
-        markDropTargets();
-
-        // What it carries shows at the pointer
-        _dragPreview = std::make_shared<DragPreview>(*payload);
-        _dragPreview->pointer(_dragAndDrop.windowX(), _dragAndDrop.windowY(), _dragAndDrop.inputMode());
-        _overlay->open(_dragPreview);
-
-        source->dragStarted.emit(dragEvent(*source, *payload));
-    }
-
-    void Window::markDropTargets() {
-        for (const auto &weak: _dropTargets) {
-            if (const auto target = weak.lock()) {
-                if (takesDrags(*target)) {
-                    target->addClassName(dropTargetClass);
-                } else {
-                    target->removeClassName(dropTargetClass);
-                }
-            }
-        }
-    }
-
-    void Window::dragOver(const float x, const float y) {
-        markDropTargets(); // Some may have started or stopped taking the mouse, or be leaving
-        if (_dragPreview) {
-            _dragPreview->pointer(x, y, _dragAndDrop.inputMode());
-            requestFrame();
-        }
-        const auto         payload = _dragPayload;
-        std::vector<Div *> path{};
-        hitPath(*_overlay, this, x, y, path, true);
-        Div *deepestTarget = deepest(path, [&payload](const Div *div) {
-            return div->dropTarget() && takesDrags(*div) && div->dropTarget()(*payload);
-        });
-        const auto found   = deepestTarget ? deepestTarget->weak_from_this().lock() : nullptr;
-        const auto current = _dragAndDrop.target();
-        setCursor(found ? Cursor::Move : Cursor::NotAllowed);
-
-        if (found != current) {
-            // Forgotten first: a handler that ends the drag doesn't tell it again
-            _dragAndDrop.setTarget({});
-            if (current) {
-                current->removeClassName(dragOverClass);
-                if (current->window() == this) { // A target removed from the window hears no more
-                    current->dragExited.emit(dragEvent(*current, *payload));
-                }
-            }
-            if (!_dragAndDrop.active()) {
-                return;
-            }
-            _dragAndDrop.setTarget(found);
-            if (found) {
-                found->addClassName(dragOverClass);
-                found->dragEntered.emit(dragEvent(*found, *payload));
-            }
-        }
-        if (found && _dragAndDrop.active() && _dragAndDrop.target() == found) {
-            found->dragMoved.emit(dragEvent(*found, *payload));
-        }
-    }
-
-    void Window::dragEnd(const bool drop) {
-        // The session is idle before any handler runs: one that starts or cancels another drag changes nothing here
-        const auto payload = std::move(_dragPayload);
-        const auto source  = _dragAndDrop.source();
-        const auto target  = _dragAndDrop.target();
-        if (drop) {
-            _dragAndDrop.release(_dragAndDrop.windowX(), _dragAndDrop.windowY());
-        } else {
-            _dragAndDrop.cancel();
-        }
-        for (const auto &weak: std::exchange(_dropTargets, {})) {
-            if (const auto marked = weak.lock()) {
-                marked->removeClassName(dropTargetClass);
-            }
-        }
-        if (source) {
-            source->removeClassName(draggingClass);
-        }
-        setCursor(_cursorBeforeDrag);
-        if (const auto preview = std::exchange(_dragPreview, nullptr)) {
-            preview->close();
-        }
-
-        bool accepted = false;
-        if (target) {
-            target->removeClassName(dragOverClass);
-            if (target->window() == this) {
-                if (drop && takesDrags(*target)) { // Its last `dragMoved` may have changed that
-                    accepted = true;
-                    target->dropped.emit(dragEvent(*target, *payload));
-                } else {
-                    target->dragExited.emit(dragEvent(*target, *payload));
-                }
-            }
-        }
-        if (source) {
-            source->dragEnded.emit(dragEvent(*source, *payload, accepted));
-        }
-    }
-
-    DragEvent Window::dragEvent(const Div &div, const DragPayload &payload, const bool accepted) const {
-        int originX = 0;
-        int originY = 0;
-        div.localToGlobal(originX, originY);
-        const float windowX = _dragAndDrop.windowX();
-        const float windowY = _dragAndDrop.windowY();
-        return DragEvent{
-            .x = windowX - static_cast<float>(originX), .y = windowY - static_cast<float>(originY),
-            .windowX = windowX, .windowY = windowY, .payload = &payload, .source = _dragAndDrop.inputMode(),
-            .accepted = accepted
-        };
-    }
-
-    // endregion
-
 
     // region Focus
 
@@ -1989,19 +1643,12 @@ namespace psychic_ui {
         }
 
         const auto bit       = static_cast<unsigned>(changed.button);
-        unsigned  &swallowed = presses(changed.source).swallowed;
+        unsigned  &swallowed = _swallowed[static_cast<std::size_t>(changed.source)];
         if (changed.down) {
             swallowed &= ~bit; // The release of an earlier one may never have come
-            // During a drag, the press of another button or device cancels it, and that press and its release go
-            // nowhere. A drag only armed is disarmed by another device's press, an ordinary one
-            const bool another = !_dragAndDrop.heldBy(changed.source);
-            if (_dragAndDrop.active() && (another || changed.button != MouseButton::LEFT)) {
-                cancelDrag();
-                swallowed |= bit;
+            if (_drags.interrupt(changed)) {
+                swallowed |= bit; // The press that cancels a drag goes nowhere, and neither does its release
                 return MouseEventStatus::Handled;
-            }
-            if (another) {
-                _dragAndDrop.cancel();
             }
         }
 
@@ -2064,7 +1711,7 @@ namespace psychic_ui {
         changed.buttons = _buttons;
 
         // Pressed before another device's drag started: only released, without a click or a context menu
-        if (!changed.down && _dragAndDrop.active() && !_dragAndDrop.heldBy(changed.source)) {
+        if (!changed.down && dragAndDrop().active() && !dragAndDrop().heldBy(changed.source)) {
             handleMouseRelease(changed);
             return MouseEventStatus::Handled;
         }
@@ -2073,8 +1720,8 @@ namespace psychic_ui {
         // by a long press)
         if (changed.button == MouseButton::LEFT && changed.source != InputMode::Touch) {
             if (changed.down) {
-                dragArm(changed);
-            } else if (dragRelease(event.x, event.y, changed.source)) {
+                _drags.arm(changed);
+            } else if (_drags.release(event.x, event.y, changed.source)) {
                 handleMouseRelease(changed);
                 return MouseEventStatus::Handled;
             }
@@ -2224,7 +1871,7 @@ namespace psychic_ui {
         _tooltipSuppressed = true;
         settleFocus(); // A container disabled since the last frame doesn't get the key
         // Escape cancels a drag before anything else
-        if (key == Key::ESCAPE && _dragAndDrop.active()) {
+        if (key == Key::ESCAPE && dragAndDrop().active()) {
             cancelDrag();
             return true;
         }

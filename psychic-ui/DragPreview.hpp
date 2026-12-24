@@ -13,8 +13,8 @@ namespace psychic_ui {
      *
      * What a drag shows under the pointer while it lasts: the payload's `preview` div when it has one, else a chip
      * with its `label`. Placed beside the pointer, below and right of it, or above a finger (where the finger doesn't
-     * hide it). It takes no input and leaves the focus where it is. The window opens one when a drag starts, moves it
-     * with every move and closes it when the drag ends (`Window::dragPreview`).
+     * hide it). It takes no input and leaves the focus where it is. The `DragAndDropManager` opens one when a drag
+     * starts, moves it with every move and closes it when the drag ends (`Window::dragPreview`).
      */
     class DragPreview : public Popup {
     public:
