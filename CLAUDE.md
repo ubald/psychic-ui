@@ -671,8 +671,9 @@ lives in `namespace psychic_ui`.
   `accepted` on a drop) with their `on…` subscribers; cursor `Move` or `NotAllowed`. Only the device that pressed it
   (the mouse, a pen or that finger: `DragAndDrop::heldBy`) moves, drops or releases it: another's moves do nothing, not
   even hover, and a finger already down when the mouse or a pen starts one does nothing more until it lifts. Escape, the
-  window losing the focus, the press of another button or device (a finger landing too), which then goes nowhere, its
-  release included, or `cancelDrag()` cancel it; one only armed is disarmed by another device's press, an ordinary one.
+  window losing the focus or being hidden, the press of another button or device (a finger landing too), which then goes
+  nowhere, its release included, or `cancelDrag()` cancel it; one only armed is disarmed by another device's press, an
+  ordinary one.
   A `DragPreview` popup (`Window::dragPreview()`, no mouse input, no focus) shows the payload's `preview` div or a chip
   of its `label` (`DragPreview .label`), right of and below the pointer (`pointerOffset`) or above a finger
   (`fingerOffset`), re-placed on every move and closed when the drag ends. Zooms are `ZoomEvent`s (`onZoom`, see the
@@ -774,6 +775,9 @@ lives in `namespace psychic_ui`.
   `updateStylesAndLayout`) with no finger down, no button held and no drag, so that a gesture ends on the layout it
   started on (`inputMode()` and `:touch` change at once, so rules under `:touch` shouldn't change sizes: those come from
   `sizes()`; a new window starts at the pointer density; the manager is shared, so the last window to switch decides).
+  When the window loses focus or is hidden, `Window::cancelPresses` ends gestures and releases held buttons without
+  a click or a drop. The next frame can apply the density even if the system never sends the release. A late release
+  is ignored.
   The default skin set's sizes are the same in both densities except the hit slop (0 with a pointer, 10 by touch, so a
   24 px control reaches 44 px), so nothing looks different by touch; Desk's differ (see **Desk**). A new style manager
   starts with Pivotal Dark.

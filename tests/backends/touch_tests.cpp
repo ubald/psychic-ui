@@ -7,6 +7,7 @@
 #include <vector>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <psychic-ui/DragAndDrop.hpp>
 #include <psychic-ui/DragEvent.hpp>
 #include <psychic-ui/DragPayload.hpp>
@@ -1015,6 +1016,124 @@ TEST_CASE("Density: pointer sizes wait for the button's release", "[backend][tou
     }
 
     fixture.checkApplied(Density::Pointer);
+}
+
+TEST_CASE("Density: a lost press ends when the window hides or loses focus", "[backend][touch][theme][mouse]") {
+    const auto source = GENERATE(InputMode::Pointer, InputMode::Pen);
+    CAPTURE(source);
+    DensityFixture fixture;
+    auto &window = *fixture.window;
+    window.handleInputModeChange(InputMode::Touch);
+    fixture.checkApplied(Density::Touch);
+
+    std::vector<MouseEvent> releases;
+    fixture.first.onMouseRelease([&](const MouseEvent &event) { releases.push_back(event); });
+    window.handleInputModeChange(source);
+    window.handleMouseButtonChange({.x = 50, .y = 40, .button = MouseButton::LEFT, .down = true, .source = source});
+    REQUIRE(fixture.first.pressed());
+    fixture.checkHeld(Density::Touch);
+    // A mouse move after a pen press mustn't change which device gets released.
+    window.handleInputModeChange(InputMode::Pointer);
+
+    SECTION("hidden and shown again") {
+        window.setWindowVisible(false);
+        CHECK_FALSE(fixture.first.pressed());
+        window.setWindowVisible(true);
+    }
+    SECTION("deactivated") {
+        window.windowDeactivated();
+    }
+
+    CHECK_FALSE(fixture.first.pressed());
+    fixture.checkApplied(Density::Pointer);
+    REQUIRE(releases.size() == 1);
+    CHECK(releases.front().source == source);
+    CHECK(releases.front().button == MouseButton::LEFT);
+    CHECK(releases.front().buttons == 0);
+    CHECK_FALSE(releases.front().down);
+    CHECK(fixture.log.empty());
+
+    // A late release lands over the other control after the layout changes.
+    fixture.second.onMouseRelease([&] { FAIL("the cancelled press was released twice"); });
+    window.handleMouseButtonChange({.x = 50, .y = 40, .button = MouseButton::LEFT, .source = source});
+    CHECK(fixture.log.empty());
+    CHECK(releases.size() == 1);
+}
+
+TEST_CASE("A lost Control-click doesn't turn the next left release into a right one", "[backend][mouse]") {
+    DensityFixture fixture;
+    auto &window = *fixture.window;
+    window.ctrlClickIsRightClick(true);
+    window.contextMenuOnRelease(true);
+    fixture.first.onContextMenuRequest([&] { FAIL("cancelled Control-click opened a menu"); });
+    window.handleMouseButtonChange(
+        {.x = 50, .y = 12, .button = MouseButton::LEFT, .down = true, .modifiers = {.ctrl = true}}
+    );
+    window.windowDeactivated();
+    const bool lateRelease = GENERATE(false, true);
+    if (lateRelease) {
+        window.handleMouseButtonChange({.x = 50, .y = 12, .button = MouseButton::LEFT});
+    }
+    window.handleMouseButtonChange({.x = 50, .y = 12, .button = MouseButton::LEFT, .down = true});
+    window.handleMouseButtonChange({.x = 50, .y = 12, .button = MouseButton::LEFT});
+    CHECK(fixture.log == std::vector<std::string>{"first"});
+}
+
+TEST_CASE("A lost press ends a range drag even with another button held", "[backend][mouse]") {
+    auto window = std::make_shared<TestWindow>();
+    FakeSystemWindow sys(window);
+    auto &range = window->appContainer().add<Range<float>>(0.0f, 1.0f, 0.0f, nullptr).size(200, 40);
+    int ends = 0;
+    int menus = 0;
+    std::vector<MouseButton> releases;
+    window->contextMenuOnRelease(true);
+    range.onDragEnd([&] { ++ends; }).onContextMenuRequest([&] { ++menus; });
+    range.onMouseRelease([&](const MouseEvent &event) { releases.push_back(event.button); });
+    sys.layout();
+
+    window->handleMouseButtonChange({.x = 20, .y = 20, .button = MouseButton::LEFT, .down = true});
+    window->handleMouseMove({.x = 100, .y = 20}, false);
+    const float value = range.value();
+    REQUIRE(value > 0.0f);
+    window->handleMouseButtonChange({.x = 100, .y = 20, .button = MouseButton::RIGHT, .down = true});
+    window->windowDeactivated();
+    CHECK(ends == 1);
+    CHECK(releases == std::vector{MouseButton::LEFT, MouseButton::RIGHT});
+    CHECK_FALSE(range.pressed());
+    window->handleMouseMove({.x = 160, .y = 20}, false);
+    CHECK(range.value() == value);
+    window->handleMouseButtonChange({.x = 160, .y = 20, .button = MouseButton::RIGHT});
+    window->handleMouseButtonChange({.x = 160, .y = 20, .button = MouseButton::LEFT});
+    CHECK(ends == 1);
+    CHECK(menus == 0);
+    CHECK(releases.size() == 2);
+}
+
+TEST_CASE("A lost press can hide the window and remove the button in its release", "[backend][mouse]") {
+    auto window = std::make_shared<TestWindow>();
+    FakeSystemWindow sys(window);
+    auto &button = window->appContainer().add<Button>("Close").size(100, 40);
+    const auto weak = button.weak_from_this();
+    int releases = 0;
+    button.onMouseRelease([&] {
+        CHECK_FALSE(button.active());
+        ++releases;
+        window->setWindowVisible(false);
+        window->appContainer().removeAll();
+    });
+    sys.layout();
+    SECTION("mouse") {
+        window->handleMouseButtonChange({.x = 20, .y = 20, .button = MouseButton::LEFT, .down = true});
+    }
+    SECTION("finger") {
+        window->handleTouchPress(20, 20, 1s);
+        window->handleTouchMove(40, 20, 1s + 10ms);
+    }
+    REQUIRE(button.active());
+    window->windowDeactivated();
+    CHECK(releases == 1);
+    CHECK(weak.expired());
+    CHECK_FALSE(window->windowVisible());
 }
 
 TEST_CASE("Density: a new window starts with the pointer density", "[backend][touch][theme]") {

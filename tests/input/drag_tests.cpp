@@ -477,6 +477,13 @@ TEST_CASE("escape cancels a drag", "[drag]") {
 
     SECTION("the window losing the focus") {
         drag.window->windowDeactivated();
+        CHECK_FALSE(drag.item0->pressed());
+    }
+
+    SECTION("the window being hidden") {
+        drag.window->setWindowVisible(false);
+        CHECK_FALSE(drag.item0->pressed());
+        drag.window->setWindowVisible(true);
     }
 
     CHECK_FALSE(drag.window->dragAndDrop().active());
