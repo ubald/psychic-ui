@@ -1411,6 +1411,93 @@ TEST_CASE("The Menu key and Shift+F10 open the focused div's context menu at its
     CHECK(fixture.menu() != nullptr);
 }
 
+TEST_CASE("Keyboard context menu requests stay in the popup that traps the focus", "[popup][menu][context][keyboard]") {
+    const Key key = GENERATE(Key::MENU, Key::F10);
+    const Mod mod{.shift = key == Key::F10};
+    INFO((key == Key::MENU ? "Menu" : "Shift+F10"));
+    Popups fixture{};
+    int    appKeys = 0;
+    fixture.window->contextMenu({Menu::item("Window", [] {})});
+    fixture.window->onKeyPress([&] { ++appKeys; });
+
+    SECTION("a dialog still gets the keys when nothing in it has a context menu") {
+        auto &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+        int   dialogKeys = 0;
+        dialog.onKeyPress([&] { ++dialogKeys; });
+        fixture.layout();
+        REQUIRE(dialog.hasFocus());
+
+        fixture.key(key, mod);
+        CHECK(fixture.top<Menu>() == nullptr);
+        CHECK(dialogKeys == 1);
+    }
+
+    SECTION("the overlay doesn't get the request either") {
+        fixture.window->overlay().contextMenu({Menu::item("Overlay", [] {})});
+        fixture.window->overlay().open<Dialog>("Dialog");
+        fixture.layout();
+        fixture.key(key, mod);
+        CHECK(fixture.top<Menu>() == nullptr);
+    }
+
+    SECTION("a menu") {
+        auto &menu = fixture.window->openMenu({Menu::item("More", {Menu::item("One", [] {})})}, fixture.first);
+        fixture.layout();
+        const bool hover = GENERATE(false, true);
+        CAPTURE(hover);
+        if (hover) {
+            fixture.hover(*menu.rows()[0]);
+            REQUIRE(menu.submenu() != nullptr);
+        }
+        REQUIRE(fixture.window->focusedDiv() == &menu);
+        const auto top = fixture.top<Menu>()->shared_from_this();
+
+        fixture.key(key, mod);
+        CHECK(fixture.top<Menu>() == top.get());
+    }
+    CHECK(appKeys == 0);
+}
+
+TEST_CASE("Keyboard context menus include the dialog itself and prefer its contents", "[popup][menu][context][keyboard]") {
+    Popups fixture{};
+    auto  &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+    auto  &button = dialog.action("Save");
+    dialog.contextMenu({Menu::item("Dialog", [] {})});
+    fixture.layout();
+    REQUIRE(fixture.window->focusedDiv() == &button);
+
+    fixture.key(Key::MENU);
+    REQUIRE(fixture.top<Menu>() != nullptr);
+    CHECK(fixture.top<Menu>()->rows().at(0)->menuItem()->label == "Dialog");
+    fixture.key(Key::ESCAPE);
+    REQUIRE(fixture.window->focusedDiv() == &button);
+
+    button.contextMenu({Menu::item("Button", [] {})});
+    fixture.key(Key::F10, {.shift = true});
+    REQUIRE(fixture.top<Menu>() != nullptr);
+    CHECK(fixture.top<Menu>()->rows().at(0)->menuItem()->label == "Button");
+}
+
+TEST_CASE("The window's keyboard context menu needs focus but can open from a non-trapping popup", "[popup][menu][context][keyboard]") {
+    Popups fixture{};
+    int    appKeys = 0;
+    fixture.window->contextMenu({Menu::item("Window", [] {})});
+    fixture.window->onKeyPress([&] { ++appKeys; });
+    REQUIRE(fixture.window->focusedDiv() == nullptr);
+    fixture.key(Key::MENU);
+    CHECK(fixture.top<Menu>() == nullptr);
+    CHECK(appKeys == 1);
+
+    auto &popup  = fixture.window->overlay().open<Popup>();
+    auto &button = popup.add<Button>("Open");
+    fixture.layout();
+    fixture.window->requestFocus(&button);
+    REQUIRE(fixture.window->focusedDiv() == &button);
+    fixture.key(Key::MENU);
+    CHECK(fixture.top<Menu>() != nullptr);
+    CHECK(appKeys == 1);
+}
+
 TEST_CASE("A touch long press opens the context menu instead of the tooltip", "[popup][menu][context][touch]") {
     ContextMenus fixture{};
     fixture.area.tooltip("Tip");

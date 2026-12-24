@@ -1104,7 +1104,8 @@ lives in `namespace psychic_ui`.
   left press with Control and no other modifier, which the window turns into the right button for the press and its
   release (no click; GLFW gets it too); a touch long press always on the press (it is held), and from the Menu key or
   Shift+F10 on the focused div, at its center, before the keys reach `keyPressed`; the deepest div with a subscriber on
-  the hit or focus path gets it, once. `Button` and `SidebarItem` clicked by Enter or Space emit `clicked` at their
+  the hit or focus path gets it, once. Keyboard requests need focus and go only as far as the popup that traps it,
+  including the popup itself. `Button` and `SidebarItem` clicked by Enter or Space emit `clicked` at their
   center (`Div::mouseEventAtCenter()`). The virtual dispatch methods the window and backends call use the same verb,
   `handle` + the connector's verb, and take the event in the parent's coordinates: `handleClick`, `handleMousePress`,
   `handleMouseButtonChange`, `handleMouseMove`, `handleContextMenuRequest`, `handleKeyPress`, `handleType`, ... A press
