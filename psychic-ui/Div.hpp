@@ -1013,8 +1013,9 @@ namespace psychic_ui {
         /**
          * Release, without a click, what is still pressed in a div disabled or hidden since: its drag ends
          * @param event In the parent's content coordinates
+         * @param ancestorShut Whether a div around this one is disabled, hidden or undisplayed
          */
-        void releaseInert(const MouseEvent &event);
+        virtual void releaseInert(const MouseEvent &event, bool ancestorShut = false);
 
         /**
          * Invalidate the style of the first and last children, whose :first-child/:last-child state
@@ -1218,6 +1219,7 @@ namespace psychic_ui {
         void finishExit();
 
         friend class Window;
+        friend class Overlay;
 
         /**
          * Start, retarget or drop transitions for a new computed style, and put their current values in it
@@ -1412,8 +1414,9 @@ namespace psychic_ui {
          */
         bool _mouseChildren{true};
 
-        bool _mouseOver{false};
-        bool _mouseDown{false};
+        bool     _mouseOver{false};
+        bool     _mouseDown{false};
+        unsigned _mouseDownButtons{0}; // MouseButton bits pressed on this div
 
 
 

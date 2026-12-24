@@ -169,6 +169,7 @@ namespace psychic_ui {
 
         void childAdded(Div &child) override;
         void childRemoved(Div &child) override;
+        void releaseInert(const MouseEvent &event, bool ancestorShut = false) override;
 
         /**
          * Put an open popup on top without taking it out (it keeps its style and transitions)

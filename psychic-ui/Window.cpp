@@ -922,9 +922,7 @@ namespace psychic_ui {
         windowEvent.buttons    = _buttons;
         if (_buttons != 0) {
             // A drag in a container disabled or hidden since its press ends here
-            MouseEvent release = windowEvent;
-            release.button     = _lastPressButton;
-            releaseInert(release);
+            releaseInert(windowEvent);
         }
         auto res = Div::handleMouseMove(windowEvent, handled);
         if (_inputMode == InputMode::Touch) {
