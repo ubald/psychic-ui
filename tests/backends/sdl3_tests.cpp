@@ -842,6 +842,58 @@ TEST_CASE("SDL3: the text input area's caret is in window units, from the area's
     CHECK(area.x + cursor == 24);
 }
 
+TEST_CASE("UB-126: SDL gets the focused caret after a scale change or resize without an edit", "[backend][sdl3][scale]") {
+    SDL3Fixture sdl;
+    auto &input = sdl.window->appContainer().alignItems(Align::End).add<TextInput>("Hello").width(200);
+    sdl.layout();
+    sdl.window->requestFocus(&input);
+    input.selection(3, 3);
+    sdl.layout();
+
+    SDL_Rect before{};
+    int      cursor = 0;
+    REQUIRE(SDL_GetTextInputArea(sdl.sdlWindow, &before, &cursor));
+    REQUIRE(cursor > 0);
+    REQUIRE(before.x > 400);
+
+    int scale = 2;
+    int shift = 0;
+    sdl.adapter->scale = WindowScale::fromDisplay(1.0f, 2.0f);
+    SECTION("the logical size stays the same") {
+        REQUIRE(SDL_SetWindowSize(sdl.sdlWindow, 1600, 1200));
+        sdl.adapter->handleEvent(sdl.event(SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED));
+    }
+    SECTION("the new scale arrives with a resize, also at the same logical size") {
+        auto resize = sdl.event(SDL_EVENT_WINDOW_RESIZED);
+        resize.window.data1 = 1600;
+        resize.window.data2 = 1200;
+        sdl.adapter->handleEvent(resize);
+    }
+    SECTION("the logical width halves and the field moves with the right edge") {
+        sdl.adapter->handleEvent(sdl.event(SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED));
+        shift = 400;
+    }
+    SECTION("only the window size changes") {
+        scale = 1;
+        shift = 200;
+        sdl.adapter->scale = WindowScale::fromDisplay(1.0f, 1.0f);
+        auto resize = sdl.event(SDL_EVENT_WINDOW_RESIZED);
+        resize.window.data1 = 600;
+        resize.window.data2 = 600;
+        sdl.adapter->handleEvent(resize);
+    }
+    sdl.layout();
+    REQUIRE(sdl.window->windowWidth() == 800 - shift);
+    SDL_Rect after{};
+    int      offset = 0;
+    REQUIRE(SDL_GetTextInputArea(sdl.sdlWindow, &after, &offset));
+    CHECK(after.x == scale * (before.x - shift));
+    CHECK(after.y == scale * before.y);
+    CHECK(after.w == scale * before.w);
+    CHECK(after.h == scale * before.h);
+    CHECK(offset == scale * cursor);
+}
+
 TEST_CASE("SDL3: on macOS and Wayland, the scale is the density's and window units are logical", "[backend][sdl3][scale]") {
     SDL3Fixture sdl;
     sdl.adapter->scale = WindowScale::fromDisplay(2.0f, 2.0f);

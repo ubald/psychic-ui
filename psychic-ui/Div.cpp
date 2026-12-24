@@ -2098,6 +2098,7 @@ namespace psychic_ui {
             _scrollX = scrollX;
             _scrollY = scrollY;
             if (Window *w = window()) {
+                w->_textInputAreaDirty = true;
                 w->requestFrame(); // Only painting changes: no style or layout tells the window
             }
             scrolled.emit(_scrollX, _scrollY);

@@ -142,6 +142,10 @@ namespace psychic_ui {
          */
         void revealCaret();
 
+        // Also after layout, scrolling or a change of display scale, without revealing the caret again.
+        friend class Window;
+        void updateTextInputArea();
+
         /**
          * Start or stop the window's text input when that changed: it is on while the field has the focus, can be typed
          * into and is in a window. The only place that does; call it after any of these changes (a field leaving its
