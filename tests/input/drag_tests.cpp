@@ -475,6 +475,10 @@ TEST_CASE("escape cancels a drag", "[drag]") {
         CHECK(drag.window->handleKeyPress(Key::ESCAPE, Mod{}));
     }
 
+    SECTION("escape with a modifier, no shortcut of the app's while a drag has the input") {
+        CHECK(drag.window->handleKeyPress(Key::ESCAPE, Mod{.ctrl = true}));
+    }
+
     SECTION("the window losing the focus") {
         drag.window->windowDeactivated();
     }
