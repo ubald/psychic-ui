@@ -40,6 +40,11 @@ namespace psychic_ui {
      * layouts never wrap: their text overflows the width instead, or ends in an ellipsis that fits
      * (`TextOverflow::Ellipsis`), and line returns lay out as spaces.
      *
+     * A line that ends the text or before a line return is aligned with its trailing spaces, as far as they fit, so
+     * the text makes room for what is typed (SkParagraph leaves them out of the width it aligns by). Those that don't
+     * fit, and those where a line wraps, hang past the edge, as CSS's `pre-wrap` has it: the caret among them and
+     * their selection stop at it, except on a line aligned to its start, left as SkParagraph lays it out.
+     *
      * Colors are given when painting, so a color change (a transition) never builds or lays out the
      * paragraph again.
      */
@@ -125,6 +130,16 @@ namespace psychic_ui {
         std::unique_ptr<skia::textlayout::Paragraph> _paragraph{nullptr};
         std::vector<skia::textlayout::LineMetrics>  _lines{};
 
+        /**
+         * What a line's trailing spaces do to its place
+         */
+        struct LinePlace {
+            float shift{0.0f};  // How far right of where SkParagraph puts it
+            bool  hangs{false}; // Some are past the edge, where the caret and the selection stop
+        };
+
+        std::vector<LinePlace> _places{}; // One per line of _lines
+
         [[nodiscard]] std::unique_ptr<skia::textlayout::Paragraph> build() const;
 
         /**
@@ -137,6 +152,21 @@ namespace psychic_ui {
          * The paragraph laid out at the box width, with its line metrics
          */
         skia::textlayout::Paragraph *laidOut();
+
+        /**
+         * Find each line's place from its trailing spaces, once its metrics are known
+         */
+        void placeLines(skia::textlayout::Paragraph &paragraph);
+
+        /**
+         * The line at that height, the nearest above or below them all
+         */
+        [[nodiscard]] size_t lineNumberAt(float y) const;
+
+        /**
+         * Paint the paragraph in a color, each line in its place
+         */
+        void paintLines(skia::textlayout::Paragraph &paragraph, SkCanvas *canvas, float x, float y, SkColor color) const;
 
         void changed();
 

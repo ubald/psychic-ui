@@ -1189,6 +1189,10 @@ lives in `namespace psychic_ui`.
   geometry). `TextLayout` wraps SkParagraph (shaping, bidi, font fallback, wrapping, alignment) and answers the
   geometry: `caretRect(index)` (a zero-width rectangle a line high; on an empty line, where the alignment puts the first
   character; paragraphs are left to right whatever `textDirection`, which only Yoga gets) and `indexAt(x, y)`;
+  a line that ends the text or before a line return is aligned with its trailing spaces as far as they fit, moved from
+  where SkParagraph, which leaves them out, puts it (`placeLines`, for the carets, hits, glyphs and selection alike), so
+  the text makes room for a space typed; those that don't fit, and those where a line wraps, hang past the edge, the
+  caret and the selection stopping at it, except on a line aligned to its start, left as SkParagraph has it;
   indices are UTF-16, and it keeps the text once, as the `std::u16string` its paragraph is built from. Colors aren't
   part of the layout:
   `paint(canvas, x, y, color)` paints through a `ParagraphPainter` that gives every glyph run that color, so a color
