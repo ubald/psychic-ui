@@ -57,8 +57,8 @@ namespace psychic_ui {
             }
             updateFocused(next);
             // The keyboard is in use: the ring shows even after a click focused the group
-            if (window() && !window()->focusVisible()) {
-                window()->requestFocus(this, true);
+            if (window()) {
+                window()->focusVisible(true);
             }
             return true;
         };
