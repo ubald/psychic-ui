@@ -281,6 +281,11 @@ namespace psychic_ui {
 
         /**
          * Open a menu made by hand (closing the open one), std::invalid_argument for no menu
+         *
+         * Each menuOpened is followed by one menuClosed for that menu, whatever their handlers do. A handler that
+         * opens this menu again as it closes to be reopened has opened it: it isn't closed again. One that closes it
+         * while it takes the focus, before menuOpened, leaves it closed and neither is emitted; the menu returned may
+         * so be closed already (`isOpen()`).
          */
         Menu &openMenu(const std::shared_ptr<Menu> &menu);
 
@@ -799,6 +804,12 @@ namespace psychic_ui {
         // endregion
 
         // region Popups
+
+        /**
+         * Open a menu only the overlay keeps: when a handler closes it as it opens, the reference returned stays valid
+         * until the next frame
+         */
+        Menu &openOwnMenu(const std::shared_ptr<Menu> &menu);
 
         /**
          * The menu closed: emit menuClosed, once for each time it was opened

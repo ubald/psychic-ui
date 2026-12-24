@@ -642,8 +642,10 @@ lives in `namespace psychic_ui`.
   at the window's edge, and are not modal so that the mouse still reaches their menu; one brought back while it leaves
   has no row highlighted, as a new one (its first enabled row from the keyboard); hovering opens them without moving
   the focus. `Window::openMenu(items, x, y)` (at a point), `openMenu(items, anchor, side, align)` (beside a div, 6 px
-  away) and `openMenu(shared_ptr<Menu>)` close the open menu first, emit `menuOpened`, and `menuClosed` when it closes;
-  `closeMenu()` closes it. `Div::contextMenu(items)` gives a div a context menu: it subscribes to its
+  away) and `openMenu(shared_ptr<Menu>)` close the open menu first, emit `menuOpened`, and `menuClosed` when it closes,
+  one for each `menuOpened` whatever the handlers do: a menu its own handler opened again as it closed to be reopened
+  isn't closed again, and one closed while it takes the focus emits neither (the menu returned may be closed already:
+  `isOpen()`); `closeMenu()` closes it. `Div::contextMenu(items)` gives a div a context menu: it subscribes to its
   `contextMenuRequested` (the deepest div with one on the hit or focus path takes the request, opening nothing if
   disabled or inert) and calls
   `Window::openContextMenu(items, x, y, fromKeyboard)`, which opens it at the point with the `context` class; from the

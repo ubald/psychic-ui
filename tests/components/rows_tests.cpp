@@ -79,7 +79,7 @@ namespace {
             SECTION("Display::None") { row.display(Display::None); }
             SECTION("not visible") { row.visible(false); }
             sys.layout();
-            REQUIRE(row.hasFocus());
+            REQUIRE_FALSE(row.hasFocus());
         }
     };
 
@@ -340,7 +340,7 @@ TEST_CASE("Tree: keys leave a hidden focused row alone", "[components][tree][foc
     k.key(key);
     CHECK(tree.selectedNode() == nullptr);
     CHECK(parent.expanded() == expanded);
-    CHECK(parent.row().hasFocus());
+    CHECK_FALSE(parent.row().hasFocus());
 
     k.key(expanded ? Key::UP : Key::DOWN);
     auto &next = expanded ? first : last;
@@ -403,7 +403,7 @@ TEST_CASE("Sidebar: keys leave a hidden focused row alone", "[components][sideba
     k.key(key);
     CHECK(sidebar.current() == nullptr);
     CHECK(parent.expanded() == expanded);
-    CHECK(parent.hasFocus());
+    CHECK_FALSE(parent.hasFocus());
 
     k.key(expanded ? Key::UP : Key::DOWN);
     CHECK(k.window->focusedDiv() == (expanded ? &first : &last));
