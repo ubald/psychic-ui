@@ -182,8 +182,8 @@ posted tasks with `runPosted()` themselves (`tests/backends/post_tests.cpp`); a 
 `updateAnimations` starts at its time (`tests/animation/animation_tests.cpp`). The shared `TestWindow`
 (`tests/backends/fake_system_window.hpp`) reduces motion, so tests that don't care about motion see end values after a
 style pass; tests of motion turn it back off. It also asks for context menus on the right button's press on every
-platform (`contextMenuOnRelease(false)`, which Windows defaults to true); tests of the release turn it on. Destroyed, it puts the
-shared style manager back to the pointer density, which constructing a window doesn't.
+platform (`contextMenuOnRelease(false)`, which Windows defaults to true); tests of the release turn it on. Destroyed, it
+puts the shared style manager back to the pointer density, which constructing a window doesn't.
 
 ```sh
 ctest --preset debug                                       # all tests, through CTest
