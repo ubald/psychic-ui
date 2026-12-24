@@ -562,6 +562,24 @@ namespace psychic_ui {
         return dispatch(event, [](Div &div, const MouseEvent &popupEvent) { return div.handleMousePress(popupEvent); });
     }
 
+    void Overlay::releaseInert(const MouseEvent &event, const bool ancestorShut) {
+        const auto       keepAlive = weak_from_this().lock(); // A handler may close popups
+        const MouseEvent local     = localMouseEvent(event);
+        const bool       shut      = ancestorShut || !_enabled || !_visible || _computedStyle.display() == Display::None;
+        const auto       popups    = _popups; // A handler may close popups
+        for (const auto &popup: std::views::reverse(popups)) {
+            if (popup->parent() != this) {
+                continue; // Closed by an earlier handler
+            }
+            popup->releaseInert(local, shut);
+            for (auto &weak: std::vector(popup->_passThrough)) {
+                if (auto div = weak.lock(); div && div->parent() && div->window() == window()) {
+                    div->releaseInert(inParentOf(*div, event), div->inert());
+                }
+            }
+        }
+    }
+
     MouseEventStatus Overlay::handleClick(const MouseEvent &event) {
         return dispatch(event, [](Div &div, const MouseEvent &popupEvent) { return div.handleClick(popupEvent); });
     }

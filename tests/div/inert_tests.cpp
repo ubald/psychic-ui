@@ -2,12 +2,17 @@
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <psychic-ui/DragPayload.hpp>
 #include <psychic-ui/Overlay.hpp>
 #include <psychic-ui/components/Button.hpp>
+#include <psychic-ui/components/Dialog.hpp>
 #include <psychic-ui/components/Menu.hpp>
 #include <psychic-ui/components/Range.hpp>
+#include <psychic-ui/components/Splitter.hpp>
+#include <psychic-ui/components/SplitterDivider.hpp>
+#include <psychic-ui/components/Switch.hpp>
 #include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/psychic-ui.hpp>
 #include <psychic-ui/style/Values.hpp>
@@ -427,6 +432,269 @@ TEST_CASE("a container disabled or hidden mid-drag ends the drag of a range in i
         p.release(20, 120);
         CHECK(range.value() == value);
         CHECK(ended == 1);
+    }
+}
+
+TEST_CASE("a container or dialog disabled or hidden mid-drag ends the drag of a range in an overlay", "[div][inert][mouse][popup]") {
+    const auto center = [](const Div &div, float &x, float &y) {
+        int gx = 0;
+        int gy = 0;
+        div.localToGlobal(gx, gy);
+        x = static_cast<float>(gx) + static_cast<float>(div.getWidth()) * 0.5f;
+        y = static_cast<float>(gy) + static_cast<float>(div.getHeight()) * 0.5f;
+    };
+
+    for (const auto shut: {disable, hide, undisplay}) {
+        SECTION("panel inside dialog") {
+            Shut p;
+            auto &dialog = p.window->overlay().open<Dialog>("Settings");
+            auto &panel  = dialog.body().add<Div>().size(220, 60);
+            auto &range  = panel.add<Range<float>>(0.0f, 1.0f, 0.0f, nullptr).size(200, 40);
+            int   ended  = 0;
+            range.onDragEnd([&] { ++ended; });
+            p.sys.layout();
+
+            float cx = 0;
+            float cy = 0;
+            center(range, cx, cy);
+            p.press(cx - 40.0f, cy);
+            p.move(cx, cy);
+            const float value = range.value();
+            REQUIRE(value > 0.0f);
+
+            shut(panel);
+            p.sys.layout();
+            p.move(cx + 60.0f, cy);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+            CHECK_FALSE(range.pressed());
+            p.move(cx - 80.0f, cy);
+            p.release(cx - 80.0f, cy);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+        }
+
+        SECTION("dialog itself") {
+            Shut p;
+            auto &dialog = p.window->overlay().open<Dialog>("Settings");
+            auto &range  = dialog.body().add<Range<float>>(0.0f, 1.0f, 0.0f, nullptr).size(200, 40);
+            int   ended  = 0;
+            range.onDragEnd([&] { ++ended; });
+            p.sys.layout();
+
+            float cx = 0;
+            float cy = 0;
+            center(range, cx, cy);
+            p.press(cx - 40.0f, cy);
+            p.move(cx, cy);
+            const float value = range.value();
+            REQUIRE(value > 0.0f);
+
+            shut(dialog);
+            p.sys.layout();
+            p.move(cx + 60.0f, cy);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+            CHECK_FALSE(range.pressed());
+            p.move(cx - 80.0f, cy);
+            p.release(cx - 80.0f, cy);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+        }
+
+        SECTION("pass-through control under a modal menu") {
+            Shut p;
+            auto &range = p.group.add<Range<float>>(0.0f, 1.0f, 0.0f, nullptr);
+            int   ended = 0;
+            Shut::place(range, 10, 100, 200, 40);
+            range.onDragEnd([&] { ++ended; });
+            Menu &menu = p.window->openMenu({Menu::item("One", [] {})}, 500, 400);
+            menu.passThrough(range);
+            p.sys.layout();
+
+            p.press(60, 120);
+            p.move(100, 120);
+            const float value = range.value();
+            REQUIRE(value > 0.0f);
+
+            shut(p.panel);
+            p.sys.layout();
+            p.move(150, 120);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+            CHECK_FALSE(range.pressed());
+            p.move(20, 120);
+            p.release(20, 120);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+        }
+
+        SECTION("pass-through panel under a modal menu") {
+            Shut p;
+            auto &range = p.group.add<Range<float>>(0.0f, 1.0f, 0.0f, nullptr);
+            int   ended = 0;
+            Shut::place(range, 10, 100, 200, 40);
+            range.onDragEnd([&] { ++ended; });
+            Menu &menu = p.window->openMenu({Menu::item("One", [] {})}, 500, 400);
+            menu.passThrough(p.panel);
+            p.sys.layout();
+
+            p.press(60, 120);
+            p.move(100, 120);
+            const float value = range.value();
+            REQUIRE(value > 0.0f);
+
+            shut(p.panel);
+            p.sys.layout();
+            p.move(150, 120);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+            CHECK_FALSE(range.pressed());
+            p.move(20, 120);
+            p.release(20, 120);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+        }
+    }
+}
+
+TEST_CASE("a container disabled or hidden while another button is also pressed ends a left drag", "[div][inert][mouse]") {
+    for (const auto shut: {disable, hide, undisplay}) {
+        SECTION("range with right button pressed on the range") {
+            Shut p;
+            auto &range = p.group.add<Range<float>>(0.0f, 1.0f, 0.0f, nullptr);
+            int   ended = 0;
+            Shut::place(range, 10, 100, 200, 40);
+            range.onDragEnd([&] { ++ended; });
+            p.sys.layout();
+
+            p.press(60, 120, MouseButton::LEFT);
+            p.move(100, 120);
+            const float value = range.value();
+            REQUIRE(value > 0.0f);
+
+            p.press(100, 120, MouseButton::RIGHT);
+            shut(p.panel);
+            p.sys.layout();
+            p.move(150, 120);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+            CHECK_FALSE(range.pressed());
+            p.move(20, 120);
+            p.release(20, 120, MouseButton::RIGHT);
+            p.release(20, 120, MouseButton::LEFT);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+        }
+
+        SECTION("range with right button pressed outside the panel") {
+            Shut p;
+            auto &range = p.group.add<Range<float>>(0.0f, 1.0f, 0.0f, nullptr);
+            int   ended = 0;
+            Shut::place(range, 10, 100, 200, 40);
+            range.onDragEnd([&] { ++ended; });
+            p.sys.layout();
+
+            p.press(60, 120, MouseButton::LEFT);
+            p.move(100, 120);
+            const float value = range.value();
+            REQUIRE(value > 0.0f);
+
+            p.press(600, 400, MouseButton::RIGHT);
+            shut(p.panel);
+            p.sys.layout();
+            p.move(150, 120);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+            CHECK_FALSE(range.pressed());
+            p.move(20, 120);
+            p.release(20, 120, MouseButton::RIGHT);
+            p.release(20, 120, MouseButton::LEFT);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+        }
+
+        SECTION("switch") {
+            Shut p;
+            auto &sw = p.group.add<Switch>("Power");
+            Shut::place(sw, 10, 100, 120, 40);
+            p.sys.layout();
+
+            p.press(30, 120, MouseButton::LEFT);
+            p.move(40, 120);
+            REQUIRE(sw.dragging());
+
+            p.press(40, 120, MouseButton::RIGHT);
+            shut(p.panel);
+            p.sys.layout();
+            p.move(100, 120);
+            CHECK_FALSE(sw.dragging());
+            const float thumb = sw.thumbPosition();
+            p.move(10, 120);
+            CHECK(sw.thumbPosition() == thumb);
+            p.release(10, 120, MouseButton::RIGHT);
+            p.release(10, 120, MouseButton::LEFT);
+        }
+
+        SECTION("splitter") {
+            Shut p;
+            auto &splitter = p.group.add<Splitter>().position(150.0f);
+            Shut::place(splitter, 10, 100, 360, 100);
+            p.sys.layout();
+
+            int gx = 0;
+            int gy = 0;
+            splitter.divider().localToGlobal(gx, gy);
+            const float dx = static_cast<float>(gx) + static_cast<float>(splitter.divider().getWidth()) * 0.5f;
+            const float dy = static_cast<float>(gy) + static_cast<float>(splitter.divider().getHeight()) * 0.5f;
+
+            p.press(dx, dy, MouseButton::LEFT);
+            p.move(dx + 30.0f, dy);
+            const float pos = splitter.position();
+            REQUIRE(pos > 150.0f);
+
+            p.press(dx + 30.0f, dy, MouseButton::RIGHT);
+            shut(p.panel);
+            p.sys.layout();
+            p.move(dx + 80.0f, dy);
+            CHECK(splitter.position() == pos);
+            p.move(dx - 40.0f, dy);
+            CHECK(splitter.position() == pos);
+            p.release(dx - 40.0f, dy, MouseButton::RIGHT);
+            p.release(dx - 40.0f, dy, MouseButton::LEFT);
+        }
+    }
+}
+
+TEST_CASE("releaseInert emits only the buttons pressed on each inert div", "[div][inert][mouse]") {
+    SECTION("right pressed on inert div while left is held outside") {
+        Shut                     p;
+        std::vector<MouseButton> released{};
+        p.button.onMouseRelease([&](const MouseEvent &event) { released.push_back(event.button); });
+
+        p.press(50, 30, MouseButton::RIGHT);
+        p.press(600, 400, MouseButton::LEFT);
+        p.panel.enabled(false);
+        p.sys.layout();
+        p.move(60, 30);
+
+        CHECK(released == std::vector{MouseButton::RIGHT});
+        CHECK_FALSE(p.button.getMouseDown());
+    }
+
+    SECTION("both left and right pressed on inert div") {
+        Shut                     p;
+        std::vector<MouseButton> released{};
+        p.button.onMouseRelease([&](const MouseEvent &event) { released.push_back(event.button); });
+
+        p.press(50, 30, MouseButton::LEFT);
+        p.press(50, 30, MouseButton::RIGHT);
+        p.panel.enabled(false);
+        p.sys.layout();
+        p.move(60, 30);
+
+        CHECK(released == std::vector{MouseButton::LEFT, MouseButton::RIGHT});
+        CHECK_FALSE(p.button.getMouseDown());
     }
 }
 

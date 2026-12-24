@@ -1599,6 +1599,9 @@ namespace psychic_ui {
     }
 
     void Div::setMouseDown(bool down) {
+        if (!down) {
+            _mouseDownButtons = 0;
+        }
         if (down != _mouseDown) {
             _mouseDown = down;
             invalidateStyle();
@@ -1702,6 +1705,7 @@ namespace psychic_ui {
         // we take from what is around it
         if (!inert()) {
             setMouseDown(true);
+            _mouseDownButtons |= static_cast<unsigned>(event.button);
         }
 
         const MouseEvent local = localMouseEvent(event);
@@ -1794,18 +1798,55 @@ namespace psychic_ui {
         return ret == MouseEventStatus::Out ? MouseEventStatus::Over : ret;
     }
 
-    void Div::releaseInert(const MouseEvent &event) {
+    void Div::releaseInert(const MouseEvent &event, const bool ancestorShut) {
+        if (!_mouseDown) {
+            return;
+        }
         const auto       keepAlive = weak_from_this().lock(); // A handler may remove this div from its parent
         const MouseEvent local     = localMouseEvent(event);
-        const bool       shut      = !_enabled || !_visible || _computedStyle.display() == Display::None;
-        for (auto &child: childrenTopmostFirst()) {
-            if (child->_parent != this || !child->_mouseDown) {
-                continue;
+        if (!ancestorShut) {
+            const bool shut = !_enabled || !_visible || _computedStyle.display() == Display::None;
+            for (auto &child: childrenTopmostFirst()) {
+                if (child->_parent != this) {
+                    continue; // Removed by an earlier handler
+                }
+                child->releaseInert(local, shut);
             }
-            if (shut) {
-                child->handleMouseRelease(local);
-            } else {
-                child->releaseInert(local);
+            return;
+        }
+
+        const unsigned buttons = _mouseDownButtons;
+        const bool     isOver  = _visible && boundsContains(event.x, event.y);
+        setMouseDown(false);
+
+        for (auto &child: childrenTopmostFirst()) {
+            if (child->_parent != this) {
+                continue; // Removed by an earlier handler
+            }
+            child->releaseInert(local, true);
+        }
+
+        if (!_mouseEnabled) {
+            return;
+        }
+
+        const auto emit = [&](const MouseButton button) {
+            MouseEvent release = local;
+            release.button     = button;
+            release.down       = false;
+            if (!isOver) {
+                mouseReleasedOutside.emit(release);
+            }
+            mouseReleased.emit(release);
+        };
+
+        if (buttons == 0) {
+            emit(event.button);
+            return;
+        }
+        for (const MouseButton button: {MouseButton::LEFT, MouseButton::MIDDLE, MouseButton::RIGHT}) {
+            if ((buttons & static_cast<unsigned>(button)) != 0) {
+                emit(button);
             }
         }
     }
