@@ -373,17 +373,21 @@ lives in `namespace psychic_ui`.
   Requests nest up to `Window::maxFocusRequests` (64): two divs that send the focus to each other stop there, the next
   requests ignored, but for those along the current path (a removed div's). What a handler removes, or disables, before
   the focus gets there stops the path at its parent; what it hides, the next frame settles (see **Focus**). A div removed
-  while the focus is leaving it for elsewhere is told, and doesn't redirect it (`Window::releaseFocus`), nor does a
-  popup that closes then (`Window::focusGoesTo`).
-- **Focus**: a press focuses the deepest div under it (`Window::requestFocus`), the whole path from the root to it;
+  while the focus is leaving it for elsewhere is told, and doesn't redirect it (`FocusManager::releaseFocus`), nor does
+  a popup that closes then (`FocusManager::focusGoesTo`).
+- **Focus**: the window owns a `FocusManager`, which holds the focus's state (the path, whether it shows, where Tab goes
+  on, the requests under way) and its rules, all in its class comment, and alone writes it; `Window::requestFocus`,
+  `focusNext`, `focusedDiv`, `focusVisible` and `focusables` forward to it. Dispatching the keys along its path stays the
+  window's, which popup traps the focus the overlay's, text input the fields'. A press focuses the deepest
+  div under it (`Window::requestFocus`), the whole path from the root to it;
   `:focus` matches a focused div that is `focusEnabled`. A disabled or hidden div doesn't take the focus: when the
   deepest `focusEnabled` div on the path is one, the path stops at its parent (a press on a disabled field focuses what
   is around it; a popup closing doesn't give the focus back to a trigger disabled or hidden meanwhile). What is inside a
   disabled or hidden container takes no input either, whatever its own state (`Div::inert()`: a div around it is
   disabled, hidden or `display: none`; `:disabled` and how it looks stay its own): the focus path stops at the
   container's parent, and a container disabled or hidden while something in it has the focus loses it at the next frame
-  or key (`Window::settleFocus`; so does a focused div hidden itself, while one only disabled itself keeps it); nothing
-  in it is pressed, clicked, dragged,
+  or key (`FocusManager::settleFocus`; so does a focused div hidden itself, while one only disabled itself keeps it);
+  nothing in it is pressed, clicked, dragged,
   dropped on, zoomed or asked for a context menu, though it still keeps the presses and clicks it would take from what
   is around the container (even one that ignores the mouse itself, `mouseEnabled(false)`); what
   was pressed in it is released, without a click, on the next move or release, which ends its drag. A disabled container

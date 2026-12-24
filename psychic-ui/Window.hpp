@@ -20,6 +20,7 @@
 #include "Div.hpp"
 #include "DragAndDrop.hpp"
 #include "DragAndDropManager.hpp"
+#include "FocusManager.hpp"
 #include "Overlay.hpp"
 #include "style/StyleManager.hpp"
 #include "style/Style.hpp"
@@ -586,46 +587,40 @@ namespace psychic_ui {
         /**
          * The deepest div of the focus path, or nullptr
          */
-        Div *focusedDiv() const { return _focusPath.empty() ? nullptr : _focusPath.back(); }
+        Div *focusedDiv() const { return _focus.focusedDiv(); }
 
         /**
          * The divs under `div` (it included) that Tab stops at, in document order: focusEnabled, enabled, visible
          * and displayed, their ancestors up to `div` too
          */
-        static void focusables(Div *div, std::vector<Div *> &list);
+        static void focusables(Div *div, std::vector<Div *> &list) { FocusManager::focusables(div, list); }
 
         /**
          * Focus a div (and the path to it), or nothing. `visible` is whether the focus should show (`:focus-visible`):
-         * true when it moved with the keyboard, false for a press.
+         * true when it moved with the keyboard, false for a press. A disabled or hidden div leaves it to its parent.
          *
-         * The divs that lose the focus emit `blurred`, then those of the new path `focused`, each outermost first. Their
-         * handlers may ask for the focus too: it moves at once, before `requestFocus` returns to them, and the move
-         * they were called for stops there. What it hadn't focused yet emits nothing, what it had emits `blurred` if
-         * it isn't on the new path, and what keeps the focus isn't told again. Asking for the div being focused
-         * already only changes `visible`. The last request wins, up to `maxFocusRequests` inside one another. (Other
-         * handlers of the event being emitted still run, after the events of the move that one of them asked for.)
-         *
-         * They may also remove or disable what is being focused: the path stops at the parent of what they did it to.
+         * The divs that lose the focus emit `blurred`, then those of the new path `focused`. Their handlers may ask for
+         * the focus too, and the last request wins. `FocusManager` has all the rules.
          */
-        void requestFocus(Div *component, bool visible = false);
+        void requestFocus(Div *component, bool visible = false) { _focus.requestFocus(component, visible); }
 
         /**
          * How many focus requests may run inside one another, each from a focus or blur handler of the one before: two
          * divs that send the focus to each other would never stop. The next ones are ignored, so the focus stays on
          * the div focused last.
          */
-        static constexpr int maxFocusRequests = 64;
+        static constexpr int maxFocusRequests = FocusManager::maxFocusRequests;
 
         /**
          * Whether the focus moved with the keyboard, so that the focused div shows a focus ring (`:focus-visible`)
          */
-        bool focusVisible() const { return _focusVisible; }
+        bool focusVisible() const { return _focus.focusVisible(); }
 
         /**
          * Show the focus or not where it is (`:focus-visible`), without moving it: unlike `requestFocus` on what
          * already has it, nothing is focused again (no `focused`, no text input started)
          */
-        void focusVisible(bool visible);
+        void focusVisible(bool visible) { _focus.focusVisible(visible); }
 
         /**
          * Move the focus to the next div that takes it (focusEnabled, enabled, visible), in document order,
@@ -634,7 +629,7 @@ namespace psychic_ui {
          * is open (a menu, a dialog), only among its divs.
          * @return Whether a div took the focus
          */
-        bool focusNext(bool backwards = false);
+        bool focusNext(bool backwards = false) { return _focus.focusNext(backwards); }
 
         // endregion
 
@@ -944,8 +939,6 @@ namespace psychic_ui {
          */
         void updateDensity();
 
-        bool _focusVisible{false};
-
         ColorScheme          _colorScheme{ColorScheme::Unknown};
         bool                 _followSystemTheme{true};
         std::optional<Theme> _lightTheme{}; // The pair followSystemTheme was given, else the skin set's
@@ -1101,44 +1094,12 @@ namespace psychic_ui {
 
         // region Focus
 
-        /**
-         * The path the focus is moving to, while its events are emitted; null once a handler moved it elsewhere
-         */
-        const std::vector<Div *> *_focusTarget{nullptr};
-        int                       _focusMoves{0}; // The requests running inside one another
-
-        /**
-         * Tell these divs, those that have the focus and aren't on the path it is moving to, that they lost it
-         * @return Whether the move goes on: false once a handler asked for another
-         */
-        bool blurLeaving(const std::vector<Div *> &leaving);
-
-        /**
-         * Whether a div is on the path of the focus, or on the one it is moving to
-         */
-        bool focusGoesTo(const Div &div) const;
-
-        /**
-         * A div leaves its parent, maybe with the focus: it goes to the parent, or on to where it is moving
-         */
-        void releaseFocus(Div &removed);
-
-        std::vector<Div *> _focusPath{};
+        // After `_drags`, so that it ends first
+        FocusManager _focus{*this};
 
         // A scroll or a display scale change can move the caret without a layout.
         bool                              _textInputAreaDirty{false};
         std::optional<std::array<int, 5>> _sentTextInputArea{};
-
-        /**
-         * Take the focus from a div hidden since, or out of a container disabled or hidden since. A div only
-         * disabled itself keeps it.
-         */
-        void settleFocus();
-
-        /**
-         * The disabled or hidden div the focus path stopped at the parent of, if it did: Tab goes on from its place
-         */
-        std::weak_ptr<Div> _focusLost{};
 
         /**
          * A div that moves the window, while `when` answers true if it is set

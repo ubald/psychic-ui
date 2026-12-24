@@ -1,4 +1,5 @@
 #include <cstddef>
+#include <memory>
 #include <ranges>
 #include <vector>
 #include "Div.hpp"
@@ -54,5 +55,14 @@ namespace psychic_ui {
                && (div.mouseButtonChanged.hasSubscriptions() || div.mousePressed.hasSubscriptions()
                    || div.mouseReleased.hasSubscriptions() || div.clicked.hasSubscriptions()
                    || div.contextMenuRequested.hasSubscriptions() || static_cast<bool>(div.dragSource()));
+    }
+
+    std::vector<std::shared_ptr<Div>> keepAlive(const std::vector<Div *> &divs) {
+        std::vector<std::shared_ptr<Div>> held{};
+        held.reserve(divs.size());
+        for (Div *div: divs) {
+            held.push_back(div->weak_from_this().lock());
+        }
+        return held;
     }
 }
