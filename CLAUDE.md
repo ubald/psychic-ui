@@ -587,9 +587,9 @@ lives in `namespace psychic_ui`.
   path (`hitPath`, used by hit slop, touch panning and tooltips) follows the same rule, and `isDragArea` is false under
   a modal popup or on a popup. Dismissal: before a press is dispatched, `Window::handleMouseButtonChange` calls
   `Overlay::pressOutside`, which closes, topmost first, the popups the press is outside of (outside their `surface()`, a
-  dialog's panel) that `dismissOnOutsidePress` (the default), stopping at one it is inside of, a pass-through div, or a
-  modal popup that stays; when that closed a modal popup, the press and its release go no further, except a right press
-  that only closed popups that `passesContextPress` (menus): it goes on, so that a right press elsewhere while a context
+  dialog's panel) that `dismissOnOutsidePress` (the default), stopping at one it is inside of, a pass-through div, or the
+  first modal popup, even if it closes. Closing a modal popup consumes the press and its release unless it is a right
+  press and the popup `passesContextPress` (menus). That press goes on, so that a right press elsewhere while a context
   menu is open opens the context menu there (or the new target's), as macOS and Windows do. Escape closes the topmost
   popup that `dismissOnEscape` before the focus path sees the key (`Overlay::dismissTop`), unless a div on the focus
   path has a use for it (`Div::takesEscape()`: a `SearchField` clears editable text, a `NumberStepper` whose typed text

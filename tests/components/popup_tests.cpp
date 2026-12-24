@@ -2100,6 +2100,79 @@ TEST_CASE("A menu over a dialog closes first", "[popup][dialog][menu]") {
     CHECK(fixture.top<Dialog>() == &dialog);
 }
 
+TEST_CASE("Successive backdrop presses close the menu and then the dialog", "[popup][dialog][menu][dismiss]") {
+    Popups fixture{};
+    auto &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+
+    SECTION("a menu with a submenu") {
+        auto &trigger = dialog.action("Menu", nullptr, "secondary", false);
+        fixture.layout();
+        auto &menu = fixture.window->openMenu({Menu::item("More", {Menu::item("One", []() {})})}, trigger);
+        fixture.layout();
+        fixture.hover(*menu.rows()[0]);
+        REQUIRE(fixture.popupCount() == 3);
+    }
+
+    SECTION("a select's list") {
+        auto &select = dialog.body().add<Select>(std::vector<std::string>{"One", "Two"});
+        fixture.layout();
+        fixture.click(select);
+        REQUIRE(select.isOpen());
+    }
+
+    int changes = 0;
+    dialog.onMouseButtonChange([&]() { ++changes; });
+    fixture.first.onMouseButtonChange([&]() { ++changes; });
+    const auto [x, y] = Popups::center(fixture.first); // On the backdrop, clear of the panel and menu
+    fixture.press(x, y);
+    CHECK(fixture.top<Menu>() == nullptr);
+    REQUIRE(fixture.top<Dialog>() != nullptr);
+    fixture.release(x, y);
+    CHECK(fixture.popupCount() == 1);
+    CHECK(changes == 0); // Neither press nor release reached the dialog
+
+    fixture.clickAt(x, y);
+    CHECK(fixture.popupCount() == 0);
+    CHECK(changes == 0); // Neither reached the button under the dialog
+    fixture.clickAt(x, y);
+    CHECK(changes == 2);
+    CHECK(fixture.firstClicks == 1);
+}
+
+TEST_CASE("A dialog that stays on a backdrop press protects the popup under it", "[popup][dialog][dismiss]") {
+    Popups fixture{};
+    fixture.window->overlay().open<Dialog>("Under");
+    auto &dialog = fixture.window->overlay().open<Dialog>("Over").dismissible(false);
+    int changes = 0;
+    dialog.onMouseButtonChange([&]() { ++changes; });
+    fixture.layout();
+
+    fixture.clickAt(5, 5);
+    CHECK(fixture.popupCount() == 2);
+    CHECK(changes == 2); // The dialog itself still gets the press and release
+}
+
+TEST_CASE("A right press on the backdrop can open the dialog's context menu", "[popup][dialog][menu][context]") {
+    Popups fixture{};
+    auto &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+    dialog.contextMenu({Menu::item("Backdrop", []() {})});
+    fixture.layout();
+    fixture.window->openMenu({Menu::item("One", []() {})}, dialog.panel());
+    fixture.layout();
+
+    SECTION("on press") { fixture.window->contextMenuOnRelease(false); }
+    SECTION("on release") { fixture.window->contextMenuOnRelease(true); }
+
+    fixture.press(5, 5, MouseButton::RIGHT);
+    REQUIRE(fixture.top<Dialog>() != nullptr);
+    CHECK(fixture.popupCount() == (fixture.window->contextMenuOnRelease() ? 1 : 2));
+    fixture.release(5, 5, MouseButton::RIGHT);
+    REQUIRE(fixture.top<Menu>() != nullptr);
+    REQUIRE(fixture.top<Menu>()->rows().size() == 1);
+    CHECK(fixture.top<Menu>()->rows()[0]->menuItem()->label == "Backdrop");
+    CHECK(fixture.popupCount() == 2);
+}
+
 TEST_CASE("A press on a dialog under an open menu only closes the menu", "[popup][dialog][menu][dismiss]") {
     Popups fixture{};
     int   deleted = 0;
@@ -2713,14 +2786,10 @@ TEST_CASE("A dialog opened from another gives the ring back to it, then to what 
             REQUIRE(fixture.popupCount() == 2);
             CHECK(Rings::ring(*fixture.top<Dialog>()->initialFocus())); // The keyboard opened it too
             fixture.dismiss(closed);
-            if (closed == With::Mouse) {
-                CHECK(fixture.popupCount() == 0); // The press is outside both
-            } else {
-                REQUIRE(fixture.popupCount() == 1);
-                CHECK(fixture.window->focusedDiv() == &outer->panel());
-                CHECK_FALSE(Rings::ring(outer->panel()));
-                fixture.dismiss(closed);
-            }
+            REQUIRE(fixture.popupCount() == 1);
+            CHECK(fixture.window->focusedDiv() == &outer->panel());
+            CHECK_FALSE(Rings::ring(outer->panel()));
+            fixture.dismiss(closed);
             fixture.checkRing(closed == With::Keyboard);
         }
 
