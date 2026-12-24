@@ -1,4 +1,3 @@
-#include <cstddef>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -11,6 +10,19 @@
 #include <psychic-ui/Popup.hpp>
 
 namespace psychic_ui {
+
+    namespace {
+        // Some items make no child, so a trigger's position in the bar isn't its index in the data.
+        struct MenuTrigger final : Button {
+            explicit MenuTrigger(std::shared_ptr<SubMenuItem> sub) :
+                Button(sub->label),
+                item(std::move(sub)) {
+                toggle(true);
+            }
+
+            const std::shared_ptr<SubMenuItem> item;
+        };
+    }
 
     MenuBar::MenuBar(const std::vector<std::shared_ptr<MenuItem>> &items) :
         DataContainer<std::shared_ptr<MenuItem>>(
@@ -30,22 +42,21 @@ namespace psychic_ui {
 
         auto sub = std::dynamic_pointer_cast<SubMenuItem>(item);
         if (sub) {
-            auto menuItem = std::make_shared<Button>(sub->label);
-            menuItem->toggle(true);
+            auto menuItem = std::make_shared<MenuTrigger>(std::move(sub));
             // The button owns these slots: a raw pointer to it, as a shared_ptr would keep it alive forever
             menuItem->onClick(
-                [this, sub, button = menuItem.get()]() {
-                    if (sub.get() == currentMenuItem) {
+                [this, button = menuItem.get()]() {
+                    if (button->item.get() == currentMenuItem) {
                         window()->closeMenu();
                     } else {
-                        openMenu(button, sub.get());
+                        openMenu(button, button->item.get());
                     }
                 }
             );
             menuItem->onMouseEnter(
-                [this, sub, button = menuItem.get()]() {
+                [this, button = menuItem.get()]() {
                     if (_menuOpen) {
-                        openMenu(button, sub.get());
+                        openMenu(button, button->item.get());
                     }
                 }
             );
@@ -87,19 +98,17 @@ namespace psychic_ui {
 
     void MenuBar::openNeighbor(const int step) {
         // The triggers that open menus, in order
-        std::vector<std::pair<Button *, SubMenuItem *>> triggers{};
-        for (std::size_t i = 0; i < _children.size() && i < _data.size(); ++i) {
-            auto button = std::dynamic_pointer_cast<Button>(_children[i]);
-            auto sub    = std::dynamic_pointer_cast<SubMenuItem>(_data[i]);
-            if (button && sub) {
-                triggers.emplace_back(button.get(), sub.get());
+        std::vector<MenuTrigger *> triggers{};
+        for (const auto &child: _children) {
+            if (auto *trigger = dynamic_cast<MenuTrigger *>(child.get())) {
+                triggers.push_back(trigger);
             }
         }
         const auto count = static_cast<int>(triggers.size());
         for (int i = 0; i < count; ++i) {
-            if (triggers[i].second == currentMenuItem) {
-                const auto &[button, sub] = triggers[(i + step + count) % count];
-                openMenu(button, sub);
+            if (triggers[i]->item.get() == currentMenuItem) {
+                auto *button = triggers[(i + step + count) % count];
+                openMenu(button, button->item.get());
                 return;
             }
         }

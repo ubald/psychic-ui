@@ -821,6 +821,108 @@ namespace {
     }
 
     using Labels = std::vector<std::string>;
+
+    void checkBarMenu(const Popups &fixture, const MenuBar &bar, const std::size_t index) {
+        const auto &trigger = triggerAt(bar, index);
+        const auto *menu    = fixture.top<Menu>();
+        CAPTURE(trigger.label());
+        REQUIRE(menu);
+        REQUIRE(menu->rows().size() == 1);
+        CHECK(menu->rows()[0]->menuItem()->label == "In " + trigger.label());
+        CHECK(menu->anchorDiv() == &trigger);
+        CHECK(menu->side() == Side::Bottom);
+        CHECK(fixture.popupCount() == 1);
+        for (std::size_t i = 0; i < bar.children().size(); ++i) {
+            CHECK(triggerAt(bar, i).selected() == (i == index));
+        }
+    }
+}
+
+TEST_CASE("Menu bar arrows follow the triggers even when some items make no button", "[popup][menu][keyboard][data]") {
+    Popups fixture{};
+    auto   items = barItems({"File", "Edit", "View"});
+    SECTION("a separator between menus") { items.insert(items.begin() + 1, Menu::separator()); }
+    SECTION("a leading separator") { items.insert(items.begin(), Menu::separator()); }
+    SECTION("a trailing separator") { items.push_back(Menu::separator()); }
+    SECTION("consecutive separators") { items.insert(items.begin() + 1, {Menu::separator(), Menu::separator()}); }
+    SECTION("a group label, a check and a radio item") {
+        items.insert(items.begin() + 1, {
+            Menu::group("Options"), Menu::check("Show", true), Menu::radio(std::make_shared<MenuRadioGroup>(), "One", "1")
+        });
+    }
+
+    auto &bar = fixture.window->appContainer().add<MenuBar>(items);
+    fixture.layout();
+    REQUIRE(labels(bar) == Labels{"File", "Edit", "View"});
+    fixture.click(triggerAt(bar, 0));
+    checkBarMenu(fixture, bar, 0);
+    for (const auto index: {1u, 2u, 0u}) { // Right wraps from View to File
+        fixture.key(Key::RIGHT);
+        checkBarMenu(fixture, bar, index);
+    }
+    for (const auto index: {2u, 1u, 0u}) { // Left wraps from File to View
+        fixture.key(Key::LEFT);
+        checkBarMenu(fixture, bar, index);
+    }
+}
+
+TEST_CASE("Menu bar arrows skip buttons that don't open menus", "[popup][menu][keyboard][data]") {
+    Popups fixture{};
+    int    calls = 0;
+    auto   items = barItems({"File", "Edit"});
+    auto   &bar  = fixture.window->appContainer().add<MenuBar>(items);
+    fixture.layout();
+
+    SECTION("a command between menus") {
+        items.insert(items.begin() + 1, Menu::item("Reload", [&]() { ++calls; }));
+        bar.data(items);
+    }
+    SECTION("a button the app inserted through Div") {
+        static_cast<Div &>(bar).add(1, std::make_shared<Button>("Extra", [&]() { ++calls; }));
+    }
+    fixture.layout();
+    fixture.click(triggerAt(bar, 0));
+    fixture.key(Key::RIGHT);
+    checkBarMenu(fixture, bar, 2);
+    fixture.key(Key::LEFT);
+    checkBarMenu(fixture, bar, 0);
+    CHECK(calls == 0);
+}
+
+TEST_CASE("Menu bar arrows leave a lone menu open", "[popup][menu][keyboard][data]") {
+    Popups fixture{};
+    auto   items = barItems({"File"});
+    items.push_back(Menu::separator());
+    items.push_back(Menu::item("Reload", []() {}));
+    auto &bar = fixture.window->appContainer().add<MenuBar>(items);
+    fixture.layout();
+    fixture.click(triggerAt(bar, 0));
+    REQUIRE(fixture.top<Menu>());
+    const auto menu = fixture.top<Menu>()->shared_from_this();
+    for (const auto key: {Key::LEFT, Key::RIGHT}) {
+        fixture.key(key);
+        CHECK(fixture.top<Menu>() == menu.get());
+        checkBarMenu(fixture, bar, 0);
+    }
+}
+
+TEST_CASE("Menu bar arrows use the displayed triggers until replacement data is laid out", "[popup][menu][keyboard][data]") {
+    Popups fixture{};
+    auto   &bar = fixture.window->appContainer().add<MenuBar>(barItems({"File", "Edit"}));
+    fixture.layout();
+    fixture.click(triggerAt(bar, 0));
+
+    auto items = barItems({"View", "Help"});
+    items.insert(items.begin() + 1, Menu::separator());
+    bar.data(items);
+    fixture.window->handleKeyPress(Key::RIGHT, Mod{}); // Before the style pass rebuilds the bar
+    checkBarMenu(fixture, bar, 1);
+    fixture.layout();
+    CHECK(fixture.popupCount() == 0);
+    REQUIRE(labels(bar) == Labels{"View", "Help"});
+    fixture.click(triggerAt(bar, 0));
+    fixture.key(Key::RIGHT);
+    checkBarMenu(fixture, bar, 1);
 }
 
 TEST_CASE("A menu bar has its triggers for the frame that shows its data", "[menu][data][frames]") {
