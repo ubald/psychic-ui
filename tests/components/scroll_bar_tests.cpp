@@ -227,3 +227,31 @@ TEST_CASE("a scroll bar whose skin is replaced while its thumb is dragged", "[co
     }
     t.window->handleMouseButtonChange({.x = 205, .y = 120, .button = MouseButton::LEFT, .down = false});
 }
+
+// UB-129
+TEST_CASE("the scroll bar goes from the scroller's origin to its content's end", "[components][scrollbar]") {
+    const auto     direction = GENERATE(ScrollDirection::Vertical, ScrollDirection::Horizontal);
+    const bool     vertical  = direction == ScrollDirection::Vertical;
+    const Scrolled t{direction};
+    t.content.position(Position::Absolute).left(0).top(0);
+    t.attach();
+    t.settle();
+    const auto scrolled = [&] { return vertical ? t.viewport.scrollY() : t.viewport.scrollX(); };
+    const auto end      = [&] { vertical ? t.bar.scrollPercentY(1.0f) : t.bar.scrollPercentX(1.0f); };
+    end();
+    REQUIRE(scrolled() == -800);
+
+    // 300 px of the content go before the origin: scrolled too far then, it comes back to the end
+    t.content.left(-300).top(-300);
+    t.settle();
+    CHECK(scrolled() == -500);
+    CHECK(t.thumbPosition() == Catch::Approx(1.0f).margin(0.01f));
+    end();
+    CHECK(scrolled() == -500);
+
+    // As much of it in view as fits: nothing to scroll
+    t.content.left(-800).top(-800);
+    t.settle();
+    CHECK(scrolled() == 0);
+    CHECK_FALSE(t.bar.enabled());
+}

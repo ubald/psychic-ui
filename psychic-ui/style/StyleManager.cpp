@@ -92,9 +92,7 @@ namespace psychic_ui {
 
     StyleManager &StyleManager::skinSet(std::unique_ptr<SkinSet> skinSet, const ColorScheme scheme) {
         installSkinSet(std::move(skinSet));
-        if (!_skinSets.empty()) {
-            _theme = _skinSets.back()->theme(scheme);
-        }
+        _theme = _skinSets.back()->theme(scheme);
         reloadRules();
         return *this;
     }
@@ -107,6 +105,9 @@ namespace psychic_ui {
     }
 
     void StyleManager::installSkinSet(std::unique_ptr<SkinSet> skinSet) {
+        if (!skinSet) {
+            throw std::invalid_argument("StyleManager: setting no skin set");
+        }
         // The chain, from the last fallback to the set itself: a set's skins and rules go over its fallback's
         _skinSets.clear();
         while (skinSet) {

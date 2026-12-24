@@ -203,9 +203,9 @@ namespace psychic_ui {
         }
 
         // The focus leaves it now, while it is still there to fade out: back to what had it before, or to the
-        // overlay, as a press there would
+        // overlay, as a press there would. Not when it is leaving for elsewhere already (from a blur handler)
         Window *w = window();
-        if (w && popup.hasFocus()) {
+        if (w && w->focusGoesTo(popup)) {
             auto       before = popup._focusBefore.lock();
             const auto inside = [&popup](const Div *div) {
                 for (; div; div = div->parent()) {
@@ -345,31 +345,34 @@ namespace psychic_ui {
     }
 
     bool Overlay::pressOutside(const int x, const int y, const bool contextPress) {
-        bool closedModal = false;
         const auto popups = _popups;
         for (const auto &popup: std::views::reverse(popups)) {
             if (popup->_parent != this || popup->exiting()) {
                 continue; // Closed with its owner, or leaving
             }
-            // What this popup takes or lets through was still covered by a modal one that this press closed
             if (popup->visible() && popup->mouseEnabled() && surfaceContains(*popup, x, y)) {
-                return closedModal;
+                return false;
             }
             if (onPassThrough(popup->_passThrough, x, y)) {
-                return closedModal;
+                return false;
             }
             if (popup->_dismissOnOutsidePress) {
-                closedModal = closedModal || (popup->_modal && !(contextPress && popup->_passesContextPress));
+                const bool modal = popup->_modal;
+                const bool passContext = contextPress && popup->_passesContextPress;
                 if (Window *w = window(); w && w->focusVisible()) {
                     // As any press does, but this one may go no further: what gets the focus back shows no ring
-                    w->requestFocus(w->focusedDiv(), false);
+                    w->focusVisible(false);
                 }
                 popup->close();
+                if (modal) {
+                    // A right press can still request a context menu, but can't dismiss another popup underneath.
+                    return !passContext;
+                }
             } else if (popup->_modal) {
-                return closedModal;
+                return false;
             }
         }
-        return closedModal;
+        return false;
     }
 
     bool Overlay::dismissTop() {
@@ -562,6 +565,24 @@ namespace psychic_ui {
         return dispatch(event, [](Div &div, const MouseEvent &popupEvent) { return div.handleMousePress(popupEvent); });
     }
 
+    void Overlay::releaseInert(const MouseEvent &event, const bool ancestorShut) {
+        const auto       keepAlive = weak_from_this().lock(); // A handler may close popups
+        const MouseEvent local     = localMouseEvent(event);
+        const bool       shut      = ancestorShut || !_enabled || !_visible || _computedStyle.display() == Display::None;
+        const auto       popups    = _popups; // A handler may close popups
+        for (const auto &popup: std::views::reverse(popups)) {
+            if (popup->parent() != this) {
+                continue; // Closed by an earlier handler
+            }
+            popup->releaseInert(local, shut);
+            for (auto &weak: std::vector(popup->_passThrough)) {
+                if (auto div = weak.lock(); div && div->parent() && div->window() == window()) {
+                    div->releaseInert(inParentOf(*div, event), div->inert());
+                }
+            }
+        }
+    }
+
     MouseEventStatus Overlay::handleClick(const MouseEvent &event) {
         return dispatch(event, [](Div &div, const MouseEvent &popupEvent) { return div.handleClick(popupEvent); });
     }
@@ -575,7 +596,9 @@ namespace psychic_ui {
     }
 
     MouseEventStatus Overlay::handleContextMenuRequest(const MouseEvent &event) {
-        return dispatch(event, [](Div &div, const MouseEvent &popupEvent) { return div.handleContextMenuRequest(popupEvent); });
+        const auto result = dispatch(event, [](Div &div, const MouseEvent &popupEvent) { return div.handleContextMenuRequest(popupEvent); });
+        // Over lets the window answer. A modal popup blocks it even on a submenu or a pass-through div.
+        return result == MouseEventStatus::Over && modal() ? MouseEventStatus::Handled : result;
     }
 
     MouseEventStatus Overlay::handleZoom(const ZoomEvent &event) {

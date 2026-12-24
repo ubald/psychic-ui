@@ -150,6 +150,47 @@ TEST_CASE("List: hiding the Tab stop gives it to a row that shows", "[components
     }
 }
 
+TEST_CASE("List: Tab follows inline changes before the next style pass", "[components][list][focus]") {
+    const bool shift      = GENERATE(false, true);
+    const bool show       = GENERATE(true, false);
+    const bool useDisplay = GENERATE(true, false);
+    CAPTURE(shift, show, useDisplay);
+    Keyboard k;
+    auto     &list   = k.window->appContainer().add<List>();
+    auto     &group  = list.add<Div>();
+    auto     &first  = group.add<ListRow>("One");
+    auto     &second = list.row("Two");
+    auto     &after  = k.window->appContainer().add<Button>("After");
+
+    auto setShown = [&](Div &target, bool shown) {
+        if (useDisplay) {
+            target.display(shown ? Display::Flex : Display::None);
+        } else {
+            target.visible(shown);
+        }
+    };
+    auto checkTab = [&](Div &target) {
+        setShown(target, !show);
+        k.sys.layout();
+        if (show && &target != &list) {
+            REQUIRE(k.tabFromBefore() == &second); // The second row holds the Tab stop until the first shows
+        }
+        k.window->requestFocus(shift ? &after : &k.before, true);
+        setShown(target, show);
+        k.window->handleKeyPress(Key::TAB, Mod{.shift = shift});
+        if (!show && &target == &list) {
+            CHECK(k.window->focusedDiv() == (shift ? &k.before : &after));
+        } else {
+            CHECK(k.window->focusedDiv() == (show ? &first : &second));
+            CHECK(first.focusEnabled() == show);
+            CHECK(second.focusEnabled() == !show);
+        }
+    };
+    SECTION("the first row") { checkTab(first); }
+    SECTION("the first row's container") { checkTab(group); }
+    SECTION("the whole list") { checkTab(list); }
+}
+
 TEST_CASE("List: rows in a container that isn't displayed are skipped", "[components][list][focus]") {
     Keyboard k;
     auto     &list   = k.window->appContainer().add<List>();
@@ -168,6 +209,25 @@ TEST_CASE("List: rows in a container that isn't displayed are skipped", "[compon
     CHECK(list.selection() == &fourth);
     k.key(Key::HOME);
     CHECK(list.selection() == &second);
+}
+
+TEST_CASE("UB-125: Tab uses the hidden row's place when the list's Tab stop moves", "[components][list][focus]") {
+    for (bool shift: {false, true}) {
+        CAPTURE(shift);
+        Keyboard k;
+        auto &list   = k.window->appContainer().add<List>();
+        Div  &first  = list.row("One");
+        auto &second = list.row("Two");
+        auto &after  = k.window->appContainer().add<Button>("After");
+        list.select(&second);
+        k.sys.layout();
+        REQUIRE(k.tabFromBefore() == &second);
+        second.display(Display::None);
+        k.sys.layout();
+        REQUIRE(k.window->handleKeyPress(Key::TAB, Mod{.shift = shift}));
+        CHECK(k.window->focusedDiv() == (shift ? &first : &after));
+        CHECK(list.selection() == &second);
+    }
 }
 
 TEST_CASE("Tree: the keyboard skips nodes that aren't displayed", "[components][tree][focus]") {

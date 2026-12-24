@@ -26,7 +26,7 @@ namespace psychic_ui {
 
         /**
          * Paint the avatar behind its initials. The default fills its border box with the background color and
-         * strokes its border inside, in the border color, from the computed style.
+         * paints each side of its border from the computed style.
          */
         virtual void drawChrome(SkCanvas *canvas, const paint::Box &box, SkinState state);
     };

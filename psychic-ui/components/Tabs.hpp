@@ -102,6 +102,9 @@ namespace psychic_ui {
 
     template<class T>
     void Tabs<T>::updateData(const typename DataContainer<T>::ContainerData &data) {
+        if (data == this->_data) {
+            return; // The container keeps the tabs it has, or is about to build: they are still ours to select
+        }
         _selected = nullptr;
         _buttons.clear();
         DataContainer<T>::updateData(data);
