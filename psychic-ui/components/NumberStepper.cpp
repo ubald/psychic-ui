@@ -204,6 +204,9 @@ namespace psychic_ui {
                 stepBy(-steps);
                 return true;
             case Key::ENTER:
+                if (text() == valueString()) {
+                    return false; // Nothing typed to set
+                }
                 commit();
                 return true;
             case Key::ESCAPE:

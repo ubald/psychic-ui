@@ -87,6 +87,17 @@ namespace psychic_ui {
         bool active() const override;
 
         /**
+         * Whether it is an action that destroys, by its skin variant: "danger"
+         */
+        bool danger() const;
+
+        /**
+         * Click it without the mouse, as Space and Enter do: `clicked`, at its center. A disabled one isn't.
+         * @return Whether it was clicked
+         */
+        bool click();
+
+        /**
          * The selection changed, with the new state
          */
         Signal<bool> changed{};

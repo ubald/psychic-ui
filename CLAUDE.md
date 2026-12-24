@@ -357,13 +357,15 @@ lives in `namespace psychic_ui`.
   (`Window::focusNext`) move the focus through the divs that take it (focusEnabled, enabled, visible; the topmost
   popup's that traps the focus, a menu or a dialog, else the app's), in document order, wrapping around; focus moved by
   the keyboard sets `Window::focusVisible()`, which `:focus-visible` also requires (like CSS's: a ring for the keyboard,
-  none for a click). Buttons, check boxes, ranges and sidebar items take the focus: Space or Enter clicks a button,
-  Space toggles a check box, the arrows, Home and End move a range (ten steps with Shift). **Keys** bubble up the focus
-  path, as DOM events do: in `Window::handleKeyPress`, Escape first closes the topmost popup (unless a div on the path
-  `takesEscape()`, a search field with text), Tab moves the focus, and the Menu key or Shift+F10 asks for a context
-  menu; otherwise each div of the path, deepest first, gets `keyPressed` (`keyRepeated`, `keyReleased` and `typed` go
-  the same way) until a handler returns true, that it used the key (one returning nothing didn't), up to the window's
-  own handlers, which also get the keys while nothing has the focus: the app's shortcuts go there
+  none for a click). Buttons, check boxes, ranges and sidebar items take the focus: Space or Enter clicks a button (in a
+  dialog, Enter clicks its default button instead, see **Dialogs**), Space toggles a check box, the arrows, Home and End
+  move a range (ten steps with Shift). **Keys** bubble up the focus path, as DOM events do: in `Window::handleKeyPress`,
+  Escape first closes the topmost popup (unless a div on the path `takesEscape()`, a search field with text), Tab moves
+  the focus, and the Menu key or Shift+F10 asks for a context menu; then the divs around the focused one, outermost
+  first, may take the key before it does (`Div::captureKey`, a virtual, as the DOM's capture phase: a dialog takes Enter
+  from its buttons); otherwise each div of the path, deepest first, gets `keyPressed` (`keyRepeated`, `keyReleased` and
+  `typed` go the same way) until a handler returns true, that it used the key (one returning nothing didn't), up to the
+  window's own handlers, which also get the keys while nothing has the focus: the app's shortcuts go there
   (`window.onKeyPress([](Key key, Mod mod) { ...; return true; })`). A key doesn't leave an open popup that traps the
   focus (a menu, a dialog), topmost or not (a submenu opened by hovering leaves the focus in its menu;
   `Overlay::trapsFocus`). Components return true only for the keys they act on (a button Space and Enter, a list its
@@ -611,9 +613,18 @@ lives in `namespace psychic_ui`.
   `wide(true)` for the 560 px width; a press on the backdrop closes it unless `dismissible(false)`, Escape always; it
   focuses its panel when it opens, then, once laid out with what was added to it (`Popup::laidOut`, called once from
   `Overlay::place` after the first layout since it opened), its first field (a focusable div of the body that isn't a
-  `Button`), else its first button (the body's, then the footer's), else the panel keeps it, as Pivotal and Base UI do;
-  `initialFocus(div)` picks another; a button gets its ring when the focus was visible as it opened. It traps Tab and
-  gives the focus back.
+  `Button`), else its first button that isn't a `danger` one (the body's, then the footer's), else the panel keeps it,
+  as Pivotal and Base UI do; `initialFocus(div)` picks another; a button gets its ring when the focus was visible as it
+  opened. It traps Tab and gives the focus back. Enter (the keypad's too) clicks its `defaultButton()`, Space the
+  focused button: the last `primary` button of its footer, or the one `defaultButton(button)` names (held weakly;
+  `defaultButton(nullptr)` for none). It is none while disabled, hidden or out of the dialog, and Enter then clicks the
+  focused button, as outside dialogs. A `danger` button (`Button::danger()`) is never clicked by Enter in a dialog,
+  named or focused, nor focused by itself as the dialog opens: Space on it, or the mouse. All of it is the dialog's:
+  `Button` and the other controls know nothing of dialogs. It takes Enter before its focused `Button` sees it
+  (`Dialog::captureKey`, not while under another popup that traps the focus) and clicks the default one
+  (`Button::click`); from anything else Enter bubbles up to it, so a control that uses it keeps it (a `TextArea`, a
+  `Select`, a `SearchField`, a `Tree`, a sort header, a `Switch`, a `NumberStepper` with something typed) by returning
+  true. The keypad's Enter reaching the dialog is sent again as Enter, for the controls that only know that one.
 - **Toasts** (`components/Toast.hpp`): `Window::toast(ToastOptions)` adds a `Toast` (title, description, `ToastVariant`
   `Info`, `Success`, `Warning` or `Danger` as a class and the icon's tile, actions, a close button) to the window's
   `ToastStack` (`Window::toasts()`, a non-modal popup in the bottom right corner that Escape and outside presses leave
@@ -977,25 +988,25 @@ lives in `namespace psychic_ui`.
   `.increment` buttons (Divs with the `minus` and `plus` icons, `:disabled` at the bounds through
   `NumberStepperSkin::setBounds`, their hover and pressed looks from rules) around the `.value` view; a press on a
   button (the skin's `partAt(x, y)`, through `fieldPress`), Up/Down (Shift ×10) and the wheel while focused step it,
-  typed text is set on Enter or blur (unedited, it leaves the value as it is), Escape reverts (`fieldKey`); what is
-  typed or stepped is rounded to the decimals shown, within the bounds they can show, and a step they can't show moves
-  by one of their units; read-only, only code changes it (`value`, `sync`, the range; `stepBy` is the user's step,
-  refused as when disabled) and both buttons are `:disabled`; no press-and-hold repeat (no timer). `Range<T>`
-  (`components/Range.hpp`; `range`, `min`, `max`, `step`, `mode` linear or logarithmic): a left press or a finger sets
-  the value under it and drags it (`onDragStart`/`dragStarted` before the press's value, `onDragEnd`/`dragEnded` on the
-  release, a cancelled touch or the range's removal, once each per drag), the arrows (Shift ×10), Home and End step it
-  (an arrow by `step`, at least 1 for an integer; by a hundredth of the range for a floating point one whose `step` was
-  never set, and of the track for a logarithmic one), the wheel moves it; `format(fn)` (a
-  `std::function<std::string(T)>`, `nullptr` for the default: three decimals, an integer as is) makes `valueString()`,
-  which the skin's `.value` part shows (hiding it is a rule's business). Both `Range` and `NumberStepper` emit `changed`
-  when the value changes, from the user or `value(v)`; `sync(v)` sets it, clamped, without emitting, for a value that
-  mirrors a model changed elsewhere. `ColorSwatches` (`colors`, `selected()`, `value()` a `Color`; Pivotal's palette by
-  default, `palette::pivotalSwatches`): `.swatch` chips wrapping into a grid, the selected one ringed in the accent; a
-  press selects at once; one Tab stop with a focus of its own among the chips, apart from the selection
-  (`focusedSwatch()`, the `.focused` part): it starts on the selected chip, else the first, each time the group takes
-  the focus, the arrows, Home and End move it without selecting, Space or Enter selects its chip; while the focus is
-  visible it is ringed in a neutral grey (`textMuted`), in the accent when it is the selected one; the skin answers
-  `swatchAt` (the nearest chip).
+  typed text is set on Enter or blur (unedited, it leaves the value as it is, and Enter bubbles up), Escape reverts
+  (`fieldKey`); what is typed or stepped is rounded to the decimals shown, within the bounds they can show, and a step
+  they can't show moves by one of their units; read-only, only code changes it (`value`, `sync`, the range; `stepBy` is
+  the user's step, refused as when disabled) and both buttons are `:disabled`; no press-and-hold repeat (no timer).
+  `Range<T>` (`components/Range.hpp`; `range`, `min`, `max`, `step`, `mode` linear or logarithmic): a left press or a
+  finger sets the value under it and drags it (`onDragStart`/`dragStarted` before the press's value,
+  `onDragEnd`/`dragEnded` on the release, a cancelled touch or the range's removal, once each per drag), the arrows
+  (Shift ×10), Home and End step it (an arrow by `step`, at least 1 for an integer; by a hundredth of the range for a
+  floating point one whose `step` was never set, and of the track for a logarithmic one), the wheel moves it;
+  `format(fn)` (a `std::function<std::string(T)>`, `nullptr` for the default: three decimals, an integer as is) makes
+  `valueString()`, which the skin's `.value` part shows (hiding it is a rule's business). Both `Range` and
+  `NumberStepper` emit `changed` when the value changes, from the user or `value(v)`; `sync(v)` sets it, clamped,
+  without emitting, for a value that mirrors a model changed elsewhere. `ColorSwatches` (`colors`, `selected()`,
+  `value()` a `Color`; Pivotal's palette by default, `palette::pivotalSwatches`): `.swatch` chips wrapping into a grid,
+  the selected one ringed in the accent; a press selects at once; one Tab stop with a focus of its own among the chips,
+  apart from the selection (`focusedSwatch()`, the `.focused` part): it starts on the selected chip, else the first,
+  each time the group takes the focus, the arrows, Home and End move it without selecting, Space or Enter selects its
+  chip; while the focus is visible it is ringed in a neutral grey (`textMuted`), in the accent when it is the selected
+  one; the skin answers `swatchAt` (the nearest chip).
 - **Splitter** (`components/Splitter.hpp`, `SplitterDivider.hpp`; its base skin `skins/base/SplitterDividerSkinBase`):
   two panes, `first()` and `second()` (Divs with the `pane` class and `first` or `second`, the content goes in them),
   side by side or stacked by the `orientation` style (horizontal by default, as a range's), and a `SplitterDivider`

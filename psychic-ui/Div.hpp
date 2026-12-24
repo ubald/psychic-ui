@@ -463,6 +463,14 @@ namespace psychic_ui {
         virtual bool takesEscape() const { return false; }
 
         /**
+         * A key pressed while the focus is on a div inside this one, before that div gets it (the DOM's capture phase),
+         * for a container with a say over what is in it: a dialog, whose default button Enter clicks. The divs around
+         * the focus are asked outermost first, then `keyPressed` bubbles up from the focus.
+         * @return Whether it used the key, which then goes no further. None by default.
+         */
+        virtual bool captureKey(Key /*key*/, Mod /*mod*/) { return false; }
+
+        /**
          * Used by the window, which manages the focus path
          */
         void setFocused(bool focused);

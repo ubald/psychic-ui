@@ -17,13 +17,10 @@ namespace psychic_ui {
 
         keyPressed.subscribe(
             [this](const Key key, const Mod modifiers) {
-                if (!_enabled || modifiers.shortcut() || (key != Key::SPACE && key != Key::ENTER && key != Key::KP_ENTER)) {
+                if (modifiers.shortcut() || (key != Key::SPACE && key != Key::ENTER && key != Key::KP_ENTER)) {
                     return false;
                 }
-                MouseEvent click = mouseEventAtCenter();
-                click.button     = MouseButton::LEFT;
-                clicked.emit(click);
-                return true;
+                return click();
             }
         );
 
@@ -55,6 +52,21 @@ namespace psychic_ui {
         if (onClickCallback) {
             clicked.subscribe(std::move(onClickCallback));
         }
+    }
+
+    bool Button::danger() const {
+        return style().skin() == "danger" || computedStyle().skin() == "danger";
+    }
+
+    bool Button::click() {
+        if (!_enabled) {
+            return false;
+        }
+        const auto keepAlive = weak_from_this().lock(); // What a click does may remove this button from its parent
+        MouseEvent event     = mouseEventAtCenter();
+        event.button         = MouseButton::LEFT;
+        clicked.emit(event);
+        return true;
     }
 
     const std::string &Button::label() const {

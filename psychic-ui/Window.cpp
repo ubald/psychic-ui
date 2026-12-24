@@ -1874,10 +1874,8 @@ namespace psychic_ui {
         return true;
     }
 
-    template<class... T>
-    bool Window::bubble(Signal<T...> Div::*signal, const T &...args) {
+    std::vector<Div *> Window::keyPath() {
         settleFocus();
-        // Decided before any handler runs (one may move the focus), each div kept alive meanwhile (one may remove it)
         std::vector<Div *> path{};
         for (Div *div: std::views::reverse(_focusPath)) {
             path.push_back(div);
@@ -1888,11 +1886,28 @@ namespace psychic_ui {
         if (path.empty()) {
             path.push_back(this);
         }
-        std::vector<std::shared_ptr<Div>> keepAlive{};
-        keepAlive.reserve(path.size());
-        for (Div *div: path) {
-            keepAlive.push_back(div->weak_from_this().lock());
+        return path;
+    }
+
+    namespace {
+        /**
+         * Owns these divs while handlers run: one may remove another
+         */
+        std::vector<std::shared_ptr<Div>> keepAlive(const std::vector<Div *> &divs) {
+            std::vector<std::shared_ptr<Div>> held{};
+            held.reserve(divs.size());
+            for (Div *div: divs) {
+                held.push_back(div->weak_from_this().lock());
+            }
+            return held;
         }
+    }
+
+    template<class... T>
+    bool Window::bubble(Signal<T...> Div::*signal, const T &...args) {
+        // Decided before any handler runs (one may move the focus), each div kept alive meanwhile (one may remove it)
+        const std::vector<Div *> path = keyPath();
+        const auto               held = keepAlive(path);
         return std::ranges::any_of(path, [&](Div *div) { return (div->*signal).emit(args...); });
     }
 
@@ -1920,6 +1935,14 @@ namespace psychic_ui {
         const bool noOtherMod = !mod.ctrl && !mod.alt && !mod.super;
         if (((key == Key::MENU && !mod.shift) || (key == Key::F10 && mod.shift)) && noOtherMod
             && requestContextMenuFromKeyboard()) {
+            return true;
+        }
+        // What is around the focused div may take the key before it does
+        const std::vector<Div *> path = keyPath();
+        const auto               held = keepAlive(path);
+        if (std::ranges::any_of(
+            path | std::views::drop(1) | std::views::reverse, [key, mod](Div *div) { return div->captureKey(key, mod); }
+        )) {
             return true;
         }
         return bubble(&Div::keyPressed, key, mod);

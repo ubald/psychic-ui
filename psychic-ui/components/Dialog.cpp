@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <functional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -7,6 +8,7 @@
 #include "psychic-ui/Window.hpp"
 #include "Dialog.hpp"
 #include "psychic-ui/Div.hpp"
+#include "psychic-ui/Overlay.hpp"
 #include "psychic-ui/Popup.hpp"
 #include "Button.hpp"
 #include "Icon.hpp"
@@ -73,6 +75,8 @@ namespace psychic_ui {
                .alignItems(Align::Center)
                .justify(Justify::End)
                .display(Display::None);
+
+        keyPressed.subscribe([this](const Key key, const Mod modifiers) { return handleEnter(key, modifiers); });
     }
 
     void Dialog::updateIcon(const std::string_view icon) {
@@ -104,6 +108,76 @@ namespace psychic_ui {
         return button;
     }
 
+    Button *Dialog::defaultButton() const {
+        Button *button = nullptr;
+        if (_defaultButton) {
+            button = dynamic_cast<Button *>(_defaultButton->lock().get());
+        } else {
+            for (const auto &child: std::views::reverse(_footer->children())) {
+                if (auto *action = dynamic_cast<Button *>(child.get()); action && action->style().skin() == "primary") {
+                    button = action;
+                    break;
+                }
+            }
+        }
+        if (!button || button->danger() || !button->enabled() || !button->visible() || button->computedStyle().display() == Display::None
+            || button->inert()) {
+            return nullptr;
+        }
+        const Div *around = button->parent();
+        while (around && around != this) {
+            around = around->parent();
+        }
+        return around ? button : nullptr;
+    }
+
+    bool Dialog::takesEnter(const Key key, const Mod modifiers) const {
+        const Window *w = window();
+        if (!w || !isOpen() || modifiers.shortcut() || (key != Key::ENTER && key != Key::KP_ENTER)) {
+            return false;
+        }
+        for (const Popup *popup: std::views::reverse(w->overlay().popups())) {
+            if (popup == this) {
+                return true;
+            }
+            if (popup->trapFocus()) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    bool Dialog::captureKey(const Key key, const Mod mod) {
+        if (!takesEnter(key, mod)) {
+            return false;
+        }
+        const Button *focused = nullptr;
+        for (const Div *div = window()->focusedDiv(); div && div != this && !focused; div = div->parent()) {
+            focused = dynamic_cast<const Button *>(div);
+        }
+        if (!focused) {
+            return false; // A control may use it; it comes back to `handleEnter` when none does
+        }
+        if (Button *button = defaultButton()) {
+            return button->click();
+        }
+        return focused->danger(); // Only Space clicks it
+    }
+
+    bool Dialog::handleEnter(const Key key, const Mod modifiers) {
+        // Asked again: what saw the key before may have closed the dialog, or opened another over it
+        Button *button = takesEnter(key, modifiers) ? defaultButton() : nullptr;
+        if (!button) {
+            return false;
+        }
+        // The keypad's, which some controls don't know (a text area's new line): again as Enter, for the focused one to
+        // use or to come back here
+        if (key == Key::KP_ENTER && hasFocus()) {
+            return window()->handleKeyPress(Key::ENTER, modifiers);
+        }
+        return button->click();
+    }
+
     void Dialog::opened() {
         // The panel holds the focus until it is laid out with what was added to it. It isn't focusEnabled, so it shows
         // no ring; whether the focus is visible stays as it was, for what gets it next.
@@ -123,7 +197,12 @@ namespace psychic_ui {
             return *field;
         }
         Window::focusables(_footer, body);
-        const auto button = std::ranges::find_if(body, isButton);
+        const auto button = std::ranges::find_if(
+            body, [](const Div *div) {
+                const auto *action = dynamic_cast<const Button *>(div);
+                return action && !action->danger(); // Or Space would destroy as soon as the dialog opens
+            }
+        );
         return button != body.end() ? *button : nullptr;
     }
 
