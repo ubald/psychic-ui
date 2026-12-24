@@ -38,6 +38,12 @@ namespace psychic_ui {
         bool ctrl{false};
         bool alt{false};
         bool super{false};
+
+        /**
+         * Whether Ctrl, Alt or Super is held: the key is then a shortcut for the app, which a focused control lets go
+         * up to it, rather than one that works the control. Shift alone doesn't make one.
+         */
+        [[nodiscard]] constexpr bool shortcut() const { return ctrl || alt || super; }
     };
 
     /**

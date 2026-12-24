@@ -12,7 +12,7 @@ namespace psychic_ui::internal {
 
         // Uses the arrows, Home and End, bare or with Shift (a larger step); the rest goes up to the app's shortcuts
         const auto key = [this](const Key key, const Mod modifiers) {
-            if (!_enabled || modifiers.ctrl || modifiers.alt || modifiers.super) {
+            if (!_enabled || modifiers.shortcut()) {
                 return false;
             }
             const int steps = modifiers.shift ? 10 : 1;

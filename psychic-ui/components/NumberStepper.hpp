@@ -197,6 +197,7 @@ namespace psychic_ui {
         void refresh();
 
         bool fieldKey(Key key, Mod mod) override;
+        bool keepsKey(Key key, Mod mod) const override;
         bool fieldPress(const MouseEvent &event) override;
         void skinChanged() override;
         void enabledChanged() override;

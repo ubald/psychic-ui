@@ -25,7 +25,10 @@ namespace psychic_ui {
         }
     }
 
-    bool SearchField::fieldKey(const Key key, const Mod /*mod*/) {
+    bool SearchField::fieldKey(const Key key, const Mod mod) {
+        if (mod.shortcut()) {
+            return false;
+        }
         switch (key) {
             case Key::ESCAPE:
                 if (!takesEscape()) {

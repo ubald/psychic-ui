@@ -38,8 +38,13 @@ namespace psychic_ui {
 
         onClick([this]() { isOpen() ? close() : open(); });
         keyPressed.subscribe(
-            [this](const Key key, const Mod /*modifiers*/) {
-                if (key != Key::ENTER && key != Key::KP_ENTER && key != Key::SPACE && key != Key::DOWN && key != Key::UP) {
+            [this](const Key key, const Mod modifiers) {
+                const bool arrow = key == Key::DOWN || key == Key::UP;
+                if (!_enabled || (!arrow && key != Key::ENTER && key != Key::KP_ENTER && key != Key::SPACE)) {
+                    return false;
+                }
+                // Alt+Down and Alt+Up open it too, as native and web selects
+                if (modifiers.shortcut() && (!arrow || modifiers.ctrl || modifiers.super)) {
                     return false;
                 }
                 open();

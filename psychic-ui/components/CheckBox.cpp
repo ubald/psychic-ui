@@ -16,8 +16,8 @@ namespace psychic_ui {
         _focusEnabled  = true;  // Tab reaches it; Space toggles it
 
         keyPressed.subscribe(
-            [this](const Key key, const Mod /*modifiers*/) {
-                if (!_enabled || key != Key::SPACE) {
+            [this](const Key key, const Mod modifiers) {
+                if (!_enabled || modifiers.shortcut() || key != Key::SPACE) {
                     return false;
                 }
                 updateChecked(!_checked);

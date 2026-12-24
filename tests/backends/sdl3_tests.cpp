@@ -442,6 +442,29 @@ TEST_CASE("SDL3: keys and text reach the focused div", "[backend][sdl3]") {
     CHECK(typed == icu::UnicodeString::fromUTF8("é日本"));
 }
 
+TEST_CASE("SDL3: the focused control works with Caps Lock and Num Lock on", "[backend][sdl3][keyboard]") {
+    SDL3Fixture sdl;
+    int         clicks = 0;
+    int         keys   = 0;
+    auto       &button = sdl.window->appContainer().add<Button>("Send").onClick([&] { ++clicks; });
+    sdl.window->onKeyPress([&] { ++keys; });
+    sdl.layout();
+    sdl.window->requestFocus(&button, true);
+
+    auto key    = sdl.event(SDL_EVENT_KEY_DOWN);
+    key.key.key = SDLK_RETURN;
+    key.key.mod = SDL_KMOD_CAPS | SDL_KMOD_NUM;
+    sdl.adapter->handleEvent(key);
+    CHECK(clicks == 1);
+    CHECK(keys == 0);
+
+    // The app's shortcut stays one
+    key.key.mod = SDL_KMOD_CAPS | SDL_KMOD_NUM | SDL_KMOD_LCTRL;
+    sdl.adapter->handleEvent(key);
+    CHECK(clicks == 1);
+    CHECK(keys == 1);
+}
+
 TEST_CASE("SDL3: resizing changes the size the window is laid out at", "[backend][sdl3]") {
     SDL3Fixture sdl;
     auto resized = sdl.event(SDL_EVENT_WINDOW_RESIZED);

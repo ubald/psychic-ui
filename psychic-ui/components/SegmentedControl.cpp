@@ -15,8 +15,8 @@ namespace psychic_ui {
 
         updateSegments(std::move(segments));
 
-        const auto key = [this](const Key key, const Mod /*modifiers*/) {
-            if (!_enabled || _segments.empty()) {
+        const auto key = [this](const Key key, const Mod modifiers) {
+            if (!_enabled || modifiers.shortcut() || _segments.empty()) {
                 return false;
             }
             switch (key) {

@@ -190,7 +190,7 @@ namespace psychic_ui {
     }
 
     bool NumberStepper::fieldKey(const Key key, const Mod mod) {
-        if (!editable()) {
+        if (!editable() || mod.shortcut()) {
             return false; // Editing keeps those that move the caret or copy, the others go to the app
         }
         const int steps = mod.shift ? 10 : 1;
@@ -207,11 +207,22 @@ namespace psychic_ui {
                 commit();
                 return true;
             case Key::ESCAPE:
+                if (!takesEscape()) {
+                    return false;
+                }
                 refresh();
                 return true;
             default:
                 return false;
         }
+    }
+
+    bool NumberStepper::keepsKey(const Key key, const Mod mod) const {
+        // Up and Down are its steps rather than the caret's moves: modified, they are the app's as with any control
+        if (mod.shortcut() && (key == Key::UP || key == Key::DOWN)) {
+            return false;
+        }
+        return TextField::keepsKey(key, mod);
     }
 
     bool NumberStepper::fieldPress(const MouseEvent &event) {

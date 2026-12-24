@@ -1,16 +1,30 @@
 // A key bubbles up the focus path until a handler uses it, up to the window (review-2026-11.md, C1)
 #include <chrono>
+#include <initializer_list>
 #include <memory>
+#include <string>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <psychic-ui/components/Button.hpp>
+#include <psychic-ui/components/CheckBox.hpp>
+#include <psychic-ui/components/Chip.hpp>
+#include <psychic-ui/components/ColorSwatches.hpp>
+#include <psychic-ui/components/DataGrid.hpp>
 #include <psychic-ui/components/Dialog.hpp>
 #include <psychic-ui/components/List.hpp>
 #include <psychic-ui/components/Menu.hpp>
 #include <psychic-ui/components/MenuButton.hpp> // IWYU pragma: keep: a MenuButton passed as a Div
+#include <psychic-ui/components/NumberStepper.hpp>
 #include <psychic-ui/components/Range.hpp>
+#include <psychic-ui/components/SearchField.hpp>
+#include <psychic-ui/components/SegmentedControl.hpp>
+#include <psychic-ui/components/Select.hpp>
+#include <psychic-ui/components/Sidebar.hpp>
 #include <psychic-ui/components/Splitter.hpp>
 #include <psychic-ui/components/SplitterDivider.hpp> // NOLINT(misc-include-cleaner): complete, to convert to a Div *
+#include <psychic-ui/components/Switch.hpp>
 #include <psychic-ui/components/TextInput.hpp>
+#include <psychic-ui/components/Tree.hpp>
 #include <psychic-ui/psychic-ui.hpp>
 #include "../backends/fake_system_window.hpp"
 
@@ -197,6 +211,329 @@ TEST_CASE("A text field keeps the keys it types and lets the shortcuts through",
     shortcuts.window->handleKeyPress(Key::F5, Mod{});
     CHECK(shortcuts.keys == 3);
     CHECK(field.text() == "sS ");
+}
+
+namespace {
+    /**
+     * The shortcuts of an app, pressed and held, with Ctrl, Alt or Super and any of its controls focused
+     */
+    struct Modified : Shortcuts {
+        Div &app{window->appContainer()};
+        int  repeats{0};
+        int  acted{0}; // Counted by the tests, when the control does something
+
+        Modified() {
+            window->onKeyRepeat([this] { ++repeats; });
+        }
+
+        void focus(Div &div) {
+            sys.layout();
+            window->requestFocus(&div, true);
+            REQUIRE(window->focusedDiv() == &div);
+        }
+
+        /**
+         * Presses and holds each key with these modifiers: the window's own handlers get them all, the control does
+         * nothing and keeps the focus
+         */
+        void letsThrough(const std::initializer_list<Key> list, const std::vector<Mod> &mods = modifiers()) {
+            const Div *focused = window->focusedDiv();
+            for (const Key key: list) {
+                for (const Mod &mod: mods) {
+                    CAPTURE(static_cast<int>(key), mod.shift, mod.ctrl, mod.alt, mod.super);
+                    keys    = 0;
+                    repeats = 0;
+                    acted   = 0;
+                    window->handleKeyPress(key, mod);
+                    window->handleKeyRepeat(key, mod);
+                    CHECK(keys == 1);
+                    CHECK(repeats == 1);
+                    CHECK(acted == 0);
+                    CHECK(window->focusedDiv() == focused);
+                }
+            }
+            keys  = 0;
+            acted = 0;
+        }
+
+        static std::vector<Mod> modifiers() {
+            return {{.ctrl = true}, {.alt = true}, {.super = true}, {.shift = true, .ctrl = true}, {.ctrl = true, .alt = true}};
+        }
+
+        /**
+         * Presses a plain key, which the control uses
+         */
+        void uses(const Key key) {
+            CAPTURE(static_cast<int>(key));
+            acted = 0;
+            CHECK(window->handleKeyPress(key, Mod{}));
+            CHECK(acted == 1);
+            CHECK(keys == 0);
+        }
+    };
+}
+
+TEST_CASE("Mod: Ctrl, Alt or Super makes a shortcut, Shift alone doesn't", "[keyboard]") {
+    CHECK_FALSE(Mod{}.shortcut());
+    CHECK_FALSE(Mod{.shift = true}.shortcut());
+    for (const Mod &mod: Modified::modifiers()) {
+        CHECK(mod.shortcut());
+    }
+}
+
+TEST_CASE("UB-88: a focused button, box, switch or chip lets Ctrl, Alt and Super through", "[keyboard][focus]") {
+    Modified   app{};
+    const auto act = [&app] { ++app.acted; };
+
+    SECTION("Button") {
+        app.focus(app.app.add<Button>("Send").onClick(act));
+        app.letsThrough({Key::ENTER, Key::KP_ENTER, Key::SPACE});
+        app.uses(Key::ENTER);
+        app.uses(Key::SPACE);
+    }
+    SECTION("CheckBox") {
+        app.focus(app.app.add<CheckBox>("Loop").onChange(act));
+        app.letsThrough({Key::SPACE});
+        app.uses(Key::SPACE);
+    }
+    SECTION("Switch") {
+        app.focus(app.app.add<Switch>("Loop").onChange(act));
+        app.letsThrough({Key::SPACE, Key::ENTER});
+        app.uses(Key::SPACE);
+        app.uses(Key::ENTER);
+    }
+    SECTION("Chip") {
+        app.focus(app.app.add<Chip>("Open").removable(true).onClick(act).onDismiss(act));
+        app.letsThrough({Key::ENTER, Key::KP_ENTER, Key::SPACE, Key::BACKSPACE, Key::DELETE});
+        app.uses(Key::ENTER);
+        app.uses(Key::BACKSPACE);
+    }
+}
+
+TEST_CASE("UB-88: a focused group of choices lets Ctrl, Alt and Super through", "[keyboard][focus]") {
+    Modified   app{};
+    const auto act = [&app] { ++app.acted; };
+
+    SECTION("SegmentedControl") {
+        auto &segments = app.app.add<SegmentedControl>(std::vector<Segment>{{"Day"}, {"Week"}, {"Month"}});
+        segments.selected(1).onChange(act);
+        app.focus(segments);
+        app.letsThrough({Key::LEFT, Key::RIGHT, Key::UP, Key::DOWN, Key::HOME, Key::END});
+        app.uses(Key::RIGHT);
+    }
+    SECTION("ColorSwatches") {
+        auto &swatches = app.app.add<ColorSwatches>();
+        swatches.selected(2).onChange(act);
+        app.focus(swatches);
+        REQUIRE(swatches.focusedSwatch() == 2);
+        app.letsThrough({Key::LEFT, Key::RIGHT, Key::UP, Key::DOWN, Key::HOME, Key::END, Key::SPACE, Key::ENTER});
+        CHECK(swatches.focusedSwatch() == 2);
+        CHECK(app.window->handleKeyPress(Key::RIGHT, Mod{}));
+        CHECK(swatches.focusedSwatch() == 3);
+        app.uses(Key::SPACE);
+    }
+}
+
+TEST_CASE("UB-88: a focused row lets Ctrl, Alt and Super through", "[keyboard][focus]") {
+    Modified   app{};
+    const auto act = [&app] { ++app.acted; };
+
+    SECTION("List") {
+        auto &list = app.app.add<List>().onSelectionChange(act);
+        list.row("One");
+        auto &two = list.row("Two");
+        list.row("Three");
+        app.focus(two);
+        app.letsThrough({Key::UP, Key::DOWN, Key::HOME, Key::END, Key::SPACE});
+        app.uses(Key::SPACE);
+        app.uses(Key::DOWN);
+    }
+    SECTION("Tree") {
+        auto &tree   = app.app.add<Tree>().onSelectionChange(act);
+        auto &parent = tree.node("Parent");
+        parent.node("Child");
+        auto &open = tree.node("Open");
+        open.node("Child");
+        open.expanded(true);
+        tree.onExpansionChange(act);
+        app.focus(parent.row());
+        app.letsThrough({Key::RIGHT, Key::ENTER, Key::KP_ENTER, Key::SPACE, Key::DOWN, Key::END});
+        app.uses(Key::RIGHT);
+        app.focus(open.row());
+        app.letsThrough({Key::LEFT, Key::ENTER, Key::UP, Key::HOME});
+        app.uses(Key::LEFT);
+    }
+    SECTION("DataGrid") {
+        auto &grid = app.app.add<DataGrid>().height(300).columns({{"Name"}});
+        grid.row({"Beta"});
+        auto &row = grid.row({"Alpha"});
+        grid.onSelectionChange(act).onSortChange(act);
+        app.focus(row);
+        app.letsThrough({Key::UP, Key::HOME, Key::SPACE});
+        app.uses(Key::UP);
+        app.focus(*grid.header().children()[0]->children()[0]); // Its sort button
+        app.letsThrough({Key::ENTER, Key::KP_ENTER, Key::SPACE, Key::DOWN});
+        app.uses(Key::ENTER);
+        app.uses(Key::SPACE);
+    }
+    SECTION("Sidebar") {
+        auto &sidebar = app.app.add<Sidebar>();
+        auto &section = sidebar.section("Library");
+        section.item("Inbox");
+        auto &cues   = section.item("Cues");
+        auto &nested = cues.item("Intro");
+        cues.onClick(act);
+        app.focus(cues);
+        app.letsThrough({Key::ENTER, Key::KP_ENTER, Key::SPACE, Key::RIGHT, Key::UP, Key::HOME});
+        CHECK_FALSE(cues.expanded());
+        app.uses(Key::ENTER);
+        CHECK(app.window->handleKeyPress(Key::RIGHT, Mod{}));
+        CHECK(cues.expanded());
+        app.focus(nested);
+        app.letsThrough({Key::LEFT});
+        app.focus(cues);
+        app.letsThrough({Key::LEFT});
+        CHECK(cues.expanded());
+    }
+}
+
+TEST_CASE("UB-88: a focused Select lets Ctrl, Alt and Super through, but Alt+Down and Alt+Up open it", "[keyboard][focus][select]") {
+    Modified app{};
+    auto    &select = app.app.add<Select>(std::vector<std::string>{"A", "B"});
+    app.focus(select);
+    app.letsThrough({Key::ENTER, Key::KP_ENTER, Key::SPACE});
+    app.letsThrough({Key::DOWN, Key::UP}, {{.ctrl = true}, {.super = true}, {.ctrl = true, .alt = true}});
+    CHECK_FALSE(select.isOpen());
+
+    Mod mod{};
+    Key key = Key::DOWN;
+    SECTION("Alt+Down") { mod.alt = true; }
+    SECTION("Alt+Up") {
+        mod.alt = true;
+        key     = Key::UP;
+    }
+    SECTION("Down") {}
+    SECTION("Enter") { key = Key::ENTER; }
+    CHECK(app.window->handleKeyPress(key, mod));
+    CHECK(select.isOpen());
+    CHECK(app.keys == 0);
+}
+
+TEST_CASE("UB-88: a disabled Select keeps no key", "[keyboard][focus][select]") {
+    Modified app{};
+    auto    &select = app.app.add<Select>(std::vector<std::string>{"A", "B"});
+    app.focus(select);
+    select.enabled(false); // It keeps the focus
+    app.letsThrough({Key::ENTER, Key::SPACE, Key::DOWN}, {Mod{}});
+    CHECK_FALSE(select.isOpen());
+}
+
+TEST_CASE("UB-88: a Chip that can't be removed doesn't keep Backspace and Delete", "[keyboard][focus]") {
+    Modified app{};
+    auto    &chip = app.app.add<Chip>("Open").onDismiss([&app] { ++app.acted; });
+    app.focus(chip);
+    app.letsThrough({Key::BACKSPACE, Key::DELETE}, {Mod{}});
+    chip.removable(true);
+    app.uses(Key::DELETE);
+}
+
+TEST_CASE("UB-88: a disabled DataGrid header doesn't sort", "[keyboard][focus][datagrid]") {
+    Modified app{};
+    auto    &grid = app.app.add<DataGrid>().height(300).columns({{"Name"}});
+    grid.row({"Beta"});
+    grid.row({"Alpha"});
+    grid.onSortChange([&app] { ++app.acted; });
+    Div &sort = *grid.header().children()[0]->children()[0];
+    app.focus(sort);
+    sort.enabled(false); // It keeps the focus
+    app.letsThrough({Key::ENTER, Key::KP_ENTER, Key::SPACE}, {Mod{}});
+    grid.select(1); // Space isn't the selected row's either: the focus isn't on it
+    app.letsThrough({Key::SPACE}, {Mod{}});
+    CHECK(grid.sortColumn() == -1);
+    sort.enabled(true);
+    app.uses(Key::ENTER);
+}
+
+TEST_CASE("UB-88: a focused SearchField lets modified Enter and Escape through", "[keyboard][focus][search]") {
+    Modified app{};
+    auto    &search = app.app.add<SearchField>("cue");
+    search.onSubmit([&app] { ++app.acted; }).onChange([&app] { ++app.acted; });
+    app.focus(search);
+    app.letsThrough({Key::ENTER, Key::ESCAPE});
+    CHECK(search.text() == "cue");
+    app.uses(Key::ENTER);
+    app.uses(Key::ESCAPE);
+    CHECK(search.text().empty());
+}
+
+TEST_CASE("UB-88: a focused NumberStepper lets modified arrows, Enter and Escape through", "[keyboard][focus][stepper]") {
+    Modified app{};
+    auto    &stepper = app.app.add<NumberStepper>(5);
+    stepper.onChange([&app] { ++app.acted; });
+    app.focus(stepper);
+    const auto caret = stepper.caret();
+    app.letsThrough({Key::UP, Key::DOWN, Key::ENTER, Key::ESCAPE});
+    CHECK(stepper.caret() == caret); // Editing doesn't take them for the caret's either
+    stepper.text("12"); // Typed, not set yet
+    app.letsThrough({Key::UP, Key::DOWN, Key::ENTER, Key::ESCAPE});
+    CHECK(stepper.text() == "12");
+    app.uses(Key::ENTER);
+    CHECK(stepper.value() == 12);
+    app.uses(Key::UP);
+
+    // The combinations that edit text stay its own
+    CHECK(app.window->handleKeyPress(Key::A, Mod{.ctrl = true}));
+    CHECK(stepper.selection().second == 2);
+    CHECK(app.window->handleKeyPress(Key::HOME, Mod{.ctrl = true}));
+    CHECK(stepper.caret() == 0);
+    CHECK(app.window->handleKeyPress(Key::RIGHT, Mod{.ctrl = true}));
+    CHECK(stepper.caret() == 2);
+    CHECK(app.keys == 0);
+
+    // Read-only, the plain ones move the caret
+    stepper.readOnly(true);
+    app.letsThrough({Key::UP, Key::DOWN});
+    CHECK(app.window->handleKeyPress(Key::UP, Mod{}));
+    CHECK(app.keys == 0);
+}
+
+TEST_CASE("UB-88: a NumberStepper keeps Escape only while it has something to revert", "[keyboard][focus][stepper][dialog]") {
+    Modified app{};
+    SECTION("in a page") {
+        auto &stepper = app.app.add<NumberStepper>(5);
+        app.focus(stepper);
+        app.letsThrough({Key::ESCAPE}, {Mod{}});
+        stepper.text("12");
+        CHECK(app.window->handleKeyPress(Key::ESCAPE, Mod{}));
+        CHECK(stepper.text() == "5");
+        CHECK(app.keys == 0);
+        app.window->handleKeyPress(Key::ESCAPE, Mod{});
+        CHECK(app.keys == 1);
+    }
+    SECTION("in a dialog, which it closes next") {
+        const auto dialog = std::make_shared<Dialog>("Tempo");
+        app.window->overlay().open(dialog);
+        auto &stepper = dialog->body().add<NumberStepper>(5);
+        app.focus(stepper);
+        stepper.text("12");
+        CHECK(app.window->handleKeyPress(Key::ESCAPE, Mod{}));
+        CHECK(stepper.text() == "5");
+        CHECK(dialog->isOpen());
+        CHECK(app.window->handleKeyPress(Key::ESCAPE, Mod{}));
+        CHECK_FALSE(dialog->isOpen());
+        CHECK(app.keys == 0);
+    }
+}
+
+TEST_CASE("Text typed with AltGr goes in the field", "[keyboard][focus]") {
+    Modified app{};
+    auto    &field = app.app.add<TextInput>();
+    app.focus(field);
+    // Its key comes with Ctrl and Alt on Windows, then what it types
+    app.letsThrough({Key::Q}, {{.ctrl = true, .alt = true}});
+    app.window->handleType("@");
+    CHECK(field.text() == "@");
+    CHECK(app.typed == 0);
 }
 
 TEST_CASE("A disabled text field keeps no key", "[keyboard][focus]") {
