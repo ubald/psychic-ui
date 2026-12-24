@@ -697,6 +697,25 @@ TEST_CASE("TextInput: an onChange that sets another text keeps the caret where o
         agree();
     }
 
+    SECTION("UB-157: filtering a digit before a sharp s that expands to SS") {
+        fixture.input.text("\u00DF");
+        fixture.input.onChange([&fixture](std::string text) {
+            std::erase_if(text, [](char c) { return c >= '0' && c <= '9'; });
+            std::string upper;
+            icu::UnicodeString::fromUTF8(text).toUpper().toUTF8String(upper);
+            fixture.input.text(upper);
+        });
+        fixture.focus();
+        fixture.input.selection(0, 0);
+        fixture.type("1");
+        CHECK(fixture.input.text() == "SS");
+        CHECK(fixture.input.caret() == 0);
+        agree();
+        fixture.type("b");
+        CHECK(fixture.input.text() == "BSS");
+        agree();
+    }
+
     SECTION("a selection the handler sets stays") {
         fixture.input.text("");
         fixture.input.onChange([&fixture](const std::string &) { fixture.input.text("apple").selection(5, 1); });
