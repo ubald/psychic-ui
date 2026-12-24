@@ -204,6 +204,7 @@ namespace psychic_ui {
                 stepBy(-steps);
                 return true;
             case Key::ENTER:
+            case Key::KP_ENTER:
                 if (text() == valueString()) {
                     return false; // Nothing typed to set
                 }

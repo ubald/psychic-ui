@@ -330,13 +330,6 @@ TEST_CASE("UB-116: a control in a dialog keeps the Enter it uses", "[dialog][def
     const Key enter = GENERATE(Key::ENTER, Key::KP_ENTER);
     auto     &body  = fixture.dialog.body();
 
-    SECTION("a text area's new line") {
-        auto &area = body.add<TextArea>("ab");
-        fixture.focus(area);
-        area.selection(1, 1);
-        CHECK(fixture.key(enter));
-        CHECK(area.text() == "a\nb");
-    }
     SECTION("a select, opening, then choosing") {
         auto &select = body.add<Select>();
         select.options({"One", "Two"});
@@ -347,26 +340,6 @@ TEST_CASE("UB-116: a control in a dialog keeps the Enter it uses", "[dialog][def
         CHECK(fixture.key(enter));
         CHECK_FALSE(select.isOpen());
         CHECK(select.selectedIndex() >= 0);
-    }
-    SECTION("a search field, submitting") {
-        std::vector<std::string> submitted{};
-        auto                    &search = body.add<SearchField>();
-        search.onSubmit([&](const std::string &text) { submitted.push_back(text); });
-        fixture.focus(search);
-        search.text("cue");
-        CHECK(fixture.key(enter));
-        CHECK(submitted == std::vector<std::string>{"cue"});
-    }
-    SECTION("a number typed, set first; the next Enter is the default's") {
-        auto &stepper = body.add<NumberStepper>(5);
-        fixture.focus(stepper);
-        stepper.text("12");
-        CHECK(fixture.key(enter));
-        CHECK(stepper.value() == 12);
-        CHECK(fixture.accepted == 0);
-        CHECK(fixture.key(enter));
-        CHECK(fixture.accepted == 1);
-        fixture.accepted = 0;
     }
     SECTION("a tree, expanding") {
         auto &tree = body.add<Tree>();
@@ -391,12 +364,6 @@ TEST_CASE("UB-116: a control in a dialog keeps the Enter it uses", "[dialog][def
         CHECK(fixture.key(enter));
         CHECK(sorts == 1);
     }
-    SECTION("a switch, flipping") {
-        auto &toggle = body.add<Switch>("On");
-        fixture.focus(toggle);
-        CHECK(fixture.key(enter));
-        CHECK(toggle.checked());
-    }
     SECTION("an app's own handler") {
         auto &input = body.add<TextInput>("Name");
         int   used  = 0;
@@ -413,19 +380,83 @@ TEST_CASE("UB-116: a control in a dialog keeps the Enter it uses", "[dialog][def
     CHECK(fixture.dialog.isOpen());
 }
 
-TEST_CASE("UB-116: with no default button, the keypad's Enter stays as it was", "[dialog][default-button][keyboard]") {
-    Default fixture{};
-    fixture.dialog.defaultButton(nullptr);
-    auto &stepper = fixture.dialog.body().add<NumberStepper>(5);
-    fixture.focus(stepper);
-    CHECK_FALSE(fixture.key(Key::ENTER)); // Nothing typed to set
-    stepper.text("12");
-    CHECK(fixture.key(Key::ENTER));
-    CHECK(stepper.value() == 12);
-    stepper.text("13");
-    CHECK_FALSE(fixture.key(Key::KP_ENTER));
-    CHECK(stepper.value() == 12);
-    CHECK(fixture.accepted == 0);
+TEST_CASE("UB-135: controls use either Enter with or without a dialog's default button", "[dialog][default-button][keyboard]") {
+    enum class Where { Outside, Enabled, Disabled, NoDefault };
+    const auto where = GENERATE(Where::Outside, Where::Enabled, Where::Disabled, Where::NoDefault);
+    const Key  enter = GENERATE(Key::ENTER, Key::KP_ENTER);
+    CAPTURE(where, enter);
+    const auto       window = std::make_shared<TestWindow>();
+    FakeSystemWindow sys{window, 800, 600};
+    Div             *body  = &window->appContainer();
+    int              saved = 0;
+    if (where != Where::Outside) {
+        auto &dialog = window->overlay().open<Dialog>("Dialog");
+        auto &save   = dialog.action("Save", [&] { ++saved; }, "primary", false);
+        if (where == Where::Disabled) {
+            save.enabled(false);
+        } else if (where == Where::NoDefault) {
+            dialog.defaultButton(nullptr);
+        }
+        body = &dialog.body();
+    }
+    int bubbled = 0;
+    body->onKeyPress([&] { ++bubbled; });
+    const auto focus = [&](Div &control) {
+        sys.layout();
+        window->requestFocus(&control, true);
+        REQUIRE(window->focusedDiv() == &control);
+    };
+    const auto press = [&] {
+        CHECK(window->handleKeyPress(enter, Mod{}));
+        CHECK(bubbled == 0);
+        CHECK(saved == 0);
+    };
+
+    SECTION("a text area inserts a line break") {
+        auto &area = body->add<TextArea>("ab");
+        focus(area);
+        area.selection(1, 1);
+        press();
+        CHECK(area.text() == "a\nb");
+    }
+    SECTION("a search field submits once") {
+        std::vector<std::string> submitted{};
+        auto                    &search = body->add<SearchField>("cue");
+        search.onSubmit([&](const std::string &text) { submitted.push_back(text); });
+        focus(search);
+        press();
+        CHECK(submitted == std::vector<std::string>{"cue"});
+    }
+    SECTION("a number stepper commits the typed number, then lets the next Enter through") {
+        auto &stepper = body->add<NumberStepper>(5);
+        focus(stepper);
+        stepper.text("13");
+        press();
+        CHECK(stepper.value() == 13);
+        CHECK(window->handleKeyPress(enter, Mod{}) == (where == Where::Enabled));
+        CHECK(bubbled == 1);
+        CHECK(saved == (where == Where::Enabled ? 1 : 0));
+    }
+    SECTION("a switch toggles") {
+        auto &toggle = body->add<Switch>("On");
+        focus(toggle);
+        press();
+        CHECK(toggle.checked());
+    }
+}
+
+TEST_CASE("UB-145: keypad Enter reaches a closing dialog's handler once", "[dialog][default-button][keyboard]") {
+    Default          fixture{};
+    std::vector<Key> keys{};
+    int              saved = 0;
+    auto            &input = fixture.dialog.body().add<TextInput>("Name");
+    fixture.dialog.action("Save", [&] { ++saved; }, "primary");
+    fixture.dialog.onKeyPress([&](Key key, Mod) { keys.push_back(key); });
+    fixture.focus(input);
+    CHECK(fixture.key(Key::KP_ENTER));
+    CHECK(saved == 1);
+    CHECK(fixture.window->overlay().children().empty());
+    CHECK(keys == std::vector<Key>{Key::KP_ENTER});
 }
 
 // endregion

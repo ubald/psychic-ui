@@ -167,15 +167,7 @@ namespace psychic_ui {
     bool Dialog::handleEnter(const Key key, const Mod modifiers) {
         // Asked again: what saw the key before may have closed the dialog, or opened another over it
         Button *button = takesEnter(key, modifiers) ? defaultButton() : nullptr;
-        if (!button) {
-            return false;
-        }
-        // The keypad's, which some controls don't know (a text area's new line): again as Enter, for the focused one to
-        // use or to come back here
-        if (key == Key::KP_ENTER && hasFocus()) {
-            return window()->handleKeyPress(Key::ENTER, modifiers);
-        }
-        return button->click();
+        return button && button->click();
     }
 
     void Dialog::opened() {
