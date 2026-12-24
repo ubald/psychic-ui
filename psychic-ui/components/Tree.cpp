@@ -169,7 +169,7 @@ namespace psychic_ui {
             if (!_expanded) {
                 const auto weakRow  = _row->weak_from_this();
                 const auto weakTree = t->weak_from_this();
-                t->collapsed(*this); // May select us
+                t->collapsed(*this); // May select or focus us
                 if (!Tree::stillIn(weakTree, weakRow)) {
                     return;
                 }
@@ -198,6 +198,13 @@ namespace psychic_ui {
         updateLevel(t ? t->indent() : 16.0f);
         if (t) {
             t->adopt(*this);
+        }
+    }
+
+    void TreeNode::joined() {
+        Div::joined();
+        if (Tree *t = tree()) {
+            t->selectAdopted(*this);
         }
     }
 
@@ -286,6 +293,16 @@ namespace psychic_ui {
         }
     }
 
+    void Tree::selectAdopted(TreeNode &node) {
+        std::vector<TreeNode *> subtree{};
+        allNodes(node, subtree);
+        std::vector<SelectableRow *> joined{};
+        for (const TreeNode *n: subtree) {
+            joined.push_back(n->_row);
+        }
+        selectJoined(joined);
+    }
+
     void Tree::collapsed(TreeNode &node) {
         // Whether a row is hidden in the node: one of its descendants
         const auto inside = [&node](const Div *div) {
@@ -300,9 +317,9 @@ namespace psychic_ui {
         for (const SelectableRow *row: RowGroup::rows()) {
             refocus = refocus || (row->hasFocus() && inside(row));
         }
+        const auto weakRow  = node._row->weak_from_this();
+        const auto weakTree = weak_from_this();
         if (inside(_selection)) {
-            const auto weakRow  = node._row->weak_from_this();
-            const auto weakTree = weak_from_this();
             updateSelection(node._row);
             if (!stillIn(weakTree, weakRow)) {
                 return;
@@ -310,6 +327,9 @@ namespace psychic_ui {
         }
         if (Window *win = window(); win && refocus) {
             win->requestFocus(node._row, win->focusVisible());
+            if (!stillIn(weakTree, weakRow)) {
+                return; // Removed by a focus handler
+            }
         }
         if (inside(_tabStop)) {
             updateTabStop(node._row);
@@ -317,8 +337,8 @@ namespace psychic_ui {
     }
 
     bool Tree::handleRowKey(SelectableRow *row, const Key key, const Mod mod) {
-        auto *     treeRow = dynamic_cast<TreeRow *>(row);
-        TreeNode *node   = treeRow ? &treeRow->node() : nullptr;
+        auto     *treeRow = dynamic_cast<TreeRow *>(row);
+        TreeNode *node    = treeRow && reaches(*treeRow) ? &treeRow->node() : nullptr;
         if (node) {
             switch (key) {
                 case Key::RIGHT:

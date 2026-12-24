@@ -7,6 +7,7 @@
 #include <memory>
 #include <utility>
 #include <vector>
+#include <unicode/uchar.h>
 #include <unicode/unistr.h>
 #include "TextLayout.hpp"
 #include "psychic-ui/style/Values.hpp"
@@ -114,6 +115,10 @@ namespace psychic_ui {
             return unicode;
         }
 
+        bool isLineReturn(char16_t unit) {
+            return unit == u'\n' || unit == u'\r' || unit == u'\u2028' || unit == u'\u2029' || unit == u'\v' || unit == u'\f' || unit == u'\u0085';
+        }
+
         tl::TextAlign textAlign(TextAlign align) {
             switch (align) {
                 case TextAlign::End:
@@ -133,21 +138,24 @@ namespace psychic_ui {
         }
 
         /**
-         * Where an empty line of a paragraph that wide starts, as SkParagraph shifts its lines: the paragraphs
-         * are left to right (`build` gives no direction), so Start and Justify are at the left
+         * Where an empty line of a paragraph that wide starts, as SkParagraph shifts its lines: Start and Justify
+         * are at the side the direction starts from
          */
-        float emptyLineLeft(TextAlign align, float width) {
+        float emptyLineLeft(TextAlign align, TextDirection direction, float width) {
+            const bool rtl = direction == TextDirection::Rtl;
             switch (align) {
                 case TextAlign::Center:
                     return width / 2;
                 case TextAlign::End:
+                    return rtl ? 0.0f : width;
                 case TextAlign::Right:
                     return width;
-                case TextAlign::Start:
                 case TextAlign::Left:
+                    return 0.0f;
+                case TextAlign::Start:
                 case TextAlign::Justify:
                 default:
-                    return 0.0f;
+                    return rtl ? width : 0.0f;
             }
         }
     }
@@ -181,6 +189,17 @@ namespace psychic_ui {
             _multiline = multiline;
             changed();
         }
+    }
+
+    void TextLayout::setDirection(TextDirection direction) {
+        if (direction != _direction) {
+            _direction = direction;
+            changed();
+        }
+    }
+
+    TextDirection TextLayout::direction() const {
+        return _direction;
     }
 
     void TextLayout::changed() {
@@ -222,6 +241,7 @@ namespace psychic_ui {
         paragraphStyle.setTextStyle(textStyle);
         paragraphStyle.setStrutStyle(strut);
         paragraphStyle.setTextAlign(textAlign(_style.align));
+        paragraphStyle.setTextDirection(_direction == TextDirection::Rtl ? tl::TextDirection::kRtl : tl::TextDirection::kLtr);
         paragraphStyle.setReplaceTabCharacters(true);
         paragraphStyle.setApplyRoundingHack(false); // Flutter's rounding of line widths, which can wrap a line early
         if (ellipsis()) {
@@ -231,13 +251,28 @@ namespace psychic_ui {
 
         auto fonts   = _style.fonts ? _style.fonts : sk_make_sp<tl::FontCollection>();
         auto builder = tl::ParagraphBuilder::make(paragraphStyle, fonts, unicode());
-        if (_multiline) {
+        if (_multiline && _direction == TextDirection::Rtl) {
+            // A line return is at its line's left, where SkParagraph forgets that its glyph has a width: sharing a run
+            // with what is before it, unless that is a space, the line's rectangles would be that far right of its
+            // glyphs. A style of its own, with the same font (its family twice), gives it a run of its own.
+            tl::TextStyle returnStyle = textStyle;
+            returnStyle.setFontFamilies({families.front(), families.front()});
+            for (auto begin = _text.begin(); begin != _text.end();) {
+                const bool lineReturn = isLineReturn(*begin);
+                const auto end        = std::find_if(begin, _text.end(), [&](char16_t unit) { return isLineReturn(unit) != lineReturn; });
+                const bool apart      = lineReturn && begin != _text.begin() && !u_isWhitespace(*std::prev(begin));
+                builder->pushStyle(apart ? returnStyle : textStyle);
+                builder->addText(std::u16string{begin, end});
+                builder->pop();
+                begin = end;
+            }
+        } else if (_multiline) {
             builder->addText(_text);
         } else {
             // One line: line returns lay out as spaces (like Label), one for one so indices hold
             std::u16string oneLine = _text;
             for (auto &unit: oneLine) {
-                if (unit == u'\n' || unit == u'\r' || unit == u'\u2028' || unit == u'\u2029' || unit == u'\v' || unit == u'\f' || unit == u'\u0085') {
+                if (isLineReturn(unit)) {
                     unit = u' ';
                 }
             }
@@ -272,6 +307,11 @@ namespace psychic_ui {
         return !_multiline && _style.overflow == TextOverflow::Ellipsis;
     }
 
+    float TextLayout::left() const {
+        const float overflow = _paragraphWidth - _width;
+        return _direction == TextDirection::Rtl && !_multiline && !ellipsis() && overflow > 0.0f ? -overflow : 0.0f;
+    }
+
     tl::Paragraph *TextLayout::laidOut() {
         auto *paragraph = paragraphAt(_width);
         if (!_linesValid) {
@@ -279,7 +319,7 @@ namespace psychic_ui {
             paragraph->getLineMetrics(_lines);
             if (_lines.empty()) {
                 // Empty text has no line in SkParagraph, but still one for the caret, where the first character goes
-                _lines.emplace_back().fLeft = emptyLineLeft(_style.align, _paragraphWidth);
+                _lines.emplace_back().fLeft = emptyLineLeft(_style.align, _direction, _paragraphWidth);
             }
             // A line starts where the one before it ends: SkParagraph gives the empty line after
             // a final line return the start of the line before
@@ -295,18 +335,19 @@ namespace psychic_ui {
     void TextLayout::placeLines(tl::Paragraph &paragraph) {
         _places.assign(_lines.size(), LinePlace{});
         // How much of the room a line leaves goes at its left
-        const float before = emptyLineLeft(_style.align, 1.0f);
+        const float before = emptyLineLeft(_style.align, _direction, 1.0f);
         for (size_t i = 0; i < _lines.size(); ++i) {
             const tl::LineMetrics &line = _lines[i];
-            if (line.fEndExcludingWhitespaces >= line.fEndIncludingNewline) {
+            const size_t end = endBeforeReturn(line); // A line return's glyph may have a width, which isn't seen
+            if (line.fEndExcludingWhitespaces >= end) {
                 continue;
             }
-            // From the first to the last of them (or the line return, which has no width)
+            // From the first to the last of them
             const auto textLeft  = static_cast<float>(line.fLeft);
             const auto textRight = textLeft + static_cast<float>(line.fWidth);
             float      left      = textLeft;
             float      right     = textRight;
-            for (const size_t index: {line.fEndExcludingWhitespaces, line.fEndIncludingNewline - 1}) {
+            for (const size_t index: {line.fEndExcludingWhitespaces, end - 1}) {
                 tl::Paragraph::GlyphInfo space{};
                 if (paragraph.getGlyphInfoAtUTF16Offset(index, &space) && space.fGraphemeClusterTextRange.width() > 0) {
                     left  = std::min(left, space.fGraphemeLayoutBounds.fLeft);
@@ -326,6 +367,14 @@ namespace psychic_ui {
             const bool fromStart = _style.align != TextAlign::Justify && before == (leftwards ? 1.0f : 0.0f);
             place.hangs = !fromStart && (left + place.shift < 0.0f || right + place.shift > _paragraphWidth);
         }
+    }
+
+    size_t TextLayout::endBeforeReturn(const tl::LineMetrics &line) const {
+        size_t end = line.fEndIncludingNewline;
+        while (_multiline && end > line.fStartIndex && isLineReturn(_text[end - 1])) {
+            --end;
+        }
+        return end;
     }
 
     size_t TextLayout::lineNumberAt(float y) const {
@@ -370,7 +419,8 @@ namespace psychic_ui {
         if (_text.empty() || !(_width > 0.0f)) {
             return;
         }
-        paintLines(*laidOut(), canvas, x, y, color);
+        auto *paragraph = laidOut();
+        paintLines(*paragraph, canvas, x + left(), y, color);
     }
 
     void TextLayout::paintSelection(SkCanvas *canvas, float x, float y, unsigned int begin, unsigned int end, SkColor background, SkColor foreground) {
@@ -381,6 +431,7 @@ namespace psychic_ui {
             return;
         }
         auto *paragraph = laidOut();
+        x += left();
         // Every line is the strut's height, so its rectangles are too; a line's line return selects nothing
         auto boxes = paragraph->getRectsForRange(begin, end, tl::RectHeightStyle::kStrut, tl::RectWidthStyle::kTight);
         if (boxes.empty()) {
@@ -435,6 +486,7 @@ namespace psychic_ui {
         if (place.hangs) {
             x = std::clamp(x, 0.0f, _paragraphWidth);
         }
+        x += left();
         const float top = static_cast<float>(number) * _style.lineHeight;
         return SkRect::MakeLTRB(x, top, x, top + _style.lineHeight);
     }
@@ -446,10 +498,15 @@ namespace psychic_ui {
         }
         const float                     shift = _places.front().shift;
         tl::Paragraph::GlyphClusterInfo cluster{};
-        if (!paragraph->getClosestGlyphClusterAt(width - shift, _style.lineHeight / 2, &cluster)) {
+        const bool  rtl = _direction == TextDirection::Rtl;
+        const float cut = rtl ? _paragraphWidth - width : width; // In the paragraph
+        if (!paragraph->getClosestGlyphClusterAt(cut - shift, _style.lineHeight / 2, &cluster)) {
             return width;
         }
         const SkRect bounds = cluster.fBounds.makeOffset(shift, 0.0f);
+        if (rtl) {
+            return _paragraphWidth - (bounds.fLeft >= cut ? bounds.fLeft : bounds.fRight);
+        }
         return bounds.fRight <= width ? bounds.fRight : bounds.fLeft;
     }
 
@@ -457,12 +514,14 @@ namespace psychic_ui {
         if (_text.empty()) {
             return 0;
         }
-        auto            *paragraph = laidOut();
-        const size_t     number    = lineNumberAt(y);
-        const LinePlace &place     = _places[number];
+        auto                  *paragraph = laidOut();
+        const size_t           number    = lineNumberAt(y);
+        const tl::LineMetrics &line      = _lines[number];
+        const LinePlace       &place     = _places[number];
+        x -= left();
         if (place.hangs) {
             // The carets among the hanging spaces are all at the edge: there and past it, the line's last one
-            auto last = _lines[number].fEndIncludingNewline;
+            auto last = line.fEndIncludingNewline;
             if (number + 1 < _lines.size()) {
                 // Before its line return, or the space it wraps at: after them is the next line
                 tl::Paragraph::GlyphInfo glyph{};
@@ -472,12 +531,24 @@ namespace psychic_ui {
                 }
             }
             const auto  index = static_cast<unsigned int>(last);
-            const float edge  = caretRect(index).fLeft;
+            const float edge  = caretRect(index).fLeft - left();
             if ((edge <= 0.0f && x <= 0.0f) || (edge >= _paragraphWidth && x >= _paragraphWidth)) {
                 return index;
             }
         }
-        auto position = paragraph->getGlyphPositionAtCoordinate(x - place.shift, y).position;
+        x -= place.shift;
+        if (_direction == TextDirection::Rtl) {
+            // Left of a line is its line return, after which the next line starts: the closest is the line's leftmost
+            const auto boxes = paragraph->getRectsForRange(
+                static_cast<unsigned int>(line.fStartIndex), static_cast<unsigned int>(endBeforeReturn(line)),
+                tl::RectHeightStyle::kStrut, tl::RectWidthStyle::kTight
+            );
+            if (!boxes.empty()) {
+                const auto leftmost = std::ranges::min(boxes, std::ranges::less{}, [](const tl::TextBox &box) { return box.rect.fLeft; });
+                x = std::max(x, leftmost.rect.fLeft + 0.1f); // Just inside it
+            }
+        }
+        const auto position = paragraph->getGlyphPositionAtCoordinate(x, y).position;
         return static_cast<unsigned int>(std::clamp<int32_t>(position, 0, static_cast<int32_t>(_text.size())));
     }
 }

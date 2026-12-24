@@ -24,7 +24,7 @@ namespace psychic_ui {
     enum class Direction : std::uint8_t { Column, ColumnReverse, Row, RowReverse };
 
     /**
-     * Text (and layout) direction, CSS's `direction`
+     * Text (and layout) direction, CSS's `direction`. `Inherit` is the parent's, left to right at the root.
      */
     enum class TextDirection : std::uint8_t { Inherit, Ltr, Rtl };
 
