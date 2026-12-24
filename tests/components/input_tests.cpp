@@ -1,3 +1,4 @@
+#include <cmath>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -7,6 +8,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <unicode/umachine.h>
 #include <unicode/unistr.h>
+#include "include/core/SkPixmap.h"
+#include "include/core/SkSurface.h"
 #include <psychic-ui/Div.hpp>
 #include <psychic-ui/Skin.hpp>
 #include <psychic-ui/components/Button.hpp>
@@ -26,6 +29,8 @@
 #include <psychic-ui/skins/base/SearchFieldSkinBase.hpp>
 #include <psychic-ui/skins/base/SegmentedControlSkinBase.hpp>
 #include <psychic-ui/skins/base/SwitchSkinBase.hpp>
+#include <psychic-ui/skins/desk/DeskSkins.hpp>
+#include <psychic-ui/skins/float/FloatSkins.hpp>
 #include <psychic-ui/style/Color.hpp>
 #include <psychic-ui/style/Values.hpp>
 #include <psychic-ui/themes/Theme.hpp>
@@ -286,6 +291,150 @@ TEST_CASE("TextInput: a placeholder while it is empty", "[components][inputs]") 
     auto &bare = fixture.column.add<TextInput>();
     fixture.layout();
     CHECK_FALSE(part<Label>(bare, "placeholder")->visible());
+}
+
+TEST_CASE("UB-174: the placeholder aligns where the same text will appear", "[components][inputs][text]") {
+    Inputs fixture;
+    auto check = [&](auto &field) {
+        field.placeholder("Name");
+        fixture.layout();
+        const auto *hint = part<Label>(field, "placeholder");
+        REQUIRE(hint);
+        const Text &view = *field.skin()->textView();
+        REQUIRE(view.getWidth() > 100);
+        CHECK(Inputs::at(*hint, 0, 0) == Inputs::at(view, 0, 0));
+        CHECK(hint->caretRect(0).fLeft == 0.0f); // Default alignment
+
+        for (const auto align: {TextAlign::Left, TextAlign::Center, TextAlign::End, TextAlign::Right}) {
+            CAPTURE(static_cast<int>(align));
+            field.textAlign(align);
+            fixture.layout();
+            REQUIRE(hint->visible());
+            CHECK(Inputs::at(*hint, 0, 0) == Inputs::at(view, 0, 0));
+            CHECK(hint->getWidth() == view.getWidth());
+            const float first = hint->caretRect(0).fLeft;
+            const float last  = hint->caretRect(4).fLeft;
+            if (align == TextAlign::Left) {
+                CHECK(first == 0.0f);
+            }
+            // The empty field's caret is beside it, or in its middle
+            const float caret = view.caretRect(0).fLeft;
+            CHECK(std::abs(caret - (align == TextAlign::Left ? first : align == TextAlign::Center ? (first + last) / 2 : last)) < 0.01f);
+            field.text("Name");
+            fixture.layout();
+            CHECK_FALSE(hint->visible());
+            CHECK(view.caretRect(0).fLeft == first);
+            CHECK(view.caretRect(4).fLeft == last);
+            field.text("");
+            fixture.layout();
+        }
+
+        field.placeholder("A").width(180);
+        fixture.layout();
+        CHECK(hint->text() == "A");
+        CHECK(std::abs(hint->caretRect(1).fLeft - static_cast<float>(view.getWidth())) < 0.01f);
+    };
+
+    SECTION("Default") { /* The fixture's */ }
+    SECTION("Desk") { fixture.window->skinSet<DeskSkins>(); }
+    SECTION("Float") { fixture.window->skinSet<FloatSkins>(); }
+    auto &input = fixture.column.add<TextInput>().width(231).border(2).paddingLeft(17).paddingRight(8);
+    check(input);
+    CHECK(input.skin()->textView()->x() == 19);
+    auto &bare = fixture.column.add<TextInput>().skin("bare").alignSelf(Align::Stretch);
+    check(bare);
+    auto &search = fixture.column.add<SearchField>().width(240);
+    check(search);
+    const Div &box   = *part<Div>(search, "field");
+    const Div &icon  = *part<Icon>(search, "icon");
+    const Div &clear = *part<Div>(search, "clear");
+    CHECK(icon.x() + icon.getWidth() <= box.x());
+    CHECK(box.x() + box.getWidth() <= clear.x());
+}
+
+TEST_CASE("UB-174: a long placeholder neither sizes its field nor paints into its padding", "[components][inputs][text]") {
+    Inputs fixture;
+    auto check = [&](auto &field) {
+        field.placeholder("");
+        fixture.layout();
+        const int width = field.getWidth();
+        field.placeholder(std::string(80, 'W'));
+        fixture.layout();
+        CHECK(field.getWidth() == width);
+    };
+    auto &input = fixture.column.add<TextInput>();
+    check(input);
+    check(fixture.column.add<SearchField>());
+
+    input.width(120).paddingHorizontal(20).textAlign(TextAlign::End);
+    fixture.layout();
+    const Text &view = *input.skin()->textView();
+    const auto [x, y] = Inputs::at(view, 0, 0);
+    SkPixmap pixels;
+    REQUIRE(fixture.systemWindow.surface->peekPixels(&pixels));
+    const auto background = pixels.getColor(x - 1, y);
+    bool ink = false;
+    bool overflow = false;
+    for (int row = y; row < y + view.getHeight(); ++row) {
+        for (int col = x - 10; col < x + view.getWidth() + 10; ++col) {
+            if (pixels.getColor(col, row) != background) {
+                overflow |= col < x || col >= x + view.getWidth();
+                ink = true;
+            }
+        }
+    }
+    CHECK(ink);
+    CHECK_FALSE(overflow);
+}
+
+TEST_CASE("UB-174: a placeholder follows its field's padding and the way its text is laid out", "[components][inputs][text]") {
+    Inputs fixture;
+    auto &input = fixture.column.add<TextInput>().placeholder("Name").width(200).textAlign(TextAlign::End);
+    const auto hint = [&]() -> const Label & { return *part<Label>(input, "placeholder"); };
+    const auto view = [&]() -> const Text & { return *input.skin()->textView(); };
+    const auto matches = [&] {
+        fixture.layout();
+        CHECK(hint().x() == view().x());
+        CHECK(hint().getWidth() == view().getWidth());
+        CHECK(hint().y() + (hint().getHeight() / 2) == view().y() + (view().getHeight() / 2));
+    };
+    matches();
+    // The side, else its axis, else all, as for the text; and a new padding while it shows
+    input.padding(3);
+    matches();
+    input.paddingHorizontal(12);
+    matches();
+    input.paddingRight(30);
+    matches();
+    input.paddingLeft(10_pct); // Of the field's width for the text, less its border for the placeholder
+    fixture.layout();
+    CHECK(hint().x() == view().x());
+    CHECK(std::abs(hint().getWidth() - view().getWidth()) <= 1);
+    input.paddingLeft(10);
+    matches();
+    input.width(260);
+    matches();
+    input.skin("bare");
+    matches();
+
+    // A field that places its text itself, at its own width, places its placeholder too
+    auto &centered = fixture.column.add<TextInput>().placeholder("Name").width(200).alignItems(Align::Center);
+    fixture.layout();
+    const Label &middle = *part<Label>(centered, "placeholder");
+    CHECK(middle.getWidth() < 100);
+    CHECK(std::abs((2 * middle.x()) + middle.getWidth() - 200) <= 2);
+}
+
+TEST_CASE("UB-174: a search field's placeholder keeps to the padding of its box", "[components][inputs][search][text]") {
+    Inputs fixture;
+    fixture.window->styleManager()->style("SearchField .field").paddingLeft(6).paddingRight(14);
+    auto &search = fixture.column.add<SearchField>().width(240).textAlign(TextAlign::Center);
+    fixture.layout();
+    const Label &hint = *part<Label>(search, "placeholder");
+    const Text  &view = *search.skin()->textView();
+    CHECK(view.x() == 6);
+    CHECK(hint.x() == view.x());
+    CHECK(hint.getWidth() == view.getWidth());
 }
 
 // endregion
