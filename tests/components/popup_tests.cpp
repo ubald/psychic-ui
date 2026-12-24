@@ -1003,6 +1003,144 @@ TEST_CASE("Tabs are built before one is selected", "[data][tabs]") {
     CHECK(triggerAt(tabs, 1).selected());
 }
 
+namespace {
+    std::shared_ptr<Tabs<>> makeTabs(const Labels &names, Tabs<>::TabChanged changed = nullptr) {
+        return std::make_shared<Tabs<>>(names, [](const std::string &name) { return name; }, std::move(changed));
+    }
+
+    /**
+     * The labels of the tabs that show as selected
+     */
+    Labels selectedTabs(const Tabs<> &tabs) {
+        Labels selected{};
+        for (std::size_t i = 0; i < tabs.children().size(); ++i) {
+            if (const auto &tab = triggerAt(tabs, i); tab.selected()) {
+                selected.push_back(tab.label());
+            }
+        }
+        return selected;
+    }
+}
+
+TEST_CASE("Tabs given the data they have keep their selection and show the next", "[data][tabs]") {
+    Popups       fixture{};
+    const Labels names{"One", "Two", "Three"};
+    const auto   tabs = makeTabs(names);
+
+    SECTION("once built") {
+        fixture.window->appContainer().add(tabs);
+        fixture.layout();
+        tabs->select("Two");
+        const auto *second = &triggerAt(*tabs, 1);
+
+        tabs->data(names);
+        CHECK(selectedTabs(*tabs) == Labels{"Two"});
+        tabs->select("Three");
+        CHECK(selectedTabs(*tabs) == Labels{"Three"});
+        fixture.layout();
+        CHECK(selectedTabs(*tabs) == Labels{"Three"});
+        CHECK(&triggerAt(*tabs, 1) == second); // Not built again
+
+        fixture.click(triggerAt(*tabs, 0));
+        CHECK(selectedTabs(*tabs) == Labels{"One"});
+    }
+
+    SECTION("before they are built") {
+        tabs->select("Two");
+        tabs->data(names);
+        fixture.window->appContainer().add(tabs);
+        fixture.layout();
+        CHECK(selectedTabs(*tabs) == Labels{"Two"});
+        tabs->select("Three");
+        CHECK(selectedTabs(*tabs) == Labels{"Three"});
+    }
+
+    SECTION("while other data waits to be built") {
+        fixture.window->appContainer().add(tabs);
+        fixture.layout();
+        tabs->data({"Four", "Five"}).select("Five");
+        tabs->data({"Four", "Five"});
+        fixture.layout();
+        REQUIRE(labels(*tabs) == Labels{"Four", "Five"});
+        CHECK(selectedTabs(*tabs) == Labels{"Five"});
+    }
+}
+
+TEST_CASE("Tabs given other data start over with nothing selected", "[data][tabs]") {
+    Popups       fixture{};
+    const Labels names{"One", "Two"};
+    const auto   tabs = makeTabs(names);
+    fixture.window->appContainer().add(tabs);
+    fixture.layout();
+    tabs->select("Two");
+
+    SECTION("other data") {
+        tabs->data({"Two", "Three", "Four"});
+        fixture.layout();
+        REQUIRE(labels(*tabs) == Labels{"Two", "Three", "Four"});
+        CHECK(selectedTabs(*tabs).empty());
+        tabs->select("Three");
+        CHECK(selectedTabs(*tabs) == Labels{"Three"});
+    }
+
+    SECTION("other data, then what they had, before the next frame") {
+        tabs->data({"Three"});
+        tabs->data(names);
+
+        SECTION("selected after the frame") {
+            fixture.layout();
+            CHECK(selectedTabs(*tabs).empty());
+            tabs->select("One");
+        }
+
+        SECTION("selected before the frame") {
+            tabs->select("One");
+            fixture.layout();
+        }
+
+        REQUIRE(labels(*tabs) == Labels{"One", "Two"});
+        CHECK(selectedTabs(*tabs) == Labels{"One"});
+        fixture.click(triggerAt(*tabs, 1));
+        CHECK(selectedTabs(*tabs) == Labels{"Two"});
+    }
+}
+
+TEST_CASE("Tabs can be given data by a tab's own callback", "[data][tabs]") {
+    Popups     fixture{};
+    Labels     next{};
+    int        calls   = 0;
+    Tabs<>     *target = nullptr;
+    const auto tabs    = makeTabs({"One", "Two", "Three"}, [&](const std::string & /*name*/) {
+        ++calls;
+        target->data(next);
+    });
+    target = tabs.get();
+    fixture.window->appContainer().add(tabs);
+    fixture.layout();
+
+    SECTION("the data they have") {
+        next = {"One", "Two", "Three"};
+        fixture.click(triggerAt(*tabs, 1));
+        CHECK(selectedTabs(*tabs) == Labels{"Two"});
+        fixture.click(triggerAt(*tabs, 2));
+        CHECK(selectedTabs(*tabs) == Labels{"Three"});
+        CHECK(calls == 2);
+        fixture.click(triggerAt(*tabs, 2)); // Selected already
+        CHECK(calls == 2);
+    }
+
+    SECTION("other data") {
+        next = {"Four", "Five"};
+        fixture.click(triggerAt(*tabs, 1));
+        fixture.layout();
+        REQUIRE(labels(*tabs) == Labels{"Four", "Five"});
+        CHECK(selectedTabs(*tabs).empty());
+        fixture.click(triggerAt(*tabs, 1)); // The data they have, now
+        CHECK(selectedTabs(*tabs) == Labels{"Five"});
+        CHECK(calls == 2);
+    }
+}
+
 // endregion
 
 // region Context menus
