@@ -640,7 +640,8 @@ lives in `namespace psychic_ui`.
   the focus. `Window::openMenu(items, x, y)` (at a point), `openMenu(items, anchor, side, align)` (beside a div, 6 px
   away) and `openMenu(shared_ptr<Menu>)` close the open menu first, emit `menuOpened`, and `menuClosed` when it closes;
   `closeMenu()` closes it. `Div::contextMenu(items)` gives a div a context menu: it subscribes to its
-  `contextMenuRequested` (so the deepest div with one on the hit or focus path opens its own) and calls
+  `contextMenuRequested` (the deepest div with one on the hit or focus path takes the request, opening nothing if
+  disabled or inert) and calls
   `Window::openContextMenu(items, x, y, fromKeyboard)`, which opens it at the point with the `context` class; from the
   keyboard (`MouseEvent::fromKeyboard`, set by `mouseEventAtCenter`: the Menu key, Shift+F10) the menu takes the focus
   visibly at its first enabled row. A touch long press is the context press first; only when it opened nothing does the
@@ -1142,9 +1143,11 @@ lives in `namespace psychic_ui`.
   `handleMouseButtonChange`, `handleMouseMove`, `handleContextMenuRequest`, `handleKeyPress`, `handleType`, ... A press
   that starts on a Div ends there: `mouseReleased` fires once per release, after `mouseReleasedOutside` when released
   outside. `clicked` and `doubleClicked` are left button only (so a touch tap clicks and a long press doesn't); the
-  press, release and button change signals report every button. A disabled div (`enabled(false)`) emits neither and
-  still takes them, subscribers or not, so nothing underneath gets the click (but a scroll bar with nothing to scroll,
-  which the library disables, lets them through). A div with a `clicked` subscriber swallows left presses, so a parent's
+  press, release and button change signals report every button. A disabled div (`enabled(false)`) keeps presses and
+  clicks from what is around it, subscribers or not (a scroll bar with nothing to scroll still lets clicks through).
+  It emits no button changes, presses, releases, clicks, context menu requests, zooms or wheel events, except that a
+  press begun while enabled still gets its release on the next move or release. Hover is unchanged and the wheel still
+  scrolls the content, even over a disabled range. A div with a `clicked` subscriber swallows left presses, so a parent's
   `mousePressed` doesn't take them; `Button` looks pressed for the left button only.
 - **Text**: `Text` is a measured Div showing its text with a `text/TextLayout`, laid out from its computed style
   (`styleUpdated` re-measures only when the layout style changes), and is the view text fields drive: `TextFieldBase`

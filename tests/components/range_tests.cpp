@@ -9,6 +9,7 @@
 #include <psychic-ui/components/Label.hpp>
 #include <psychic-ui/components/NumberStepper.hpp>
 #include <psychic-ui/components/Range.hpp>
+#include <psychic-ui/components/Scroller.hpp>
 #include <psychic-ui/psychic-ui.hpp>
 #include "../backends/fake_system_window.hpp"
 
@@ -205,6 +206,47 @@ TEST_CASE("Range: the arrows move a logarithmic range in proportion, whatever it
     CHECK(integer.value() == 6);
     window->handleKeyPress(Key::LEFT, Mod{});
     CHECK(integer.value() == 5);
+}
+
+TEST_CASE("Range: the wheel over a disabled range scrolls its viewport", "[components][range][disabled]") {
+    auto             window = std::make_shared<TestWindow>();
+    FakeSystemWindow systemWindow{window, 800, 600};
+    auto             content = std::make_shared<Div>();
+    content->size(300, 1000).shrink(0);
+    auto &range    = content->add<Range<int>>(0, 10, 5, nullptr).size(200, 40);
+    auto &scroller = window->appContainer().add<Scroller>(content).size(300, 200);
+    int wheels = 0, changes = 0;
+    range.onMouseScroll([&] { ++wheels; }).onChange([&] { ++changes; });
+    systemWindow.layout();
+    const MouseEvent wheel{.x = 50, .y = 20, .scrollY = -1};
+    window->handleMouseScroll(wheel);
+    REQUIRE(range.value() == 4);
+    REQUIRE(scroller.viewport()->scrollY() == 0);
+
+    range.enabled(false);
+    window->handleMouseScroll(wheel);
+    CHECK(range.value() == 4);
+    CHECK(changes == 1);
+    CHECK(wheels == 1);
+    CHECK(scroller.viewport()->scrollY() < 0);
+
+    // Even when the signal is emitted directly, the range itself must ignore it.
+    range.mouseScrolled.emit(wheel);
+    CHECK(range.value() == 4);
+    CHECK(changes == 1);
+}
+
+TEST_CASE("Range: disabling it mid-drag ends the drag on the next move", "[components][range][disabled]") {
+    RangeFixture fixture;
+    fixture.button(0.5f, true);
+    REQUIRE(fixture.starts == 1);
+    fixture.range.enabled(false);
+    fixture.move(0.7f);
+    CHECK(fixture.ends == 1);
+    CHECK_FALSE(fixture.range.getMouseDown());
+    fixture.button(0.7f, false);
+    CHECK(fixture.ends == 1);
+    CHECK(fixture.changes.size() == 1);
 }
 
 TEST_CASE("Range: a drag emits its start and its end once", "[components][inputs][range]") {

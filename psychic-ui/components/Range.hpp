@@ -242,6 +242,9 @@ namespace psychic_ui {
 
         mouseScrolled.subscribe(
             [this](const MouseEvent &event) {
+                if (!_enabled) {
+                    return;
+                }
                 const double scrollY = event.scrollY;
                 if (std::is_floating_point_v<T>) {
                     updateValue(_value + (scrollY * _step));
