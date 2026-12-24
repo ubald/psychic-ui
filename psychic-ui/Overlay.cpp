@@ -575,7 +575,9 @@ namespace psychic_ui {
     }
 
     MouseEventStatus Overlay::handleContextMenuRequest(const MouseEvent &event) {
-        return dispatch(event, [](Div &div, const MouseEvent &popupEvent) { return div.handleContextMenuRequest(popupEvent); });
+        const auto result = dispatch(event, [](Div &div, const MouseEvent &popupEvent) { return div.handleContextMenuRequest(popupEvent); });
+        // Over lets the window answer. A modal popup blocks it even on a submenu or a pass-through div.
+        return result == MouseEventStatus::Over && modal() ? MouseEventStatus::Handled : result;
     }
 
     MouseEventStatus Overlay::handleZoom(const ZoomEvent &event) {
