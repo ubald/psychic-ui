@@ -1175,7 +1175,12 @@ lives in `namespace psychic_ui`.
   as in CSS. One line too long for its box ends as the `textOverflow` style property says (not inherited):
   `TextOverflow::Clip` (the default) cuts it after the last character that fits whole (`TextLayout::fittingWidth`; a
   field's view scrolled to its caret is clipped to its box instead), `Ellipsis` is SkParagraph's (`setEllipsis`, one
-  line), measured as the whole text all the same; several lines wrap instead. `TextEditing` is the editing model, no
+  line), measured as the whole text all the same; several lines wrap instead. Its base direction is the one the layout
+  resolves for it (`Div::resolvedTextDirection()`, from Yoga, given to the `TextLayout` when measured and laid out): its
+  own `textDirection`, which the style system doesn't inherit, else its container's (a field's view gets the field's),
+  left to right when nothing up to the root says. In `Rtl`, `TextAlign::Start` and `Justify` are at the right, `Left`
+  and `Right` stay, one line too long keeps its start at the box's right and overflows, is cut or scrolls (`offsetX()`
+  is negative) at the left, and the arrow keys still move in the text's order. `TextEditing` is the editing model, no
   Div: the text (an `icu::UnicodeString`), an anchor and a caret (the selection is the sorted pair; Shift extends it),
   the column line moves keep, `multiline` (one line turns inserted line returns into spaces) and `readOnly` (edits
   refused; selecting, moving and copying kept); `insert` (the caret moves by what was inserted), `erase`,
@@ -1188,7 +1193,7 @@ lives in `namespace psychic_ui`.
   clipboard is a `TextEditing::Clipboard`. Its tests need no Div (`tests/text/text_editing_tests.cpp`, a fake monospaced
   geometry). `TextLayout` wraps SkParagraph (shaping, bidi, font fallback, wrapping, alignment) and answers the
   geometry: `caretRect(index)` (a zero-width rectangle a line high; on an empty line, where the alignment puts the first
-  character; paragraphs are left to right whatever `textDirection`, which only Yoga gets) and `indexAt(x, y)`;
+  character in the text's direction) and `indexAt(x, y)`;
   a line that ends the text or before a line return is aligned with its trailing spaces as far as they fit, moved from
   where SkParagraph, which leaves them out, puts it (`placeLines`, for the carets, hits, glyphs and selection alike), so
   the text makes room for a space typed; those that don't fit, and those where a line wraps, hang past the edge, the

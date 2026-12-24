@@ -71,6 +71,14 @@ namespace psychic_ui {
         void setMultiline(bool multiline);
 
         /**
+         * The base direction: the side lines start from (`TextAlign::Start`) and overflow away from, and the order
+         * of runs of different directions. Left to right unless it is `Rtl`.
+         */
+        void setDirection(TextDirection direction);
+
+        [[nodiscard]] TextDirection direction() const;
+
+        /**
          * The width of the widest line when nothing wraps
          */
         float maxContentWidth();
@@ -110,8 +118,8 @@ namespace psychic_ui {
         unsigned int indexAt(float x, float y);
 
         /**
-         * The x where the visible text ends when it's cut at the width: the end of the last
-         * glyph cluster that fits whole
+         * How wide the visible text is, from the side it starts from, when it's cut at the width: up to the end
+         * of the last glyph cluster that fits whole
          */
         float fittingWidth(float width);
 
@@ -124,6 +132,7 @@ namespace psychic_ui {
         std::u16string                             _text{}; // The only copy
         TextLayoutStyle                            _style{};
         bool                                       _multiline{false};
+        TextDirection                              _direction{TextDirection::Ltr};
         float                                      _width{0.0f};
         float                                      _paragraphWidth{-1.0f}; // What _paragraph is laid out at
         bool                                       _linesValid{false};
@@ -159,6 +168,11 @@ namespace psychic_ui {
         void placeLines(skia::textlayout::Paragraph &paragraph);
 
         /**
+         * Where a line ends, its line return left out (on one line they are spaces)
+         */
+        [[nodiscard]] size_t endBeforeReturn(const skia::textlayout::LineMetrics &line) const;
+
+        /**
          * The line at that height, the nearest above or below them all
          */
         [[nodiscard]] size_t lineNumberAt(float y) const;
@@ -174,6 +188,12 @@ namespace psychic_ui {
          * Whether one line too long ends in an ellipsis: laid out at the box's width, then
          */
         [[nodiscard]] bool ellipsis() const;
+
+        /**
+         * Where the paragraph's left is in the box, once laid out: before the box when one right-to-left line
+         * doesn't fit, as it starts at the box's right
+         */
+        [[nodiscard]] float left() const;
 
         /**
          * The line holding the caret before the character at the index (a wrapped line's end is the next line's start)
