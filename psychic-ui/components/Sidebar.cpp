@@ -383,8 +383,9 @@ namespace psychic_ui {
                     MouseEvent click = row->mouseEventAtCenter();
                     click.button     = MouseButton::LEFT;
                     row->clicked.emit(click);
+                    return true;
                 }
-                return true;
+                return false;
             case Key::RIGHT:
                 if (item && !item->items().empty()) {
                     item->expanded(true);

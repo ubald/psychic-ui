@@ -1080,6 +1080,181 @@ TEST_CASE("Reentrancy: a sidebar removed as collapsing an item focuses it", "[re
     CHECK(parent.children().empty());
 }
 
+TEST_CASE("Reentrancy: detached row removed in selection handler clears its owner", "[reentrancy]") {
+    struct ProbeRow : SelectableRow {
+        bool hasOwner() const { return owner() != nullptr; }
+    };
+
+    std::shared_ptr<Div> held{};
+    ProbeRow            *detached{nullptr};
+    ProbeRow            *sibling{nullptr};
+    {
+        F    fixture;
+        auto list = std::shared_ptr<List>(std::make_unique<List>());
+        fixture.window->appContainer().add(list);
+        auto &first   = list->add<Div>().add<ProbeRow>();
+        auto &wrapper = list->add<Div>();
+        auto &second  = wrapper.add<ProbeRow>();
+        auto &nested  = wrapper.add<ProbeRow>();
+        fixture.layout();
+        REQUIRE(first.hasOwner());
+        REQUIRE(second.hasOwner());
+        REQUIRE(nested.hasOwner());
+
+        held     = wrapper.shared_from_this();
+        detached = &second;
+        sibling  = &nested;
+        list->onSelectionChange([&](const ListRow *) {
+            if (wrapper.parent()) {
+                list->remove(wrapper);
+            }
+        });
+        fixture.key(Key::TAB);
+        fixture.key(Key::DOWN);
+        CHECK(list->selection() == nullptr);
+        // stillIn() -> forget() clears the selected detached row's owner right away
+        CHECK_FALSE(second.hasOwner());
+    }
+    // Once the RowGroup is gone, any other row still inside the detached subtree also has no live owner
+    CHECK_FALSE(detached->hasOwner());
+    CHECK_FALSE(sibling->hasOwner());
+    held.reset();
+}
+
+TEST_CASE("Reentrancy: a detached tree node removed in onSelectionChange can outlive its tree", "[reentrancy]") {
+    std::shared_ptr<TreeNode> held{};
+    {
+        F    fixture;
+        auto tree = std::shared_ptr<Tree>(std::make_unique<Tree>()); // Apart from its control block, for ASan
+        fixture.window->appContainer().add(tree);
+        auto &a = tree->node("a");
+        auto &b = tree->node("b");
+        auto &c = b.node("b1");
+        b.expanded(true);
+        fixture.layout();
+
+        SECTION("removed on keyboard selection") {
+            held = std::static_pointer_cast<TreeNode>(b.shared_from_this());
+            tree->onSelectionChange([&](const TreeNode *node) {
+                if (node == &b && b.parent()) {
+                    tree->remove(b);
+                }
+            });
+            fixture.key(Key::TAB);
+            fixture.key(Key::DOWN);
+            CHECK(tree->selection() == nullptr);
+            CHECK(a.row().focusEnabled());
+        }
+        SECTION("removed on click selection") {
+            held = std::static_pointer_cast<TreeNode>(b.shared_from_this());
+            tree->onSelectionChange([&](const TreeNode *node) {
+                if (node == &b && b.parent()) {
+                    tree->remove(b);
+                }
+            });
+            fixture.click(b.row());
+            CHECK(tree->selection() == nullptr);
+        }
+        SECTION("removed on collapse selection") {
+            tree->select(&c.row());
+            held = std::static_pointer_cast<TreeNode>(b.shared_from_this());
+            tree->onSelectionChange([&](const TreeNode *node) {
+                if (node == &b && b.parent()) {
+                    tree->remove(b);
+                }
+            });
+            b.expanded(false);
+            CHECK(tree->selection() == nullptr);
+            CHECK(a.row().focusEnabled());
+        }
+        SECTION("removed together with the tree in onSelectionChange") {
+            held = std::static_pointer_cast<TreeNode>(b.shared_from_this());
+            tree->onSelectionChange([&](const TreeNode *node) {
+                if (node == &b && b.parent()) {
+                    tree->remove(b);
+                    fixture.window->appContainer().remove(*tree);
+                }
+            });
+            fixture.key(Key::TAB);
+            fixture.key(Key::DOWN);
+            tree.reset();
+        }
+        SECTION("parent removed when child is selected") {
+            held = std::static_pointer_cast<TreeNode>(b.shared_from_this());
+            tree->onSelectionChange([&](const TreeNode *node) {
+                if (node == &c && b.parent()) {
+                    tree->remove(b);
+                }
+            });
+            fixture.click(c.row());
+            CHECK(tree->selection() == nullptr);
+        }
+        SECTION("removed directly with nested children") {
+            held = std::static_pointer_cast<TreeNode>(b.shared_from_this());
+            tree->remove(b);
+        }
+    }
+    // Tree is destroyed above; destroying held must not dereference the freed Tree
+    held.reset();
+}
+
+TEST_CASE("Reentrancy: a tree node moved to another tree in onSelectionChange keeps its new owner", "[reentrancy]") {
+    F    fixture;
+    auto tree1 = std::shared_ptr<Tree>(std::make_unique<Tree>());
+    auto tree2 = std::shared_ptr<Tree>(std::make_unique<Tree>());
+    fixture.window->appContainer().add(tree1);
+    fixture.window->appContainer().add(tree2);
+    auto &a = tree1->node("a");
+    auto &b = tree1->node("b");
+    fixture.layout();
+
+    tree1->onSelectionChange([&](const TreeNode *node) {
+        if (node == &b && b.parent() == tree1.get()) {
+            tree2->add(b.shared_from_this());
+        }
+    });
+    fixture.key(Key::TAB);
+    fixture.key(Key::DOWN);
+    CHECK(tree1->selection() == nullptr);
+    CHECK(a.row().focusEnabled());
+    CHECK(tree2->selectedNode() == &b);
+
+    // Destroy tree1 first, then destroy b while tree2 is still alive: tree2 must still forget b
+    fixture.window->appContainer().remove(*tree1);
+    tree1.reset();
+    tree2->remove(b);
+    CHECK(tree2->selection() == nullptr);
+}
+
+TEST_CASE("Reentrancy: detached nested sidebar items outlive their sidebar and don't mutate it", "[reentrancy]") {
+    std::shared_ptr<SidebarItem> held{};
+    {
+        F    fixture;
+        auto sidebar = std::shared_ptr<Sidebar>(std::make_unique<Sidebar>());
+        auto &plain  = fixture.window->appContainer().add<Div>();
+        fixture.window->appContainer().add(sidebar);
+        auto &section = sidebar->section("S");
+        auto &first   = section.item("First");
+        auto &parent  = section.item("Parent");
+        auto &child   = parent.item("Child").selectable(false);
+        parent.expanded(true);
+        fixture.layout();
+        REQUIRE(first.focusEnabled());
+
+        held = std::static_pointer_cast<SidebarItem>(parent.shared_from_this());
+        section.remove(parent);
+
+        // Moving the detached parent (with its nested child) into a plain Div and clicking the child must not
+        // steal the sidebar's Tab stop
+        plain.add(parent.shared_from_this());
+        fixture.layout();
+        fixture.click(child);
+        CHECK(first.focusEnabled());
+        CHECK_FALSE(child.focusEnabled());
+    }
+    held.reset();
+}
+
 TEST_CASE("Reentrancy: a sidebar item removed as a key makes it current leaves the sidebar reachable by Tab", "[reentrancy]") {
     F     fixture;
     auto &sidebar = fixture.window->appContainer().add<Sidebar>();

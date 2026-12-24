@@ -76,6 +76,11 @@ namespace psychic_ui {
         }
 
         /**
+         * Whether it was laid out once: until then `caretRect` and `indexAt` don't know its size, so nor its lines
+         */
+        [[nodiscard]] bool laidOut() const { return layoutReady; }
+
+        /**
          * How far one line is scrolled left, to show its caret
          */
         float offsetX() const;

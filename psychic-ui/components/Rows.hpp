@@ -45,9 +45,13 @@ namespace psychic_ui {
     protected:
         friend class RowGroup;
 
-        bool     _selected{false};
-        RowGroup *_owner{nullptr}; // The group it joined, while it is in it
+        bool               _selected{false};
+        std::weak_ptr<Div> _owner{}; // The group it joined, while it is in it
 
+        /**
+         * The group it joined, while it is still alive
+         */
+        std::shared_ptr<RowGroup> owner() const;
         void updateSelected(bool selected);
         void added() override;
 
@@ -76,7 +80,8 @@ namespace psychic_ui {
      * and the keyboard, with a single row in the Tab order (the selection, else the first). It skips the rows that
      * are disabled, hidden or not displayed, by themselves or by what holds them in the group (`reaches`).
      * Up and Down move the focus and the selection to the previous or next row, Home and End to the first and last, Space selects the
-     * focused row; the row moved to is scrolled into view in the nearest scrolling ancestor. A group whose
+     * focused row (when that one was disabled or hidden meanwhile, the key isn't used);
+     * the row moved to is scrolled into view in the nearest scrolling ancestor. A group whose
      * selection doesn't follow the focus (`selectionFollowsFocus`, a sidebar) only moves the focus, and its Tab stop
      * goes back to the selection once the focus leaves it. A subclass emits its own typed signal from
      * `selectionUpdated` and may handle more keys (`handleRowKey`).

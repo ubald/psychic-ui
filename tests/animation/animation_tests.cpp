@@ -9,6 +9,7 @@
 #include <vector>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <psychic-ui/Div.hpp>
 #include <psychic-ui/Window.hpp>
 #include <psychic-ui/animation/Animation.hpp>
@@ -634,6 +635,108 @@ TEST_CASE("Turning on reduced motion asks for the frame that shows where what mo
         CHECK(system.wakes == 0);
         CHECK(window->untilNextFrame(1000ms) == std::nullopt);
     }
+}
+
+TEST_CASE("Reducing motion in a callback ends the whole frame's animations once", "[animation][reduced-motion]") {
+    Scene scene;
+    scene.frame(0ms);
+    REQUIRE_FALSE(scene.window->needsFrame());
+    constexpr Timing timing{100ms, Ease::Linear};
+    Animated<float> offset{scene.box, 0, timing};
+    offset.to(10);
+    std::vector<float> before, caller, after;
+    scene.box->animate(0, 1, timing, [&](float t) { before.push_back(t); });
+    const bool midway = GENERATE(true, false);
+    scene.box->animate(0, 1, Timing{midway ? 100ms : 50ms, Ease::Linear}, [&](float t) {
+        caller.push_back(t);
+        if (t > 0) {
+            scene.window->reducedMotion(true); // Again at the end if called midway
+        }
+    });
+    scene.box->animate(0, 1, timing, [&](float t) { after.push_back(t); });
+
+    scene.window->updateAnimations(50ms);
+    CHECK_FALSE(scene.window->animating());
+    CHECK(scene.window->needsFrame());
+    CHECK(offset.value() == 10);
+    CHECK_FALSE(offset.animating());
+    scene.window->updateStylesAndLayout();
+    CHECK_FALSE(scene.window->needsFrame());
+    scene.frame(75ms);
+    CHECK(before == std::vector<float>{0, 0.5f, 1});
+    CHECK(caller == (midway ? std::vector<float>{0, 0.5f, 1} : std::vector<float>{0, 1}));
+    CHECK(after == std::vector<float>{0, 1});
+}
+
+TEST_CASE("Turning motion back on in the same callback only affects new animations", "[animation][reduced-motion]") {
+    Scene scene;
+    const auto detached = scene.window->appContainer().add<Div>().shared_from_this();
+    constexpr Timing timing{100ms, Ease::Linear};
+    std::vector<float> seen;
+    Animated<float> next{scene.box, 0, Timing{50ms}};
+    scene.frame(0ms);
+    next.to(5); // Finishes this frame, then starts again in the callback
+    detached->animate(0, 1, timing, [&](float t) { seen.push_back(t); });
+    scene.box->animate(0, 1, Timing{50ms}, [&](float t) {
+        if (t == 1) {
+            scene.window->appContainer().remove(detached);
+            scene.window->reducedMotion(true).reducedMotion(false);
+            next.timing(timing).to(10);
+        }
+    });
+    scene.window->updateAnimations(50ms);
+    CHECK(seen == std::vector<float>{0, 0.5f, 1});
+    CHECK(next.value() == 5);
+    CHECK(next.animating());
+    scene.window->updateAnimations(150ms);
+    CHECK(next.value() == 10);
+    CHECK_FALSE(scene.window->animating());
+}
+
+TEST_CASE("A finish callback can change the tree, start animations and change motion again", "[animation][reduced-motion]") {
+    Scene scene;
+    const auto other = std::make_shared<MotionWindow>();
+    auto &removed = scene.window->appContainer().add<Div>();
+    auto &moved = scene.window->appContainer().add<Div>();
+    constexpr Timing timing{100ms, Ease::Linear};
+    Animated<float> value{&moved, 0, timing};
+    std::vector<float> gone, instant, next, last;
+    scene.frame(0ms);
+    other->updateAnimations(0ms);
+    const bool reduceAgain = GENERATE(false, true);
+    scene.box->animate(0, 1, timing, [&](float t) {
+        if (t > 0 && t < 1) {
+            scene.window->reducedMotion(true);
+        } else if (t == 1) {
+            scene.window->appContainer().remove(removed);
+            other->appContainer().add(moved.shared_from_this());
+            value.to(2);
+            scene.box->animate(0, 1, timing, [&](float v) { instant.push_back(v); });
+            scene.window->reducedMotion(false);
+            scene.box->animate(0, 1, timing, [&](float v) { next.push_back(v); });
+            if (reduceAgain) {
+                scene.window->reducedMotion(true);
+            }
+        }
+    });
+    removed.animate(0, 1, timing, [&](float t) { gone.push_back(t); });
+    value.to(1);
+    scene.box->animate(0, 1, timing, [&](float t) { last.push_back(t); });
+
+    scene.window->updateAnimations(50ms);
+    CHECK(gone == std::vector<float>{0});
+    CHECK(instant == std::vector<float>{0, 1});
+    CHECK(last == std::vector<float>{0, 1});
+    CHECK(scene.window->reducedMotion() == reduceAgain);
+    CHECK(scene.window->animating() == !reduceAgain);
+    CHECK(next.size() == (reduceAgain ? 2 : 1));
+    scene.window->updateAnimations(150ms);
+    CHECK(next == std::vector<float>{0, 1});
+    CHECK_FALSE(scene.window->animating());
+    CHECK(value.animating());
+    other->updateAnimations(100ms);
+    CHECK(value.value() == 2);
+    CHECK_FALSE(other->animating());
 }
 
 TEST_CASE("A switch's thumb springs to its side", "[animation][switch]") {
