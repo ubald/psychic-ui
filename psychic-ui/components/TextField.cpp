@@ -61,6 +61,13 @@ namespace psychic_ui {
             view.globalToLocal(x, y, static_cast<int>(event.windowX), static_cast<int>(event.windowY));
             return view.indexAt(static_cast<float>(x), static_cast<float>(y));
         }
+
+        /**
+         * Whether a key moves the caret by where the lines are, in a text on several lines
+         */
+        bool movesByLines(const Key key, const Mod mod) {
+            return key == Key::UP || key == Key::DOWN || ((key == Key::HOME || key == Key::END) && !mod.ctrl);
+        }
     }
 
     TextFieldBase::TextFieldBase() {
@@ -121,16 +128,21 @@ namespace psychic_ui {
     }
 
     bool TextFieldBase::handleKey(const Key key, const Mod mod) {
-        const Text *view = this->view();
-        if (!_enabled || !view) {
+        if (!_enabled || !this->view()) {
             return false;
         }
-        const auto keepAlive = weak_from_this().lock(); // What a key does may remove this field from its parent
+        const auto    keepAlive = weak_from_this().lock(); // What a key does may remove this field from its parent
+        const Window *before    = window();
         if (fieldKey(key, mod)) {
             return true;
         }
-        if (!keepsKey(key, mod)) {
+        // Asked for after `fieldKey`, which may have replaced the skin, disabled the field or taken it out of the window
+        const Text *view = this->view();
+        if (!_enabled || !view || window() != before || !keepsKey(key, mod)) {
             return false;
+        }
+        if (!view->laidOut() && _editing.multiline() && movesByLines(key, mod)) {
+            return true; // A new view doesn't know its lines before its first layout: the caret stays
         }
         WindowClipboard clipboard{window()};
         apply(_editing.handleKey(key, mod, *view, clipboard));
@@ -138,20 +150,15 @@ namespace psychic_ui {
     }
 
     void TextFieldBase::handlePress(const MouseEvent &event) {
-        if (!_enabled || !this->view() || event.button != MouseButton::LEFT) {
+        // The press gave the field the focus; a handler of `focused` may have taken it out of the window since
+        Window *window = this->window();
+        if (!_enabled || !_focused || !window || !this->view() || event.button != MouseButton::LEFT) {
             return;
         }
         const auto keepAlive = weak_from_this().lock(); // What a press does may remove this field from its parent
-        if (fieldPress(event)) {
-            return;
-        }
-        const Text *view = this->view();
-        if (!view) {
-            return;
-        }
-        // 1 click: the caret, 2: the word, 3: the sentence, 4: everything
-        apply(_editing.selectAt(indexAt(*view, event), std::max(1u, event.clickCount), event.modifiers.shift));
-        _onMouseMove = window()->mouseMoved.subscribe(
+        // Before `fieldPress`, so that what ends a drag ends it there too: the field disabled, blurred or removed from
+        // the window, even if it is back since
+        _onMouseMove = window->mouseMoved.subscribe(
             [this](const MouseEvent &move) {
                 // Asked for on each move: a new skin replaces the view, which can't say where the mouse is in its text
                 // until it is laid out
@@ -160,12 +167,23 @@ namespace psychic_ui {
                 }
             }
         );
+        const bool  used = fieldPress(event);
+        const Text *view = this->view(); // After `fieldPress`, which may have replaced the skin
+        if (used || !view || !view->laidOut()) {
+            _onMouseMove.disconnect(); // Nothing to select from
+        }
+        if (!_onMouseMove.connected()) {
+            return;
+        }
+        // 1 click: the caret, 2: the word, 3: the sentence, 4: everything
+        apply(_editing.selectAt(indexAt(*view, event), std::max(1u, event.clickCount), event.modifiers.shift));
     }
 
     void TextFieldBase::apply(const TextEditing::Edit edit) {
         if (edit == TextEditing::Edit::None) {
             return;
         }
+        const auto keepAlive = weak_from_this().lock(); // A handler (of the scroll too) may remove this field from its parent
         show();
         const bool edited = has(edit, TextEditing::Edit::Text);
         if (!edited && isValid()) {
@@ -175,7 +193,6 @@ namespace psychic_ui {
         }
         if (edited) {
             textChanged();
-            const auto keepAlive = weak_from_this().lock(); // A handler may remove this field from its parent
             const Telling telling{_telling};
             textEdited();
         }
@@ -211,6 +228,9 @@ namespace psychic_ui {
         const SkRect caret = view->caretRect(_editing.caret());
         if (_editing.multiline()) {
             view->scrollIntoView(caret);
+            if (view != this->view()) {
+                return; // A handler of the scroll replaced the skin: the new view reveals it once laid out
+            }
         }
 
         // Where the caret's line is, across the view, in window coordinates
