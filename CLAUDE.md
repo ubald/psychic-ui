@@ -109,6 +109,20 @@ No preset but `windows` sets a generator, so it stays CMake's default (Make), no
   a triplet that builds debug libraries too links `/MDd` ICU and HarfBuzz in Debug next to `/MD` Skia, LNK2038). CLion:
   a Visual Studio toolchain on the Build Tools, architecture `amd64`, and the `windows` preset enabled in CMake's
   profiles. CI doesn't build Windows.
+- **Worktrees**: `tools/worktree.py` (Python 3, no packages; plain git and CMake underneath, never needed to build) sets
+  up, builds and tests a worktree or a clone on the three platforms: `setup`, `build` (the tests; `--all` for the rest),
+  `test` (`-- <arguments>` for `psychic-ui-tests`), with `--preset` (`windows` on Windows, else `debug`) and `-j`
+  (`JOBS`, else every core: lower it when several build at once). `setup -- <cmake arguments>` passes them to CMake
+  (`-DCMAKE_CXX_COMPILER=g++-14`). In a worktree, submodules borrow the main checkout's git objects
+  (`git clone --shared` from its `.git/modules`, which must stay). What every checkout would build again is built once,
+  under a lock, into `PSYCHIC_UI_CACHE` (default `~/.cache/psychic-ui`, `~/Library/Caches/psychic-ui` or
+  `%LOCALAPPDATA%\psychic-ui`), in `<preset>-<key>/`: Skia's libraries (`PSYCHIC_UI_SKIA_DIR`), vcpkg's packages
+  (`VCPKG_INSTALLED_DIR`, with `VCPKG_MANIFEST_INSTALL=OFF`), and the SDL3, GLFW and Catch2 that CMake downloads,
+  installed in `prefix/` (`SDL3_DIR`, `glfw3_DIR`, `Catch2_DIR`; `PSYCHIC_UI_INSTALL_FETCHED` gives the first two their
+  install rules). The key hashes what they depend on (`dependencies_key`: Skia's commit, the CMake files' dependency
+  parts, `CMakePresets.json`, `vcpkg.json`, the compilers, the system's ICU and HarfBuzz versions, the CMake arguments);
+  a new input of theirs must be added there. `setup --fresh` builds them again; nothing prunes the cache. On Windows it
+  enters the Developer environment itself; where CMake is missing and Nix is there, it runs in the flake's shell.
 - Non-Debug shared builds strip the library after linking; use the `debug` preset when debugging.
 - `make doc` generates Doxygen docs when Doxygen is installed; the `doc` target only exists when psychic-ui is the
   top-level project. It writes `docs/html/`, which git ignores: the API reference isn't committed,

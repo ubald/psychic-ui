@@ -68,6 +68,10 @@ endif ()
 
 include(FetchContent)
 
+# For tools/worktree.py, which builds the SDL3 and GLFW fetched below once and installs them for every checkout
+option(PSYCHIC_UI_INSTALL_FETCHED "Give the fetched SDL3 and GLFW their install rules" OFF)
+mark_as_advanced(PSYCHIC_UI_INSTALL_FETCHED)
+
 # SDL3: an installed one if there is one, otherwise this release, built static with only what windows,
 # events and OpenGL need
 if (PSYCHIC_UI_BUILD_SDL3)
@@ -81,7 +85,7 @@ if (PSYCHIC_UI_BUILD_SDL3)
     set(SDL_TEST_LIBRARY OFF)
     set(SDL_TESTS OFF)
     set(SDL_EXAMPLES OFF)
-    set(SDL_INSTALL OFF)
+    set(SDL_INSTALL ${PSYCHIC_UI_INSTALL_FETCHED})
     set(SDL_AUDIO OFF)
     set(SDL_CAMERA OFF)
     set(SDL_GPU OFF)
@@ -112,7 +116,7 @@ if (PSYCHIC_UI_BUILD_GLFW_ADAPTER)
     set(GLFW_BUILD_EXAMPLES OFF)
     set(GLFW_BUILD_TESTS OFF)
     set(GLFW_BUILD_DOCS OFF)
-    set(GLFW_INSTALL OFF)
+    set(GLFW_INSTALL ${PSYCHIC_UI_INSTALL_FETCHED})
     # Wayland only when its development files are there (GLFW stops otherwise), and not next to a
     # fetched, static SDL3: both compile the same Wayland protocol code, whose symbols then clash
     # when linked together. X11 always.

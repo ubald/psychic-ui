@@ -236,6 +236,16 @@ cmake --build --preset debug -j"$(nproc)"
 - `-DPSYCHIC_UI_SKIA_DIR=<dir>` links an already built Skia instead of building one (for instance another build
   directory's `extlib/skia/build`).
 
+Working in several git worktrees or clones? `tools/worktree.py` sets one up without building Skia, SDL3, GLFW, Catch2 or
+vcpkg's packages again: the first run builds them into a cache in your user directory, the next ones reuse it. It needs
+the same tools as above, and works the same on Linux, macOS and Windows (where it is `python`, from any prompt):
+
+```sh
+python3 tools/worktree.py setup             # submodules, shared dependencies, configure
+python3 tools/worktree.py test              # builds and runs the tests; arguments for them go after --
+python3 tools/worktree.py build --all       # everything, the demo too
+```
+
 [CLAUDE.md](CLAUDE.md) has the details for every platform, the CMake options and the whole architecture.
 
 ### The demo
