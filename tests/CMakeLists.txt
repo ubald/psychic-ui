@@ -138,6 +138,7 @@ if (PSYCHIC_UI_BUILD_TESTS)
         div/press_tests.cpp
         div/scroll_tests.cpp
         div/focus_tests.cpp
+        div/focus_handler_tests.cpp
         div/ownership_tests.cpp
         components/modal_input_tests.cpp
         components/rows_tests.cpp

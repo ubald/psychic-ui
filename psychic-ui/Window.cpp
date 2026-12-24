@@ -1519,11 +1519,34 @@ namespace psychic_ui {
         }
     }
 
+    namespace {
+        /**
+         * Owns these divs while handlers run: one may remove another
+         */
+        std::vector<std::shared_ptr<Div>> keepAlive(const std::vector<Div *> &divs) {
+            std::vector<std::shared_ptr<Div>> held{};
+            held.reserve(divs.size());
+            for (Div *div: divs) {
+                held.push_back(div->weak_from_this().lock());
+            }
+            return held;
+        }
+    }
+
     void Window::requestFocus(Div *component, const bool visible) {
         // Build the path
         std::vector<Div *> path{};
         for (Div *ancestor = component; ancestor != nullptr; ancestor = ancestor->parent()) {
             path.insert(path.begin(), ancestor);
+        }
+        // What is being removed goes away with the focus, even if its blur handler asks for it back
+        path.erase(
+            std::ranges::find_if(path, [](const Div *div) { return div->parent() && div->parent()->childIndex(div) < 0; }),
+            path.end()
+        );
+        // When handlers keep asking, the focus only goes back along its path (a div removed from it)
+        if (_focusMoves > maxFocusRequests && std::ranges::mismatch(path, _focusPath).in1 != path.end()) {
+            return;
         }
 
         // A disabled or hidden div doesn't take the focus (a press on a disabled field, a popup giving it back to a
@@ -1545,27 +1568,102 @@ namespace psychic_ui {
         }
         _focusLost = lost ? lost->weak_from_this() : std::weak_ptr<Div>{};
 
-        if (visible != _focusVisible) {
-            _focusVisible = visible;
-            for (Div *div: _focusPath) {
-                div->setFocused(false); // Restyled as it is focused again below: `:focus-visible` changed
-            }
+        focusVisible(visible);
+        // A handler of a move going on may be asking: this one replaces it, unless it goes there already
+        if (_focusTarget && path == *_focusTarget) {
+            return;
         }
+        const bool nested = _focusMoves > 0;
+
+        // Handlers may remove any of these, the window too, and ask for the focus: each leaves `_focusTarget` pointing
+        // elsewhere if it did, and this move stops there. A div `hasFocus()` from when it is told it has it until it is
+        // told it lost it, so the move that replaces this one knows what is left to tell.
+        const std::vector<Div *> leaving     = _focusPath;
+        const auto               heldLeaving = keepAlive(leaving);
+        const auto               heldPath    = keepAlive(path);
+        struct Move {
+            Window                   &window;
+            const std::vector<Div *> &path;
+
+            Move(Window &moving, const std::vector<Div *> &target) : window(moving), path(target) {
+                ++window._focusMoves;
+                window._focusTarget = &path;
+            }
+
+            Move(const Move &) = delete;
+            Move &operator=(const Move &) = delete;
+            Move(Move &&) = delete;
+            Move &operator=(Move &&) = delete;
+
+            ~Move() {
+                --window._focusMoves;
+                if (window._focusTarget == &path) {
+                    window._focusTarget = nullptr;
+                }
+            }
+        };
+        const Move move{*this, path};
 
         // Compare with current and unfocus
-        for (Div *div: _focusPath) {
-            auto it = std::ranges::find(path, div);
-            if (it == path.cend()) {
-                div->setFocused(false);
-                div->blurred.emit();
-            }
+        if (!blurLeaving(leaving)) {
+            return;
         }
 
         // Set new focus path
-        _focusPath = std::move(path);
-        for (Div *div: _focusPath) {
-            div->setFocused(true);
-            div->focused.emit();
+        _focusPath = path;
+        const Div *holder = deepest(path, [](const Div *div) { return div->focusEnabled(); });
+        bool       held   = false; // Whether we're past the holder: disabled now, it keeps the focus
+        Div       *parent = nullptr;
+        for (auto it = path.begin(); it != path.end(); ++it) {
+            Div *div = *it;
+            // Removed or disabled by a handler since, with what is around it or not: the path stops before it, and Tab
+            // goes on from what was disabled
+            if (div->parent() != parent
+                || (!held && std::any_of(path.begin(), std::next(it), [](const Div *on) { return !on->enabled(); }))) {
+                requestFocus(div->parent() == parent ? div : parent, _focusVisible);
+                return;
+            }
+            // Focused again when it was already, but only once whatever its handlers ask
+            if (!nested || !div->hasFocus()) {
+                div->setFocused(true);
+                div->focused.emit();
+                if (_focusTarget != &path) {
+                    return;
+                }
+            }
+            held   = held || div == holder;
+            parent = div;
+        }
+    }
+
+    bool Window::blurLeaving(const std::vector<Div *> &leaving) {
+        const std::vector<Div *> *target = _focusTarget;
+        for (Div *div: leaving) {
+            if (div->hasFocus() && std::ranges::find(*target, div) == target->end()) {
+                div->setFocused(false);
+                div->blurred.emit();
+                if (_focusTarget != target) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    bool Window::focusGoesTo(const Div &div) const {
+        const std::vector<Div *> &path = _focusTarget ? *_focusTarget : _focusPath;
+        return std::ranges::find(path, &div) != path.end();
+    }
+
+    void Window::releaseFocus(Div &removed) {
+        const auto from = std::ranges::find(_focusPath, &removed);
+        if (from == _focusPath.end()) {
+            return;
+        }
+        if (_focusTarget && !focusGoesTo(removed)) {
+            blurLeaving({from, _focusPath.end()}); // Told while it is still in the window; the move goes on
+        } else {
+            requestFocus(removed.parent());
         }
     }
 
@@ -1973,20 +2071,6 @@ namespace psychic_ui {
             path.push_back(this);
         }
         return path;
-    }
-
-    namespace {
-        /**
-         * Owns these divs while handlers run: one may remove another
-         */
-        std::vector<std::shared_ptr<Div>> keepAlive(const std::vector<Div *> &divs) {
-            std::vector<std::shared_ptr<Div>> held{};
-            held.reserve(divs.size());
-            for (Div *div: divs) {
-                held.push_back(div->weak_from_this().lock());
-            }
-            return held;
-        }
     }
 
     template<class... T>

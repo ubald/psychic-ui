@@ -363,6 +363,18 @@ lives in `namespace psychic_ui`.
   first half a step in from the corner; discs of `dotGridRadius`), clipped to its border box, only the visible dots in
   one `drawPoints`: a style property rather than a paint primitive, so a skin set's rules can give any div a canvas
   (Float's `AppShell`) without a skin or a subclass.
+- **Focus requests from handlers**: `requestFocus` emits `blurred` on what loses the focus, then `focused` on the new
+  path, each outermost first; `focusedDiv()` is the old one until the first `focused`, and a div `hasFocus()` from its
+  own `focused` to its own `blurred`. A handler of either may call `requestFocus`: the focus moves at once, and the move
+  the handler was called for stops (`_focusTarget` no longer points at its path); what it hadn't focused yet emits
+  nothing, what it had emits `blurred` unless it is on the new path, whose divs that keep the focus aren't told again.
+  So the last request wins, and each div gets one `blurred` for its `focused` (a second handler of the same event still
+  runs, after the nested move's events). Asking for the div being focused already only changes `focusVisible()`.
+  Requests nest up to `Window::maxFocusRequests` (64): two divs that send the focus to each other stop there, the next
+  requests ignored, but for those along the current path (a removed div's). What a handler removes, or disables, before
+  the focus gets there stops the path at its parent; what it hides, the next frame settles (see **Focus**). A div removed
+  while the focus is leaving it for elsewhere is told, and doesn't redirect it (`Window::releaseFocus`), nor does a
+  popup that closes then (`Window::focusGoesTo`).
 - **Focus**: a press focuses the deepest div under it (`Window::requestFocus`), the whole path from the root to it;
   `:focus` matches a focused div that is `focusEnabled`. A disabled or hidden div doesn't take the focus: when the
   deepest `focusEnabled` div on the path is one, the path stops at its parent (a press on a disabled field focuses what
