@@ -189,16 +189,18 @@ TEST_CASE("UB-128: an empty field's caret is where its alignment starts the text
     CaretWindow system{window};
     Div         &column = window->appContainer().add<Div>().alignItems(Align::Start).padding(8);
     constexpr int width = 180; // The room for the text
-    const std::vector<std::pair<TextAlign, int>> places{
-        {TextAlign::Start, 0}, {TextAlign::Left, 0}, {TextAlign::Justify, 0},
-        {TextAlign::Center, width / 2}, {TextAlign::End, width}, {TextAlign::Right, width}
+    // Start, Justify and End are at the other side right to left
+    const std::vector<std::pair<TextAlign, std::pair<int, int>>> places{
+        {TextAlign::Start, {0, width}}, {TextAlign::Left, {0, 0}}, {TextAlign::Justify, {0, width}},
+        {TextAlign::Center, {width / 2, width / 2}}, {TextAlign::End, {width, 0}}, {TextAlign::Right, {width, width}}
     };
 
     // `beside` is what the field's skin puts at the end of its text
     auto check = [&](auto &field, float beside = 0.0f) {
         field.width(static_cast<float>(width) + 20 + beside).border(0).paddingHorizontal(10).lineHeight(20);
         for (const auto direction: {TextDirection::Ltr, TextDirection::Rtl}) {
-            for (const auto &[align, place]: places) {
+            for (const auto &[align, sides]: places) {
+                const int place = direction == TextDirection::Rtl ? sides.second : sides.first;
                 CAPTURE(static_cast<int>(direction), static_cast<int>(align));
                 field.textDirection(direction).textAlign(align).text("old");
                 window->requestFocus(&field);

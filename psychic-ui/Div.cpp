@@ -538,6 +538,11 @@ namespace psychic_ui {
         return _height;
     }
 
+    TextDirection Div::resolvedTextDirection() const {
+        // Yoga resolves it down the tree, before it measures the node
+        return YGNodeLayoutGetDirection(_yogaNode) == YGDirectionRTL ? TextDirection::Rtl : TextDirection::Ltr;
+    }
+
     // endregion
 
     // region Style

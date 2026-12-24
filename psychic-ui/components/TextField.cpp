@@ -288,6 +288,13 @@ namespace psychic_ui {
 
     void TextFieldBase::layoutUpdated() {
         Div::layoutUpdated(); // The view first
+        if (const Text *view = this->view()) {
+            // The other way around, the caret isn't where it was
+            const TextDirection direction = view->resolvedTextDirection();
+            if (std::exchange(_direction, direction) != direction && _focused) {
+                _revealCaret = true;
+            }
+        }
         if (_revealCaret) {
             revealCaret();
         }

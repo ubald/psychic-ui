@@ -570,6 +570,12 @@ namespace psychic_ui {
         int getWidth() const;
         int getHeight() const;
 
+        /**
+         * `Ltr` or `Rtl`: the direction the layout gave this div, its own `textDirection`, else (`Inherit`) its
+         * parent's, left to right at the root
+         */
+        TextDirection resolvedTextDirection() const;
+
         // endregion
 
         // region Bounds
