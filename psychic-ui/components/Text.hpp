@@ -81,7 +81,8 @@ namespace psychic_ui {
         [[nodiscard]] bool laidOut() const { return layoutReady; }
 
         /**
-         * How far one line is scrolled left, to show its caret
+         * How far one line is scrolled left from where it starts, to show its caret: negative (scrolled right) when it
+         * is laid out right to left, like CSS's scrollLeft
          */
         float offsetX() const;
 

@@ -302,11 +302,9 @@ namespace psychic_ui {
 
     void Window::setWindowVisible(bool value) {
         if (_windowVisible != value) {
+            const auto keepAlive = weak_from_this().lock(); // A release handler may close the window
             _windowVisible = value;
-            if (_windowVisible && _touchPhase != TouchPhase::None) {
-                _fingers.clear(); // They may have lifted unseen while the window was hidden
-                touchAbort();
-            }
+            cancelPresses(); // Also on showing: input may have arrived while hidden
             if (_systemWindow) {
                 _systemWindow->setVisible(_windowVisible);
             }
@@ -1011,8 +1009,9 @@ namespace psychic_ui {
 
         // Its generations are its own
         _appliedRules       = std::nullopt;
-        _restoredGeneration = _styleManager->clearedGeneration();
         _onRulesInvalidated = _styleManager->invalidated.subscribe([this] { requestFrame(); });
+        // Restore the divs already here. Those added before the next frame declare their rules on attachment.
+        restoreRuntimeStyles();
     }
 
     void Window::restoreRuntimeStyles() {
@@ -1248,11 +1247,12 @@ namespace psychic_ui {
     }
 
     void Window::touchAbort() {
+        const auto phase = std::exchange(_touchPhase, TouchPhase::None); // A handler may hide the window
         // A finger's drag ends with its gesture, without a drop
         if (dragAndDrop().heldBy(InputMode::Touch)) {
             cancelDrag();
         }
-        if (_touchPhase == TouchPhase::Pressing) {
+        if (phase == TouchPhase::Pressing && (_buttons & static_cast<unsigned>(_touchButton)) != 0) {
             // Released, without a click
             _buttons &= ~static_cast<unsigned>(_touchButton);
             Div::handleMouseRelease(touchEvent(_touchX, _touchY, _touchButton, false));
@@ -1509,6 +1509,17 @@ namespace psychic_ui {
 
     namespace {
         /**
+         * Whether a div is hidden or not displayed itself. Its inline style, which wins over any rule, counts before
+         * the next style pass.
+         */
+        bool hidden(const Div &div) {
+            const Style  &style   = div.style();
+            const bool    visible = style.has(Property::visible) ? style.visible() : div.visible();
+            const Display display = style.has(Property::display) ? style.display() : div.computedStyle().display();
+            return !visible || display == Display::None;
+        }
+
+        /**
          * Whether a div (and anything inside it) cannot take the focus: disabled, hidden or not displayed, what its
          * inline style says counting before the next style pass (a container just shown or hidden)
          */
@@ -1518,12 +1529,17 @@ namespace psychic_ui {
     }
 
     void Window::settleFocus() {
-        const Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
+        Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
         if (!holder) {
             holder = focusedDiv();
         }
         for (const Div *div: _focusPath) {
             if (div == holder) {
+                if (hidden(*holder)) {
+                    const auto lost = holder->weak_from_this();
+                    requestFocus(holder->parent(), _focusVisible); // Not itself: its computed style may not say so yet
+                    _focusLost = lost; // Tab goes on from its place
+                }
                 return;
             }
             if (shut(*div)) {
@@ -1815,14 +1831,15 @@ namespace psychic_ui {
 
         // Control and the left button is the right one, from its press to its release (macOS)
         if (changed.button == MouseButton::LEFT) {
-            const Mod &mod = changed.modifiers;
-            if (changed.down && _ctrlClickIsRightClick && changed.source != InputMode::Touch && mod.ctrl && !mod.shift && !mod.alt
-                && !mod.super) {
+            if (changed.down) {
+                // A previous Control-click's release may never have arrived.
+                const Mod &mod = changed.modifiers;
+                _ctrlClickHeld = _ctrlClickIsRightClick && changed.source != InputMode::Touch
+                                 && mod.ctrl && !mod.shift && !mod.alt && !mod.super;
+            }
+            if (_ctrlClickHeld) {
                 changed.button = MouseButton::RIGHT;
-                _ctrlClickHeld = true;
-            } else if (!changed.down && _ctrlClickHeld) {
-                changed.button = MouseButton::RIGHT;
-                _ctrlClickHeld = false;
+                _ctrlClickHeld = changed.down;
             }
         }
 
@@ -1884,6 +1901,7 @@ namespace psychic_ui {
                 _clickCount = changed.clickCount;
             }
             _lastPressButton   = changed.button;
+            _lastPressSource   = changed.source;
             _lastPressX        = event.x;
             _lastPressY        = event.y;
             changed.clickCount = _clickCount;
@@ -1944,6 +1962,9 @@ namespace psychic_ui {
         for (Div *div: keyPath()) {
             if (!div->mouseEnabled() || !div->contextMenuRequested.hasSubscriptions()) {
                 continue;
+            }
+            if (!div->enabled() || div->inert()) {
+                return true; // As for a right press, its menu takes the request without opening.
             }
             int originX = 0;
             int originY = 0;
@@ -2041,7 +2062,7 @@ namespace psychic_ui {
         const auto lost   = _focusLost.lock();
         const Div *origin = lost && lost->parent() == focusedDiv() ? lost.get() : focusedDiv();
         std::vector<Div *> list{};
-        // Within the topmost popup that traps the focus (a menu, a dialog), otherwise the app
+        // Within the popup that traps the focus (a menu, a dialog), otherwise the app
         if (Popup *scope = _overlay->focusScope()) {
             focusables(scope, list);
         } else {
@@ -2091,7 +2112,7 @@ namespace psychic_ui {
     bool Window::handleKeyPress(Key key, Mod mod) {
         hideTooltip(false);
         _tooltipSuppressed = true;
-        settleFocus(); // A container disabled since the last frame doesn't get the key
+        settleFocus(); // What was hidden, or a container disabled, since the last frame doesn't get the key
         // Escape cancels a drag before anything else
         if (key == Key::ESCAPE && dragAndDrop().active()) {
             cancelDrag();
@@ -2164,9 +2185,41 @@ namespace psychic_ui {
         // std::cout << "Activated" << std::endl;
     }
 
-    void Window::windowDeactivated() {
-        // The pointer's release may never come back to this window
+    void Window::cancelPresses() {
+        _fingers.clear(); // They may lift unseen
+        if (_touchPhase != TouchPhase::None) {
+            touchAbort();
+        }
         cancelDrag();
+        if (_buttons == 0) {
+            return;
+        }
+
+        // Clear the whole press before calling out: a release handler may hide the window again.
+        unsigned   held = std::exchange(_buttons, 0u);
+        const auto last = std::exchange(_lastPressButton, MouseButton::NONE);
+        _slopTarget.reset();
+        MouseEvent release{.x = _lastPressX, .y = _lastPressY, .windowX = _lastPressX, .windowY = _lastPressY,
+                           .source = _lastPressSource};
+        // GLFW sends synthetic releases after focus loss. SDL may still deliver a release too.
+        _swallowed[static_cast<std::size_t>(release.source)] |= held;
+        requestFrame();
+        // Divs share one pressed state. End left drags first, even if another button went down later.
+        for (const auto button: {MouseButton::LEFT, MouseButton::MIDDLE, MouseButton::RIGHT}) {
+            const auto bit = static_cast<unsigned>(button);
+            if ((held & bit) != 0) {
+                held &= ~bit;
+                release.button     = button;
+                release.buttons    = held;
+                release.clickCount = button == last ? _clickCount : 1;
+                Div::handleMouseRelease(release);
+            }
+        }
+    }
+
+    void Window::windowDeactivated() {
+        const auto keepAlive = weak_from_this().lock();
+        cancelPresses();
     }
 
     void Window::windowMinimized() {

@@ -141,6 +141,28 @@ TEST_CASE("GLFW: the adapter chains to the host's callbacks and gives them back"
     CHECK(host.window->systemWindow() == nullptr);
 }
 
+TEST_CASE("GLFW: the synthetic release after focus loss doesn't click", "[backend][glfw][mouse]") {
+    GLFWHost host;
+    const GLFWSystemWindow adapter(host.window, host.glfwWindow);
+    int clicks = 0;
+    int releases = 0;
+    auto &div = host.window->appContainer().add<Div>().size(100, 100);
+    div.onClick([&] { ++clicks; }).onMouseRelease([&] { ++releases; });
+    host.layout();
+    const auto focus = glfwSetWindowFocusCallback(host.glfwWindow, nullptr);
+    glfwSetWindowFocusCallback(host.glfwWindow, focus);
+    REQUIRE(focus != nullptr);
+    host.cursorCallback()(host.glfwWindow, 50.0, 50.0);
+    host.buttonCallback()(host.glfwWindow, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
+    REQUIRE(div.pressed());
+    focus(host.glfwWindow, GLFW_FALSE);
+    CHECK_FALSE(div.pressed());
+    CHECK(releases == 1);
+    host.buttonCallback()(host.glfwWindow, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
+    CHECK(clicks == 0);
+    CHECK(releases == 1);
+}
+
 TEST_CASE("GLFW: a window has one adapter at a time", "[backend][glfw]") {
     const GLFWHost host;
     const GLFWSystemWindow adapter(host.window, host.glfwWindow);

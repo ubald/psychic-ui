@@ -87,6 +87,7 @@ if (PSYCHIC_UI_BUILD_TESTS)
         components/window_controls_tests.cpp
         components/button_state_tests.cpp
         components/list_tests.cpp
+        components/row_join_tests.cpp
         components/input_tests.cpp
         components/range_tests.cpp
         components/scroll_bar_tests.cpp
@@ -126,6 +127,7 @@ if (PSYCHIC_UI_BUILD_TESTS)
         text/font_tests.cpp
         text/text_style_tests.cpp
         text/text_editing_tests.cpp
+        text/text_direction_tests.cpp
         signals/signal_tests.cpp
         signals/lifetime_tests.cpp
         animation/animation_tests.cpp

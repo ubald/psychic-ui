@@ -1206,6 +1206,40 @@ TEST_CASE("SDL3: touch drags and long presses", "[backend][sdl3][touch]") {
     CHECK(presses.size() == 2);
 }
 
+TEST_CASE("SDL3: a lost pen press doesn't swallow the next tip down", "[backend][sdl3][touch]") {
+    SDL3Fixture sdl;
+    int presses = 0;
+    int clicks = 0;
+    auto &div = sdl.window->appContainer().add<Div>().size(100, 100);
+    div.onMousePress([&] { ++presses; }).onClick([&] { ++clicks; });
+    sdl.layout();
+    auto tip = sdl.event(SDL_EVENT_PEN_DOWN);
+    tip.ptouch.x    = 40.0f;
+    tip.ptouch.y    = 40.0f;
+    tip.ptouch.down = true;
+    sdl.adapter->handleEvent(tip);
+    REQUIRE(div.pressed());
+
+    SECTION("focus lost") {
+        sdl.adapter->handleEvent(sdl.event(SDL_EVENT_WINDOW_FOCUS_LOST));
+        sdl.adapter->handleEvent(sdl.event(SDL_EVENT_WINDOW_FOCUS_GAINED));
+    }
+    SECTION("hidden") {
+        sdl.window->setWindowVisible(false);
+        sdl.window->setWindowVisible(true);
+    }
+
+    CHECK_FALSE(div.pressed());
+    CHECK(clicks == 0);
+    sdl.adapter->handleEvent(tip);
+    CHECK(presses == 2);
+    CHECK(div.pressed());
+    tip.type        = SDL_EVENT_PEN_UP;
+    tip.ptouch.down = false;
+    sdl.adapter->handleEvent(tip);
+    CHECK(clicks == 1);
+}
+
 TEST_CASE("SDL3: a pen works like a mouse, in pen mode", "[backend][sdl3][touch]") {
     SDL3Fixture sdl;
     auto &div = sdl.window->appContainer().add<Div>();

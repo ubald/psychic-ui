@@ -169,6 +169,7 @@ namespace psychic_ui {
         if (visible) {
             SDL_ShowWindow(_sdlWindow);
         } else {
+            _penButtons = 0; // A lost tip or barrel release mustn't suppress the next press
             SDL_HideWindow(_sdlWindow);
         }
     }
@@ -506,7 +507,8 @@ namespace psychic_ui {
                 break;
 
             case SDL_EVENT_WINDOW_FOCUS_LOST:
-                _focused = false;
+                _focused    = false;
+                _penButtons = 0;
                 _window->windowDeactivated();
                 break;
 

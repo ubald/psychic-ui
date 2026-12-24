@@ -714,6 +714,72 @@ TEST_CASE("a div disabled itself keeps the focus it has", "[div][inert][focus]")
     CHECK(p.button.hasFocus());
 }
 
+TEST_CASE("UB-119: a div hidden itself loses the focus it has", "[div][inert][focus]") {
+    for (const auto shut: {hide, undisplay}) {
+        for (const bool frame: {true, false}) {
+            CAPTURE(frame);
+            Shut p;
+            auto &after = p.outer.add<Button>("After");
+            int   keys  = 0;
+            int   blurs = 0;
+            p.outer.onKeyPress([&](Key, Mod) { ++keys; });
+            p.button.onBlur([&] { ++blurs; });
+            p.sys.layout();
+            p.click(50, 30); // On the button's skin, which is on the focus path
+            REQUIRE(p.button.hasFocus());
+            REQUIRE(p.clicks == 1);
+
+            shut(p.button);
+            if (frame) {
+                p.sys.layout();
+                CHECK_FALSE(p.button.hasFocus());
+            }
+            p.window->handleKeyPress(Key::ENTER, {});
+            CHECK(p.clicks == 1);
+            CHECK(keys == 1); // It goes to what is around the button
+            CHECK(blurs == 1);
+            CHECK_FALSE(p.button.hasFocus());
+            CHECK(p.window->focusedDiv() == &p.group);
+
+            p.window->handleKeyPress(Key::TAB, {});
+            CHECK(p.window->focusedDiv() == &after);
+        }
+    }
+}
+
+TEST_CASE("UB-119: Tab right after the focused div is hidden doesn't go back to it", "[div][inert][focus]") {
+    for (const auto shut: {hide, undisplay}) {
+        Shut p;
+        auto &after = p.outer.add<Button>("After");
+        p.sys.layout();
+        p.window->requestFocus(&p.button, true);
+        shut(p.button);
+        p.window->handleKeyPress(Key::TAB, {}); // Before the next frame
+        CHECK(p.window->focusedDiv() == &after);
+    }
+}
+
+TEST_CASE("UB-119: a menu closing right after its trigger is hidden doesn't leave it the focus", "[div][inert][focus][menu]") {
+    for (const auto shut: {hide, undisplay}) {
+        for (const bool frame: {true, false}) {
+            CAPTURE(frame);
+            Shut p;
+            p.window->requestFocus(&p.button, true);
+            p.window->openMenu({Menu::item("One", [] {})}, p.button);
+            p.sys.layout();
+            shut(p.button);
+            p.window->handleKeyPress(Key::ESCAPE, {}); // The styles don't say it is hidden yet
+            if (frame) {
+                p.sys.layout();
+                CHECK_FALSE(p.button.hasFocus());
+            }
+            p.window->handleKeyPress(Key::ENTER, {});
+            CHECK(p.clicks == 0);
+            CHECK(p.window->focusedDiv() == &p.group);
+        }
+    }
+}
+
 TEST_CASE("a field in a container just shown takes the focus at once", "[div][inert][focus]") {
     Shut p;
     auto &field = p.group.add<TextInput>("");

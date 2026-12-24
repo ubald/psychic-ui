@@ -12,6 +12,8 @@
 #include <psychic-ui/psychic-ui.hpp>
 #include <psychic-ui/skins/base/TextInputSkinBase.hpp>
 #include <psychic-ui/skins/desk/DeskSkins.hpp>
+#include <psychic-ui/skins/pivotal/PivotalSkins.hpp>
+#include <psychic-ui/style/StyleManager.hpp>
 #include <psychic-ui/style/Values.hpp>
 #include <psychic-ui/themes/Theme.hpp>
 #include <psychic-ui/themes/pivotal.hpp>
@@ -462,6 +464,65 @@ TEST_CASE("TextInput: text input stops when the focused field is disabled, and s
     CHECK(fixture.calls() == Calls{"stop"}); // Once: not again on the blur
     fixture.first.enabled(true); // Without the focus
     CHECK(fixture.calls().empty());
+}
+
+TEST_CASE("UB-119: a focused field that gets hidden loses the focus and takes no typing", "[components][text-input][text-input-state][focus]") {
+    TextInputFixture fixture;
+    const auto       styles = std::make_shared<StyleManager>();
+    fixture.window->setStyleManager(styles);
+    fixture.window->skinSet<PivotalSkins>();
+    styles->style(".invisible").visible(false);
+    styles->style(".gone").display(Display::None);
+    fixture.systemWindow.layout();
+    int blurs = 0;
+    fixture.first.onBlur([&] { ++blurs; });
+    fixture.focus(fixture.first);
+    REQUIRE(fixture.first.hasFocus());
+    REQUIRE(fixture.calls() == Calls{"start"});
+
+    SECTION("not visible, at the next frame") {
+        fixture.first.visible(false);
+        fixture.systemWindow.layout();
+    }
+    SECTION("not displayed, at the next frame") {
+        fixture.first.display(Display::None);
+        fixture.systemWindow.layout();
+    }
+    SECTION("not visible, at the next key") {
+        fixture.first.visible(false);
+        fixture.window->handleType("x");
+    }
+    SECTION("not displayed, at the next key") {
+        fixture.first.display(Display::None);
+        fixture.window->handleKeyPress(Key::DELETE, Mod{});
+    }
+    SECTION("not visible by a rule") {
+        fixture.first.addClassName("invisible");
+        fixture.systemWindow.layout();
+    }
+    SECTION("not displayed by a rule") {
+        fixture.first.addClassName("gone");
+        fixture.systemWindow.layout();
+    }
+    CHECK(blurs == 1);
+    CHECK_FALSE(fixture.first.hasFocus());
+    CHECK(fixture.window->focusedDiv() == &fixture.group); // What is around it
+    CHECK(fixture.calls() == Calls{"stop"});
+
+    fixture.window->handleType("x");
+    fixture.window->handleKeyPress(Key::DELETE, Mod{});
+    fixture.systemWindow.layout();
+    CHECK(fixture.first.text() == "first");
+    CHECK(blurs == 1);
+    CHECK(fixture.calls().empty());
+
+    // Shown again, it doesn't take the focus back by itself, but it can
+    fixture.first.removeClassName("invisible").removeClassName("gone").visible(true).display(Display::Flex);
+    fixture.systemWindow.layout();
+    CHECK_FALSE(fixture.first.hasFocus());
+    fixture.focus(fixture.first);
+    CHECK(fixture.first.hasFocus());
+    CHECK(fixture.calls() == Calls{"start"});
 }
 
 TEST_CASE("TextInput: text input stops when the focused field turns read-only, and starts when it is editable again", "[components][text-input][text-input-state]") {

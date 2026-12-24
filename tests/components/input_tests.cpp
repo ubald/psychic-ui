@@ -5,6 +5,7 @@
 #include <typeinfo>
 #include <utility>
 #include <vector>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <unicode/umachine.h>
 #include <unicode/unistr.h>
@@ -188,16 +189,18 @@ TEST_CASE("UB-128: an empty field's caret is where its alignment starts the text
     CaretWindow system{window};
     Div         &column = window->appContainer().add<Div>().alignItems(Align::Start).padding(8);
     constexpr int width = 180; // The room for the text
-    const std::vector<std::pair<TextAlign, int>> places{
-        {TextAlign::Start, 0}, {TextAlign::Left, 0}, {TextAlign::Justify, 0},
-        {TextAlign::Center, width / 2}, {TextAlign::End, width}, {TextAlign::Right, width}
+    // Start, Justify and End are at the other side right to left
+    const std::vector<std::pair<TextAlign, std::pair<int, int>>> places{
+        {TextAlign::Start, {0, width}}, {TextAlign::Left, {0, 0}}, {TextAlign::Justify, {0, width}},
+        {TextAlign::Center, {width / 2, width / 2}}, {TextAlign::End, {width, 0}}, {TextAlign::Right, {width, width}}
     };
 
     // `beside` is what the field's skin puts at the end of its text
     auto check = [&](auto &field, float beside = 0.0f) {
         field.width(static_cast<float>(width) + 20 + beside).border(0).paddingHorizontal(10).lineHeight(20);
         for (const auto direction: {TextDirection::Ltr, TextDirection::Rtl}) {
-            for (const auto &[align, place]: places) {
+            for (const auto &[align, sides]: places) {
+                const int place = direction == TextDirection::Rtl ? sides.second : sides.first;
                 CAPTURE(static_cast<int>(direction), static_cast<int>(align));
                 field.textDirection(direction).textAlign(align).text("old");
                 window->requestFocus(&field);
@@ -263,6 +266,82 @@ TEST_CASE("UB-128: a number stepper emptied keeps its caret in the middle", "[co
     REQUIRE(view.computedStyle().textAlign() == TextAlign::Center);
     REQUIRE(view.getWidth() > 0);
     CHECK(view.caretRect(0).fLeft == static_cast<float>(view.getWidth()) / 2);
+}
+
+TEST_CASE("UB-176: spaces typed at the end of an aligned field keep its caret in it", "[components][inputs][text]") {
+    /**
+     * Records the caret's place told to the system, in the line's area
+     */
+    struct CaretWindow : FakeSystemWindow {
+        using FakeSystemWindow::FakeSystemWindow;
+        int width{-1};
+        int cursor{-1};
+
+        void setTextInputArea(int /*x*/, int /*y*/, int areaWidth, int /*height*/, int areaCursor) override {
+            width  = areaWidth;
+            cursor = areaCursor;
+        }
+    };
+
+    const auto  window = std::make_shared<TestWindow>();
+    CaretWindow system{window};
+    Div         &column = window->appContainer().add<Div>().alignItems(Align::Start).padding(8);
+
+    auto type = [&](const char16_t *text) {
+        window->handleType(icu::UnicodeString(text));
+        system.layout();
+    };
+    // Types a word then spaces, then a word again, past the field's width
+    auto check = [&](auto &field) {
+        system.layout();
+        window->requestFocus(&field);
+        const Text &view = *field.skin()->textView();
+        for (const auto align: {TextAlign::Center, TextAlign::End}) {
+            field.textAlign(align).text("");
+            system.layout();
+            type(u"word");
+            for (int typed = 0; typed < 60; ++typed) {
+                const auto width  = static_cast<float>(view.getWidth());
+                const auto before = view.caretRect(field.caret()).fLeft;
+                type(u" ");
+                const auto after = view.caretRect(field.caret()).fLeft;
+                CAPTURE(static_cast<int>(align), typed, width, before, after);
+                REQUIRE(after >= before - 1.02f); // It never goes back, but for the pixel its bar keeps once scrolled
+                REQUIRE(after <= width + 0.02f);
+                REQUIRE(system.width == view.getWidth());
+                REQUIRE(system.cursor == static_cast<int>(after));
+            }
+            type(u"i");
+            CHECK(view.caretRect(field.caret()).fLeft <= static_cast<float>(view.getWidth()) + 0.02f);
+        }
+    };
+
+    SECTION("on one line, scrolled to its caret once full") {
+        auto &input = column.add<TextInput>().width(120);
+        check(input);
+        CHECK(input.skin()->textView()->offsetX() > 0.0f);
+        input.text("");
+        system.layout();
+        CHECK(input.skin()->textView()->offsetX() == 0.0f);
+    }
+    SECTION("on several lines") { check(column.add<TextArea>().width(120).height(120)); }
+}
+
+TEST_CASE("UB-176: a space typed after a number stepper's value moves its caret by half of it", "[components][inputs][text]") {
+    Inputs fixture;
+    auto &stepper = fixture.column.add<NumberStepper>().width(200).value(5);
+    fixture.layout();
+    fixture.window->requestFocus(&stepper);
+    fixture.key(Key::END);
+    const Text &view = *stepper.skin()->textView();
+    REQUIRE(view.computedStyle().textAlign() == TextAlign::Center);
+    const float start = view.caretRect(0).fLeft;
+    const float end   = view.caretRect(stepper.caret()).fLeft;
+    fixture.type(" ");
+    const float after = view.caretRect(stepper.caret()).fLeft;
+    CHECK(after > end + 0.5f);
+    // Centered with its space: as much room on both sides
+    CHECK(after - end == Catch::Approx(start - view.caretRect(0).fLeft).margin(0.02));
 }
 
 TEST_CASE("TextInput: a placeholder while it is empty", "[components][inputs]") {

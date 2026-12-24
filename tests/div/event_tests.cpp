@@ -213,6 +213,80 @@ TEST_CASE("a button looks pressed and clicks for the left button only", "[div][e
     CHECK(clicks == 1);
 }
 
+TEST_CASE("a disabled div keeps presses and zooms without reacting", "[div][events][disabled]") {
+    const Tree t;
+    auto &child = t.box->add<Div>().size(50, 50).enabled(false);
+    int presses = 0, releases = 0, changes = 0, zooms = 0, outside = 0, parent = 0;
+    child.onMousePress([&] { ++presses; })
+         .onMouseRelease([&] { ++releases; })
+         .onMouseReleaseOutside([&] { ++outside; })
+         .onMouseButtonChange([&] { ++changes; })
+         .onZoom([&] { ++zooms; });
+    t.box->onMousePress([&] { ++parent; })
+          .onMouseButtonChange([&] { ++parent; })
+          .onZoom([&] { ++parent; });
+    t.window->updateStylesAndLayout();
+
+    t.press(10, 10);
+    CHECK_FALSE(child.getMouseDown());
+    t.release(10, 10);
+    t.window->handleZoom({.x = 10, .y = 10, .scale = 2});
+    CHECK(parent == 0);
+    t.press(10, 10, MouseButton::RIGHT);
+    t.release(80, 80, MouseButton::RIGHT);
+    CHECK(presses == 0);
+    CHECK(releases == 0);
+    CHECK(outside == 0);
+    CHECK(changes == 0);
+    CHECK(zooms == 0);
+    CHECK(parent == 1); // Only the button change outside the child
+
+    child.enabled(true);
+    t.press(10, 10);
+    t.release(10, 10);
+    t.window->handleZoom({.x = 10, .y = 10, .scale = 2});
+    CHECK(presses == 1);
+    CHECK(releases == 1);
+    CHECK(changes == 2);
+    CHECK(zooms == 1);
+}
+
+TEST_CASE("a disabled div still gets hover and scrolls without firing its wheel handler", "[div][events][disabled]") {
+    const Tree t;
+    int enters = 0, exits = 0, wheels = 0;
+    t.box->enabled(false).overflow(Overflow::Scroll)
+         .onMouseEnter([&] { ++enters; })
+         .onMouseExit([&] { ++exits; })
+         .onMouseScroll([&] { ++wheels; });
+    t.box->add<Div>().size(100, 500).shrink(0).mouseEnabled(false);
+    t.window->updateStylesAndLayout();
+    t.window->handleMouseMove({.x = 10, .y = 10}, false);
+    t.window->handleMouseScroll({.x = 10, .y = 10, .scrollY = -1});
+    t.window->handleMouseMove({.x = 200, .y = 200}, false);
+    CHECK(enters == 1);
+    CHECK(exits == 1);
+    CHECK(wheels == 0);
+    CHECK(t.box->scrollY() < 0);
+}
+
+TEST_CASE("disabling a pressed button still ends its press once", "[div][events][disabled]") {
+    const Tree t;
+    auto &button = t.box->add<Button>("Go").size(50, 50);
+    int releases = 0, clicks = 0;
+    button.onMouseRelease([&] { ++releases; }).onClick([&] { ++clicks; });
+    t.window->updateStylesAndLayout();
+    t.press(10, 10);
+    REQUIRE(button.selected());
+    button.enabled(false);
+    t.release(10, 10);
+    CHECK_FALSE(button.getMouseDown());
+    CHECK_FALSE(button.selected());
+    CHECK(releases == 1);
+    CHECK(clicks == 0);
+    t.release(10, 10);
+    CHECK(releases == 1);
+}
+
 // A disabled div's clicks go nowhere: not to its callbacks, nor to what is underneath
 TEST_CASE("a disabled div takes its clicks without emitting them", "[div][events][disabled]") {
     const Tree t;
@@ -250,9 +324,12 @@ TEST_CASE("a disabled div takes its clicks without emitting them", "[div][events
     }
 
     SECTION("without any") {
+        int presses = 0;
+        t.box->onMousePress([&] { ++presses; });
         child.enabled(false);
         t.window->updateStylesAndLayout();
         doubleClick();
+        CHECK(presses == 0);
         CHECK(underneath == 0);
         CHECK(underneathDouble == 0);
     }

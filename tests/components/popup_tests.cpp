@@ -703,6 +703,7 @@ TEST_CASE("Submenus open by hover, Right and Enter, and close by Left and Escape
         const Menu *sub = menu.submenu();
         REQUIRE(sub != nullptr);
         CHECK(fixture.window->focusedDiv() == sub);
+        CHECK(fixture.window->focusVisible());
         CHECK(sub->highlighted() == 0);
         fixture.key(Key::LEFT);
         CHECK(menu.submenu() == nullptr);
@@ -1583,6 +1584,38 @@ TEST_CASE("The deepest div with a context menu opens its own", "[popup][menu][co
     REQUIRE(fixture.menu() != nullptr);
     REQUIRE(fixture.menu()->rows().size() == 1);
     CHECK(fixture.menu()->rows()[0]->menuItem()->label == "Rename");
+}
+
+TEST_CASE("A disabled div with a context menu opens neither its menu nor its parent's", "[popup][menu][context][disabled]") {
+    ContextMenus fixture{};
+    fixture.inner.contextMenu({Menu::item("Rename", [] {})});
+    fixture.window->requestFocus(&fixture.inner, true);
+    fixture.inner.enabled(false);
+    fixture.layout();
+    REQUIRE(fixture.inner.hasFocus()); // Disabled after it took the focus
+    const auto [x, y] = Popups::center(fixture.inner);
+
+    SECTION("right press") {
+        fixture.press(x, y, MouseButton::RIGHT);
+    }
+    SECTION("right release") {
+        fixture.window->contextMenuOnRelease(true);
+        fixture.press(x, y, MouseButton::RIGHT);
+        fixture.release(x, y, MouseButton::RIGHT);
+    }
+    SECTION("long press") {
+        fixture.window->handleTouchPress(x, y, 0ms);
+        fixture.window->updateGestures(Window::longPressDelay);
+        fixture.layout();
+        fixture.window->handleTouchRelease(x, y, Window::longPressDelay + 100ms);
+    }
+    SECTION("Menu key") {
+        fixture.key(Key::MENU);
+    }
+    SECTION("Shift+F10") {
+        fixture.key(Key::F10, Mod{.shift = true});
+    }
+    CHECK(fixture.menu() == nullptr);
 }
 
 TEST_CASE("A right press elsewhere while a context menu is open opens it there", "[popup][menu][context]") {
@@ -2956,6 +2989,48 @@ TEST_CASE("After a menu closes, the ring shows only while the keyboard moves the
                 }
             }
         }
+    }
+}
+
+TEST_CASE("Entering a hovered submenu shows the ring only for the keyboard", "[popup][menu][focus][ring]") {
+    Rings fixture{
+        [&]() { fixture.window->openMenu({Menu::item("More", {Menu::item("Deep", []() {})})}, fixture.first); }
+    };
+    const With opened = GENERATE(With::Mouse, With::Keyboard);
+    INFO("opened with " << name(opened));
+    fixture.open(opened);
+    Menu *menu = fixture.top<Menu>();
+    REQUIRE(menu != nullptr);
+    auto &row = *menu->rows()[0];
+    fixture.hover(row);
+    REQUIRE(menu->submenu() != nullptr);
+    REQUIRE(fixture.window->focusedDiv() == menu);
+    CHECK(fixture.window->focusVisible() == (opened == With::Keyboard));
+
+    const auto checkFocus = [&](const bool visible) {
+        REQUIRE(menu->submenu() != nullptr);
+        CHECK(fixture.window->focusedDiv() == menu->submenu());
+        CHECK(fixture.window->focusVisible() == visible);
+        fixture.key(Key::ESCAPE);
+        REQUIRE(fixture.top<Menu>() == menu);
+        CHECK(menu->hasFocus());
+        CHECK(fixture.window->focusVisible() == visible);
+        fixture.key(Key::ESCAPE);
+        fixture.checkRing(visible);
+    };
+    SECTION("click") {
+        fixture.click(row);
+        checkFocus(false);
+    }
+    SECTION("click while the submenu stays open") {
+        // Otherwise the press outside the submenu can close it before the row gets the click.
+        menu->submenu()->passThrough(row);
+        fixture.click(row);
+        checkFocus(false);
+    }
+    SECTION("keyboard") {
+        fixture.key(GENERATE(Key::RIGHT, Key::ENTER, Key::KP_ENTER, Key::SPACE));
+        checkFocus(true);
     }
 }
 

@@ -40,6 +40,11 @@ namespace psychic_ui {
      * layouts never wrap: their text overflows the width instead, or ends in an ellipsis that fits
      * (`TextOverflow::Ellipsis`), and line returns lay out as spaces.
      *
+     * A line that ends the text or before a line return is aligned with its trailing spaces, as far as they fit, so
+     * the text makes room for what is typed (SkParagraph leaves them out of the width it aligns by). Those that don't
+     * fit, and those where a line wraps, hang past the edge, as CSS's `pre-wrap` has it: the caret among them and
+     * their selection stop at it, except on a line aligned to its start, left as SkParagraph lays it out.
+     *
      * Colors are given when painting, so a color change (a transition) never builds or lays out the
      * paragraph again.
      */
@@ -64,6 +69,14 @@ namespace psychic_ui {
          * Whether the text wraps at the width (or stays on one line, past it)
          */
         void setMultiline(bool multiline);
+
+        /**
+         * The base direction: the side lines start from (`TextAlign::Start`) and overflow away from, and the order
+         * of runs of different directions. Left to right unless it is `Rtl`.
+         */
+        void setDirection(TextDirection direction);
+
+        [[nodiscard]] TextDirection direction() const;
 
         /**
          * The width of the widest line when nothing wraps
@@ -105,8 +118,8 @@ namespace psychic_ui {
         unsigned int indexAt(float x, float y);
 
         /**
-         * The x where the visible text ends when it's cut at the width: the end of the last
-         * glyph cluster that fits whole
+         * How wide the visible text is, from the side it starts from, when it's cut at the width: up to the end
+         * of the last glyph cluster that fits whole
          */
         float fittingWidth(float width);
 
@@ -119,11 +132,22 @@ namespace psychic_ui {
         std::u16string                             _text{}; // The only copy
         TextLayoutStyle                            _style{};
         bool                                       _multiline{false};
+        TextDirection                              _direction{TextDirection::Ltr};
         float                                      _width{0.0f};
         float                                      _paragraphWidth{-1.0f}; // What _paragraph is laid out at
         bool                                       _linesValid{false};
         std::unique_ptr<skia::textlayout::Paragraph> _paragraph{nullptr};
         std::vector<skia::textlayout::LineMetrics>  _lines{};
+
+        /**
+         * What a line's trailing spaces do to its place
+         */
+        struct LinePlace {
+            float shift{0.0f};  // How far right of where SkParagraph puts it
+            bool  hangs{false}; // Some are past the edge, where the caret and the selection stop
+        };
+
+        std::vector<LinePlace> _places{}; // One per line of _lines
 
         [[nodiscard]] std::unique_ptr<skia::textlayout::Paragraph> build() const;
 
@@ -138,12 +162,38 @@ namespace psychic_ui {
          */
         skia::textlayout::Paragraph *laidOut();
 
+        /**
+         * Find each line's place from its trailing spaces, once its metrics are known
+         */
+        void placeLines(skia::textlayout::Paragraph &paragraph);
+
+        /**
+         * Where a line ends, its line return left out (on one line they are spaces)
+         */
+        [[nodiscard]] size_t endBeforeReturn(const skia::textlayout::LineMetrics &line) const;
+
+        /**
+         * The line at that height, the nearest above or below them all
+         */
+        [[nodiscard]] size_t lineNumberAt(float y) const;
+
+        /**
+         * Paint the paragraph in a color, each line in its place
+         */
+        void paintLines(skia::textlayout::Paragraph &paragraph, SkCanvas *canvas, float x, float y, SkColor color) const;
+
         void changed();
 
         /**
          * Whether one line too long ends in an ellipsis: laid out at the box's width, then
          */
         [[nodiscard]] bool ellipsis() const;
+
+        /**
+         * Where the paragraph's left is in the box, once laid out: before the box when one right-to-left line
+         * doesn't fit, as it starts at the box's right
+         */
+        [[nodiscard]] float left() const;
 
         /**
          * The line holding the caret before the character at the index (a wrapped line's end is the next line's start)

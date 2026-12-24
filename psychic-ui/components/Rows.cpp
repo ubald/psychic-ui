@@ -81,6 +81,16 @@ namespace psychic_ui {
         }
     }
 
+    void SelectableRow::joined() {
+        Div::joined();
+        if (!_selected) {
+            return;
+        }
+        if (RowGroup *rows = group()) {
+            rows->selectJoined({this});
+        }
+    }
+
     void SelectableRow::updateSelected(const bool selected) {
         RowGroup *rows = group();
         if (!rows) {
@@ -120,12 +130,20 @@ namespace psychic_ui {
                     return false;
                 }
                 // The row with the focus (the focus is in the group, maybe deeper), else the selection
-                SelectableRow *row = nullptr;
+                SelectableRow *row  = nullptr;
+                SelectableRow *lost = nullptr;
                 for (SelectableRow *candidate: rows()) {
                     if (candidate->hasFocus()) {
                         row = candidate;
                         break;
                     }
+                    if (candidate == _tabStop && !reaches(*candidate)) {
+                        lost = candidate;
+                    }
+                }
+                // A row hidden while it had the focus lost it to the group: Up and Down go on from its place
+                if (!row && (key == Key::UP || key == Key::DOWN)) {
+                    row = lost;
                 }
                 return handleRowKey(row ? row : _selection, key, mod);
             }
@@ -197,10 +215,26 @@ namespace psychic_ui {
         } else if (row != _tabStop) {
             row->_focusEnabled = false;
         }
-        if (row->_selected && row != _selection) {
-            row->_selected = false; // Selected before it joined: it becomes the group's selection
-            updateSelection(row);
+    }
+
+    void RowGroup::selectJoined(const std::vector<SelectableRow *> &joined) {
+        SelectableRow *row = nullptr;
+        for (SelectableRow *candidate: joined) {
+            if (candidate->_selected && candidate != _selection) {
+                if (row) {
+                    row->setSelected(false); // Only one stays: the handler hears of that one alone
+                }
+                row = candidate;
+            }
         }
+        if (!row) {
+            return;
+        }
+        const auto weakRow  = row->weak_from_this();
+        const auto weakRows = weak_from_this();
+        row->_selected = false;
+        updateSelection(row);
+        stillIn(weakRows, weakRow); // Its handler may have removed the row, or us: forget the row then
     }
 
     void RowGroup::updateTabStop(SelectableRow *row) {
@@ -280,6 +314,9 @@ namespace psychic_ui {
         if (kept) {
             rows->forget(kept.get()); // A tree's row isn't told that its node left
             all = rows->RowGroup::rows(); // That calls the handler too
+        }
+        if (rows->_tabStop && std::ranges::find(all, rows->_tabStop) == all.end()) {
+            rows->_tabStop = nullptr; // A nested row left with its parent, which stayed alive
         }
         if (!rows->_tabStop) {
             // The focused row, for Tab to go on from it

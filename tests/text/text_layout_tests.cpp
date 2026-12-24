@@ -435,6 +435,275 @@ TEST_CASE("UB-128: the caret of an empty line is where its alignment starts the 
     }
 }
 
+// Skia leaves trailing spaces out of the width it aligns a line by, so they would hang past the edge, and the caret with
+// them
+TEST_CASE("UB-176: the caret after an aligned line's trailing spaces stays in the box", "[text]") {
+    auto            styleManager = makeStyleManager();
+    TextLayoutStyle style        = layoutStyle(styleManager);
+    TextLayout      layout{};
+    layout.setStyle(style);
+    layout.setText(icu::UnicodeString(u"word"));
+    const float word = layout.maxContentWidth();
+    layout.setText(icu::UnicodeString(u"word "));
+    const float space = layout.maxContentWidth() - word;
+    REQUIRE(space > 1.0f);
+
+    auto x = [&](unsigned int index) { return layout.caretRect(index).fLeft; };
+    // Hit testing a caret's place finds a caret there
+    auto checkHits = [&](unsigned int length, unsigned int first = 0) {
+        for (unsigned int i = first; i <= length; ++i) {
+            CAPTURE(i);
+            const SkRect       caret = layout.caretRect(i);
+            const unsigned int found = layout.indexAt(caret.fLeft, caret.centerY());
+            CHECK(x(found) == Approx(caret.fLeft).margin(0.02));
+            CHECK(layout.caretRect(found).fTop == caret.fTop);
+        }
+    };
+
+    SECTION("the text makes room for the spaces that fit") {
+        const float width = std::ceil(word + (6 * space)) + 0.5f;
+        for (const bool multiline: {false, true}) {
+            for (const auto align: {TextAlign::Center, TextAlign::End, TextAlign::Right}) {
+                CAPTURE(multiline, static_cast<int>(align));
+                style.align = align;
+                layout.setStyle(style);
+                layout.setMultiline(multiline);
+                layout.layout(width);
+                for (unsigned int spaces = 0; spaces <= 6; ++spaces) {
+                    CAPTURE(spaces);
+                    icu::UnicodeString text{u"word"};
+                    text.padTrailing(static_cast<int32_t>(4 + spaces));
+                    layout.setText(text);
+                    const float room = width - word - (static_cast<float>(spaces) * space);
+                    const float left = align == TextAlign::Center ? room / 2 : room;
+                    CHECK(x(0) == Approx(left).margin(0.02));
+                    for (unsigned int i = 0; i <= spaces; ++i) {
+                        CHECK(x(4 + i) == Approx(left + word + (static_cast<float>(i) * space)).margin(0.02));
+                    }
+                    checkHits(4 + spaces);
+
+                    // What is typed next only moves the text by its own room: the spaces have theirs already
+                    layout.setText(text + u"i");
+                    if (layout.maxContentWidth() <= width) {
+                        const float typed = layout.maxContentWidth() - word - (static_cast<float>(spaces) * space);
+                        CHECK(x(0) == Approx(align == TextAlign::Center ? left - (typed / 2) : left - typed).margin(0.1));
+                    }
+                }
+            }
+        }
+    }
+
+    SECTION("on several lines, the spaces that don't fit hang past the edge, the caret at it") {
+        const float width = std::ceil(word + (2 * space));
+        layout.setMultiline(true);
+        for (const auto align: {TextAlign::Center, TextAlign::End}) {
+            CAPTURE(static_cast<int>(align));
+            style.align = align;
+            layout.setStyle(style);
+            layout.layout(width);
+            layout.setText(icu::UnicodeString(u"word       "));
+            REQUIRE(layout.lineCountAt(width) == 1);
+            CHECK(x(0) == Approx(0.0f).margin(0.02));
+            CHECK(x(5) == Approx(word + space).margin(0.02));
+            for (unsigned int i = 7; i <= 11; ++i) {
+                CHECK(x(i) == width);
+            }
+            checkHits(11);
+            // A click there or past it goes after all of them
+            CHECK(layout.indexAt(width, 10.0f) == 11);
+            CHECK(layout.indexAt(width + 50.0f, 10.0f) == 11);
+            // Not past a line return
+            layout.setText(icu::UnicodeString(u"word       \nword"));
+            CHECK(layout.indexAt(width, 10.0f) == 11);
+            CHECK(layout.indexAt(width, LINE_HEIGHT + 10.0f) == 16);
+            checkHits(16);
+        }
+    }
+
+    SECTION("a line wider than its box") {
+        layout.setMultiline(false);
+        for (const auto align: {TextAlign::Start, TextAlign::Center, TextAlign::End}) {
+            CAPTURE(static_cast<int>(align));
+            style.align = align;
+            layout.setStyle(style);
+            layout.layout(word / 2);
+            layout.setText(icu::UnicodeString(u"word   "));
+            // As wide as its text and spaces, which a field scrolls to its caret
+            CHECK(x(0) == Approx(0.0f).margin(1));
+            CHECK(x(7) == Approx(layout.maxContentWidth()).margin(1));
+            CHECK(x(7) <= std::ceil(layout.maxContentWidth()));
+            checkHits(7);
+        }
+    }
+
+    SECTION("where a line wraps, the spaces hang past the edge and move nothing") {
+        layout.setMultiline(true);
+        const float width = std::ceil(word) + 1.0f;
+        layout.layout(width);
+        for (const auto align: {TextAlign::Center, TextAlign::End, TextAlign::Justify}) {
+            CAPTURE(static_cast<int>(align));
+            style.align = align;
+            layout.setStyle(style);
+            layout.setText(icu::UnicodeString(u"word word"));
+            const float left = x(0);
+            layout.setText(icu::UnicodeString(u"word    word"));
+            REQUIRE(layout.lineCountAt(width) == 2);
+            CHECK(x(0) == left);
+            CHECK(x(5) == width);
+            CHECK(x(7) == width);
+            CHECK(layout.caretRect(7).fTop == 0.0f);
+            CHECK(layout.caretRect(8).fTop == LINE_HEIGHT);
+            CHECK(x(8) == Approx(left).margin(0.02));
+            checkHits(12);
+            CHECK(layout.indexAt(width, 10.0f) == 7); // Before the space it wraps at, still on its line
+        }
+    }
+
+    SECTION("before a line return, and on lines of spaces only") {
+        layout.setMultiline(true);
+        style.align = TextAlign::End;
+        layout.setStyle(style);
+        layout.layout(100.0f);
+        layout.setText(icu::UnicodeString(u"word  \nword\n  \n  "));
+        CHECK(x(6) == Approx(100.0f).margin(0.02));
+        CHECK(x(4) == Approx(100.0f - (2 * space)).margin(0.02));
+        CHECK(x(0) == Approx(100.0f - word - (2 * space)).margin(0.02));
+        CHECK(x(7) == Approx(100.0f - word).margin(0.02)); // A line's spaces don't move the others
+        for (const unsigned int start: {12u, 15u}) {
+            CAPTURE(start);
+            CHECK(x(start) == Approx(100.0f - (2 * space)).margin(0.02));
+            CHECK(x(start + 2) == Approx(100.0f).margin(0.02));
+        }
+        checkHits(17);
+    }
+
+    SECTION("right-to-left letters") {
+        style.align = TextAlign::End;
+        layout.setStyle(style);
+        layout.layout(200.0f);
+        for (const bool multiline: {false, true}) {
+            layout.setMultiline(multiline);
+            layout.setText(icu::UnicodeString(u"\u05D0\u05D1\u05D2  "));
+            CAPTURE(multiline);
+            for (unsigned int i = 0; i <= 5; ++i) {
+                CAPTURE(i);
+                CHECK(x(i) >= -0.02f);
+                CHECK(x(i) <= 200.02f);
+            }
+            // The first caret is where the spaces start too, at the letters' right: found from inside the letter
+            checkHits(5, 1);
+            CHECK(layout.indexAt(x(0) - 0.5f, 10.0f) == 0);
+            CHECK(x(5) == Approx(200.0f).margin(0.02));
+        }
+    }
+
+    SECTION("aligned to the start, nothing moves") {
+        layout.layout(100.0f);
+        for (const bool multiline: {false, true}) {
+            for (const auto align: {TextAlign::Start, TextAlign::Left, TextAlign::Justify}) {
+                CAPTURE(multiline, static_cast<int>(align));
+                style.align = align;
+                layout.setStyle(style);
+                layout.setMultiline(multiline);
+                layout.setText(icu::UnicodeString(u"word   "));
+                CHECK(x(0) == 0.0f);
+                CHECK(x(4) == Approx(word).margin(0.02));
+                CHECK(x(7) == Approx(word + (3 * space)).margin(0.02));
+                checkHits(7);
+            }
+        }
+    }
+
+    SECTION("an ellipsis") {
+        style.align    = TextAlign::End;
+        style.overflow = TextOverflow::Ellipsis;
+        layout.setStyle(style);
+        layout.setText(icu::UnicodeString(u"word  "));
+        layout.layout(100.0f);
+        CHECK(x(6) == Approx(100.0f).margin(0.02));
+        CHECK(x(4) == Approx(100.0f - (2 * space)).margin(0.02));
+    }
+}
+
+TEST_CASE("UB-176: an aligned line's trailing spaces are painted where the caret is", "[text]") {
+    auto            styleManager = makeStyleManager();
+    TextLayoutStyle style        = layoutStyle(styleManager);
+    style.align                  = TextAlign::End;
+    TextLayout layout{};
+    layout.setStyle(style);
+
+    constexpr int origin  = 10;
+    constexpr int width   = 80;
+    auto          surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(120, 60));
+    auto         *canvas  = surface->getCanvas();
+    SkPixmap      pixmap;
+    REQUIRE(surface->peekPixels(&pixmap));
+    // The first and last columns of a line painted in something else than white, from the box's left
+    auto extent = [&](int line) {
+        int first = -1;
+        int last  = -1;
+        for (int column = 0; column < pixmap.width(); ++column) {
+            for (int row = line * static_cast<int>(LINE_HEIGHT); row < (line + 1) * static_cast<int>(LINE_HEIGHT); ++row) {
+                if (pixmap.getColor(column, row) != SK_ColorWHITE) {
+                    first = first < 0 ? column - origin : first;
+                    last  = column - origin;
+                }
+            }
+        }
+        return std::pair{first, last};
+    };
+    auto paint = [&](const char16_t *text) {
+        layout.setText(icu::UnicodeString(text));
+        layout.layout(static_cast<float>(width));
+        canvas->clear(SK_ColorWHITE);
+        layout.paint(canvas, static_cast<float>(origin), 0.0f, SK_ColorBLACK);
+    };
+    auto select = [&](unsigned int begin, unsigned int end) {
+        canvas->clear(SK_ColorWHITE);
+        layout.paintSelection(canvas, static_cast<float>(origin), 0.0f, begin, end, SK_ColorRED, SK_ColorRED);
+    };
+    auto near = [](float value) { return Approx(value).margin(1.5); };
+
+    SECTION("each line's glyphs with its own caret") {
+        layout.setMultiline(true);
+        paint(u"HH    \nHH\nHH  ");
+        for (const auto &[line, start]: std::vector<std::pair<int, unsigned int>>{{0, 0}, {1, 7}, {2, 10}}) {
+            CAPTURE(line);
+            const auto [first, last] = extent(line);
+            CHECK(first >= layout.caretRect(start).fLeft - 0.5f);
+            CHECK(first <= layout.caretRect(start).fLeft + 3.0f);
+            CHECK(last <= layout.caretRect(start + 2).fLeft + 0.5f);
+            CHECK(last >= layout.caretRect(start + 2).fLeft - 4.0f);
+        }
+    }
+
+    SECTION("their selection") {
+        for (const bool multiline: {false, true}) {
+            CAPTURE(multiline);
+            layout.setMultiline(multiline);
+            paint(u"HH    ");
+            select(2, 6);
+            const auto [first, last] = extent(0);
+            CHECK(first == near(layout.caretRect(2).fLeft));
+            CHECK(last == near(static_cast<float>(width - 1)));
+            CHECK(last < width);
+        }
+    }
+
+    SECTION("their selection where a line wraps stops at the edge") {
+        layout.setMultiline(true);
+        paint(u"HHHHHH      HHHHHH");
+        REQUIRE(layout.caretRect(12).fTop == LINE_HEIGHT);
+        select(0, 18);
+        for (const int line: {0, 1}) {
+            CAPTURE(line);
+            CHECK(extent(line).second == width - 1);
+        }
+        select(8, 12); // All past the edge
+        CHECK(extent(0).first == -1);
+    }
+}
+
 // Only relations between carets: without a font that has Hebrew the letters are missing glyphs, as wide as any other
 TEST_CASE("Text layout carets in right-to-left text", "[text][rtl]") {
     auto       styleManager = makeStyleManager();

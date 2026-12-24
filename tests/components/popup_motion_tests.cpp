@@ -647,6 +647,21 @@ TEST_CASE("A select's list leaving doesn't count as open", "[popup-motion][selec
     CHECK(fixture.inOverlay() == 1);
 }
 
+TEST_CASE("Tab ignores a leaving dialog even with the focus still inside", "[popup-motion][dialog][focus]") {
+    Motions fixture{};
+    auto   &lower = fixture.window->overlay().open<Dialog>("First");
+    fixture.frame(0ms);
+    auto &top = fixture.window->overlay().open<Dialog>("Second");
+    fixture.frame(0ms);
+    fixture.frame(motion.medium);
+    top.close();
+    REQUIRE(top.exiting());
+    fixture.window->requestFocus(&top.panel());
+    REQUIRE(top.hasFocus());
+    CHECK(fixture.window->handleKeyPress(Key::TAB, Mod{}));
+    CHECK(lower.hasFocus());
+}
+
 TEST_CASE("A dialog leaves: no focus trap nor backdrop meanwhile", "[popup-motion][dialog]") {
     Motions fixture{};
     fixture.window->requestFocus(&fixture.first);
