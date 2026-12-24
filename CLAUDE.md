@@ -659,7 +659,8 @@ lives in `namespace psychic_ui`.
   (`Dialog::captureKey`, not while under another popup that traps the focus) and clicks the default one
   (`Button::click`); from anything else Enter bubbles up to it, so a control that uses it keeps it (a `TextArea`, a
   `Select`, a `SearchField`, a `Tree`, a sort header, a `Switch`, a `NumberStepper` with something typed) by returning
-  true. The keypad's Enter reaching the dialog is sent again as Enter, for the controls that only know that one.
+  true. Controls handle either Enter themselves, inside and outside dialogs. An unused keypad Enter bubbles up once
+  as `Key::KP_ENTER`, so a dialog's `onKeyPress` sees the original key even when the default action closes the dialog.
 - **Toasts** (`components/Toast.hpp`): `Window::toast(ToastOptions)` adds a `Toast` (title, description, `ToastVariant`
   `Info`, `Success`, `Warning` or `Danger` as a class and the icon's tile, actions, a close button) to the window's
   `ToastStack` (`Window::toasts()`, a non-modal popup in the bottom right corner that Escape and outside presses leave

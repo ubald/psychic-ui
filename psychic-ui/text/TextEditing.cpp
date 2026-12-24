@@ -375,6 +375,7 @@ namespace psychic_ui {
                 return erase(direction, character, geometry);
 
             case Key::ENTER:
+            case Key::KP_ENTER:
                 return _multiline ? insert(icu::UnicodeString(u'\n')) : Edit::None;
 
             default:
@@ -418,6 +419,7 @@ namespace psychic_ui {
                 return !_readOnly;
 
             case Key::ENTER:
+            case Key::KP_ENTER:
                 return _multiline && !_readOnly;
 
             default:

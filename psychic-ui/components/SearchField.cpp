@@ -37,6 +37,7 @@ namespace psychic_ui {
                 clear();
                 return true;
             case Key::ENTER:
+            case Key::KP_ENTER:
                 submitted.emit(text());
                 return true;
             default:
