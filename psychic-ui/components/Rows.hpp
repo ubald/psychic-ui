@@ -191,9 +191,9 @@ namespace psychic_ui {
         void forget(SelectableRow *row);
 
         /**
-         * Whether a row is still in its group after a selection handler ran, which may have removed, and so freed,
-         * either of them: ask before using them again. When only the row left, it is no longer the selection, and
-         * the Tab stop goes to a row that stays.
+         * Whether a row is still in its group after a selection or focus handler ran, which may have removed, and so
+         * freed, either of them: ask before using them again. When only the row left, it is no longer the selection,
+         * and the Tab stop goes to a row that stays.
          */
         static bool stillIn(const std::weak_ptr<Div> &group, const std::weak_ptr<Div> &row);
 

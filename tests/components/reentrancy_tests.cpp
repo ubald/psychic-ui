@@ -909,6 +909,177 @@ TEST_CASE("Reentrancy: a tree node freed as its collapse selects it", "[reentran
     CHECK(b.row().focusEnabled());
 }
 
+TEST_CASE("Reentrancy: a tree node removed as its collapse focuses it doesn't take the Tab stop", "[reentrancy]") {
+    F     fixture;
+    auto &tree = fixture.window->appContainer().add<Tree>();
+    auto &a    = tree.node("a");
+    auto &kid  = a.node("a1");
+    auto &b    = tree.node("b");
+    a.expanded(true);
+    a.row().enabled(false);
+    fixture.layout();
+    fixture.key(Key::TAB); // Skips disabled a.row(), making kid.row() the focused Tab stop with no selection
+    REQUIRE(kid.row().hasFocus());
+    REQUIRE(tree.selection() == nullptr);
+    a.row().enabled(true);
+    REQUIRE_FALSE(a.row().focusEnabled());
+
+    const auto removed   = a.shared_from_this();
+    bool       collapsed = false;
+    a.row().onFocus([&tree, &a]() {
+        if (a.parent()) {
+            tree.remove(a);
+        }
+    });
+    tree.onExpansionChange([&collapsed](TreeNode *, bool) { collapsed = true; });
+    a.expanded(false);
+    CHECK_FALSE(a.row().hasFocus());
+    CHECK_FALSE(a.row().focusEnabled());
+    CHECK_FALSE(collapsed);
+    CHECK(b.row().focusEnabled());
+    fixture.key(Key::TAB);
+    CHECK(fixture.window->focusedDiv() == &b.row());
+}
+
+TEST_CASE("Reentrancy: a tree node freed as its collapse focuses it", "[reentrancy]") {
+    F     fixture;
+    auto &tree = fixture.window->appContainer().add<Tree>();
+    auto  node = std::shared_ptr<TreeNode>(std::make_unique<TreeNode>("a")); // Apart from its control block
+    auto &a    = tree.add(node);
+    auto &kid  = a.node("a1");
+    auto &b    = tree.node("b");
+    a.expanded(true);
+    fixture.layout();
+    SECTION("child selected") {
+        tree.select(&kid.row());
+    }
+    SECTION("sibling selected") {
+        tree.select(&b.row());
+    }
+    fixture.window->requestFocus(&kid.row(), true);
+    const std::weak_ptr<Div> removed = a.weak_from_this();
+    node.reset();
+
+    bool collapsed = false;
+    a.row().onFocus([&tree, &a]() {
+        if (a.parent()) {
+            tree.remove(a);
+        }
+    });
+    tree.onExpansionChange([&collapsed](TreeNode *, bool) { collapsed = true; });
+    a.expanded(false);
+    CHECK(removed.expired());
+    CHECK_FALSE(collapsed);
+    CHECK(b.row().focusEnabled());
+    fixture.key(Key::TAB);
+    CHECK(fixture.window->focusedDiv() == &b.row());
+}
+
+TEST_CASE("Reentrancy: a tree removed as collapsing a node focuses it", "[reentrancy]") {
+    F     fixture;
+    auto &parent = fixture.window->appContainer().add<Div>();
+    auto  owned  = std::shared_ptr<Tree>(std::make_unique<Tree>()); // Apart from its control block
+    auto &tree   = parent.add(owned);
+    auto &a      = tree.node("a");
+    auto &kid    = a.node("a1");
+    a.expanded(true);
+    fixture.layout();
+    fixture.window->requestFocus(&kid.row(), true);
+    const std::weak_ptr<Div> removed = tree.weak_from_this();
+    owned.reset();
+
+    a.row().onFocus([&parent, &tree]() {
+        if (tree.parent()) {
+            parent.remove(tree);
+        }
+    });
+    a.expanded(false);
+    CHECK(removed.expired());
+    CHECK(parent.children().empty());
+}
+
+TEST_CASE("Reentrancy: a sidebar item removed as its collapse focuses it doesn't take the Tab stop", "[reentrancy]") {
+    F     fixture;
+    auto &sidebar = fixture.window->appContainer().add<Sidebar>();
+    auto &section = sidebar.section("S");
+    auto &a       = section.item("a");
+    auto &kid     = a.item("a1");
+    auto &b       = section.item("b");
+    a.expanded(true);
+    fixture.layout();
+    fixture.key(Key::TAB);
+    fixture.key(Key::DOWN);
+    REQUIRE(kid.hasFocus());
+    REQUIRE_FALSE(a.focusEnabled());
+
+    const auto removed = a.shared_from_this();
+    a.onFocus([&section, &a]() {
+        if (a.parent()) {
+            section.remove(a);
+        }
+    });
+    a.expanded(false);
+    CHECK_FALSE(a.hasFocus());
+    CHECK_FALSE(a.focusEnabled());
+    CHECK(b.focusEnabled());
+    fixture.key(Key::TAB);
+    CHECK(fixture.window->focusedDiv() == &b);
+}
+
+TEST_CASE("Reentrancy: a sidebar item freed as its collapse focuses it", "[reentrancy]") {
+    F     fixture;
+    auto &sidebar = fixture.window->appContainer().add<Sidebar>();
+    auto &section = sidebar.section("S");
+    auto  owned   = std::shared_ptr<SidebarItem>(std::make_unique<SidebarItem>("a")); // Apart from its control block
+    auto &a       = section.add(owned);
+    auto &kid     = a.item("a1");
+    auto &b       = section.item("b");
+    a.expanded(true);
+    fixture.layout();
+    fixture.key(Key::TAB);
+    fixture.key(Key::DOWN);
+    REQUIRE(kid.hasFocus());
+    const std::weak_ptr<Div> removed = a.weak_from_this();
+    owned.reset();
+
+    a.onFocus([&section, &a]() {
+        if (a.parent()) {
+            section.remove(a);
+        }
+    });
+    a.expanded(false);
+    CHECK(removed.expired());
+    CHECK(b.focusEnabled());
+    fixture.key(Key::TAB);
+    CHECK(fixture.window->focusedDiv() == &b);
+}
+
+TEST_CASE("Reentrancy: a sidebar removed as collapsing an item focuses it", "[reentrancy]") {
+    F     fixture;
+    auto &parent  = fixture.window->appContainer().add<Div>();
+    auto  owned   = std::shared_ptr<Sidebar>(std::make_unique<Sidebar>()); // Apart from its control block
+    auto &sidebar = parent.add(owned);
+    auto &section = sidebar.section("S");
+    auto &a       = section.item("a");
+    auto &kid     = a.item("a1");
+    a.expanded(true);
+    fixture.layout();
+    fixture.key(Key::TAB);
+    fixture.key(Key::DOWN);
+    REQUIRE(kid.hasFocus());
+    const std::weak_ptr<Div> removed = sidebar.weak_from_this();
+    owned.reset();
+
+    a.onFocus([&parent, &sidebar]() {
+        if (sidebar.parent()) {
+            parent.remove(sidebar);
+        }
+    });
+    a.expanded(false);
+    CHECK(removed.expired());
+    CHECK(parent.children().empty());
+}
+
 TEST_CASE("Reentrancy: a sidebar item removed as a key makes it current leaves the sidebar reachable by Tab", "[reentrancy]") {
     F     fixture;
     auto &sidebar = fixture.window->appContainer().add<Sidebar>();

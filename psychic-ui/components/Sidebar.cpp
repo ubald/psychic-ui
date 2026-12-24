@@ -360,7 +360,12 @@ namespace psychic_ui {
             refocus = refocus || (other->hasFocus() && nestedIn(other, item));
         }
         if (Window *win = window(); win && refocus) {
+            const auto weakItem    = item.weak_from_this();
+            const auto weakSidebar = weak_from_this();
             win->requestFocus(&item, win->focusVisible());
+            if (!stillIn(weakSidebar, weakItem)) {
+                return; // Removed by a focus handler
+            }
         }
         if (nestedIn(dynamic_cast<SidebarItem *>(_tabStop), item)) {
             updateTabStop(&item);
