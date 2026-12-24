@@ -9,9 +9,9 @@
 namespace psychic_ui {
 
     bool hitPath(
-        const Overlay &overlay, Div *div, const float x, const float y, std::vector<Div *> &path, const bool hover
+        const Overlay &overlay, Div *div, const float x, const float y, std::vector<Div *> &path
     ) {
-        if (!div->visible() || !div->boundsContains(x, y)) {
+        if (!div->takesMouseAt(x, y)) {
             return false;
         }
         const float localX = x - static_cast<float>(div->x() + div->scrollX());
@@ -22,7 +22,7 @@ namespace psychic_ui {
             path.push_back(div);
             for (const auto &popup: std::views::reverse(overlay.allPopups())) {
                 if ((popup->mouseEnabled() || popup->mouseChildren())
-                    && hitPath(overlay, popup.get(), localX, localY, path, hover)) {
+                    && hitPath(overlay, popup.get(), localX, localY, path)) {
                     return true;
                 }
                 if (popup->modal()) {
@@ -33,20 +33,15 @@ namespace psychic_ui {
             return false;
         }
         path.push_back(div);
-        bool hit = !hover || div->mouseEnabled();
         if (div->mouseChildren()) {
             const auto &children = div->children();
             for (const auto &child: std::views::reverse(children)) {
-                if (hitPath(overlay, child.get(), localX, localY, path, hover)) {
-                    hit = true;
+                if (hitPath(overlay, child.get(), localX, localY, path)) {
                     break;
                 }
             }
         }
-        if (!hit) {
-            path.pop_back();
-        }
-        return hit;
+        return true;
     }
 
     bool takesPresses(const Div &div) {

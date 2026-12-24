@@ -775,13 +775,22 @@ namespace psychic_ui {
         bool mouseEnabled() const;
 
         /**
-         * Whether this div gets mouse events; they pass through it when not (see mouseChildren for its children)
+         * Whether this div gets mouse events. When not, it is as if it weren't there, as CSS's `pointer-events: none` on
+         * it alone: they go to what is behind it, a sibling or else its parent. Its children still take those on them
+         * (see mouseChildren), a component's skin among them.
          */
         template<class Self>
         Self &mouseEnabled(this Self &self, detail::BoolArg mouseEnabled) {
             static_cast<Div &>(self)._mouseEnabled = mouseEnabled.value;
             return self;
         }
+
+        /**
+         * Whether the mouse at this point (in our parent's coordinates) is for us or something in us, rather than for
+         * what is behind: a div that ignores it (`mouseEnabled`) only takes it where a child does
+         */
+        bool takesMouseAt(float x, float y) const;
+
         bool mouseOver() const;
         void setMouseOver(bool over); // Mostly for testing
         bool getMouseDown() const;
@@ -1413,7 +1422,7 @@ namespace psychic_ui {
 
         /**
          * Enable the mouse events for this div.
-         * Events will passthrough if disabled
+         * Events pass through it to what is behind it if disabled
          * See mouseChildren for ignoring the children
          */
         bool _mouseEnabled{true};

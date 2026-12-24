@@ -241,7 +241,7 @@ namespace psychic_ui {
         }
         const auto         payload = _payload;
         std::vector<Div *> path{};
-        hitPath(_window.overlay(), &_window, x, y, path, true);
+        hitPath(_window.overlay(), &_window, x, y, path);
         Div *deepestTarget = deepest(path, [&payload](const Div *div) {
             return div->dropTarget() && takesDrags(*div) && div->dropTarget()(*payload);
         });

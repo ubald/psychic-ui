@@ -707,7 +707,7 @@ lives in `namespace psychic_ui`.
   (`TouchPhase::Dragging`, a second finger ignored), lifting drops, a touch cancel cancels through `touchAbort`. While
   it lasts the drag takes every move and the release (no hover, no `mouseMoved`, no click from the press); the source
   has the `dragging` class, every target accepting the payload `drop-target`, the deepest accepting one under the
-  pointer `drag-over` (found on the hit path, so modal popups block; as with hovering, a div that ignores the mouse lets
+  pointer `drag-over` (found on the hit path, so modal popups block; as everywhere, a div that ignores the mouse lets
   the target behind it take the drop); a source or target must take the mouse (`mouseEnabled`, its ancestors'
   `mouseChildren`) and, like its ancestors, be enabled, visible, displayed and not `exiting()` (`takesDrags` in
   `DragAndDropManager.cpp`), checked again on every move for targets, while a live drag only loses its source when it
@@ -1153,7 +1153,12 @@ lives in `namespace psychic_ui`.
   It emits no button changes, presses, releases, clicks, context menu requests, zooms or wheel events, except that a
   press begun while enabled still gets its release on the next move or release. Hover is unchanged and the wheel still
   scrolls the content, even over a disabled range. A div with a `clicked` subscriber swallows left presses, so a parent's
-  `mousePressed` doesn't take them; `Button` looks pressed for the left button only.
+  `mousePressed` doesn't take them; `Button` looks pressed for the left button only. A div that ignores the mouse
+  (`mouseEnabled(false)`, CSS's `pointer-events: none` on it alone) is as if it weren't there: whatever the mouse does
+  (moves, presses, clicks, context menus, the wheel, zooms, touch, drags, hit slop, tooltips) goes to what is behind it,
+  a sibling or else its parent, but for what falls on its children, which still take the mouse (a component's skin is
+  one) unless `mouseChildren(false)`. It is only pressed or focused by a press on one of them, and scrolls only from
+  them. `Div::takesMouseAt` is that rule, which every handler and `hitPath` start with.
 - **Text**: `Text` is a measured Div showing its text with a `text/TextLayout`, laid out from its computed style
   (`styleUpdated` re-measures only when the layout style changes), and is the view text fields drive: `TextFieldBase`
   (`components/TextField.{hpp,cpp}`, a Div) holds the input glue once, and `TextField<SkinT>` makes it a component
