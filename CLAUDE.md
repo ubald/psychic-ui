@@ -601,8 +601,10 @@ lives in `namespace psychic_ui`.
   menu opens its neighbor (`navigatedOut`). Submenus open beside their row (`Side::Right`, first rows level), flip left
   at the window's edge, and are not modal so that the mouse still reaches their menu; hovering opens them without moving
   the focus. `Window::openMenu(items, x, y)` (at a point), `openMenu(items, anchor, side, align)` (beside a div, 6 px
-  away) and `openMenu(shared_ptr<Menu>)` close the open menu first, emit `menuOpened`, and `menuClosed` when it closes;
-  `closeMenu()` closes it. `Div::contextMenu(items)` gives a div a context menu: it subscribes to its
+  away) and `openMenu(shared_ptr<Menu>)` close the open menu first, emit `menuOpened`, and `menuClosed` when it closes,
+  one for each `menuOpened` whatever the handlers do: a menu its own handler opened again as it closed to be reopened
+  isn't closed again, and one closed while it takes the focus emits neither (the menu returned may be closed already:
+  `isOpen()`); `closeMenu()` closes it. `Div::contextMenu(items)` gives a div a context menu: it subscribes to its
   `contextMenuRequested` (so the deepest div with one on the hit or focus path opens its own) and calls
   `Window::openContextMenu(items, x, y, fromKeyboard)`, which opens it at the point with the `context` class; from the
   keyboard (`MouseEvent::fromKeyboard`, set by `mouseEventAtCenter`: the Menu key, Shift+F10) the menu takes the focus

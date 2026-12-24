@@ -802,7 +802,7 @@ namespace psychic_ui {
     Menu &Window::openMenu(const MenuItems &items, const int x, const int y) {
         auto menu = std::make_shared<Menu>(items);
         menu->anchor(x, y);
-        return openMenu(menu);
+        return openOwnMenu(menu);
     }
 
     Menu &Window::openMenu(const MenuItems &items, Div &anchor, const Side side, const PopupAlign align) {
@@ -811,22 +811,41 @@ namespace psychic_ui {
             .side(side)
             .alignment(align)
             .sideOffset(6);
-        return openMenu(menu);
+        return openOwnMenu(menu);
+    }
+
+    Menu &Window::openOwnMenu(const std::shared_ptr<Menu> &menu) {
+        openMenu(menu);
+        if (!menu->isOpen()) {
+            post([menu]() {}); // Closed by a handler as it opened: the caller still gets a reference to it
+        }
+        return *menu;
     }
 
     Menu &Window::openMenu(const std::shared_ptr<Menu> &menu) {
         if (!menu) { // Before the open one closes
             throw std::invalid_argument("Window: opening no menu");
         }
+        // Handlers run at each step below (`closed`, menuClosed, the focus moving) and may open or close this menu
+        // themselves: what they did last stands. It has a slot from its menuOpened to its menuClosed.
+        const auto openHere = [this, &menu]() { return menu->isOpen() && menu->parent() == _overlay; };
         closeMenu();
         std::erase_if(_menuSlots, [](const auto &entry) { return !entry.second.connected(); }); // Menus destroyed open
-        if (!menu->isOpen()) {
+        if (!openHere()) {
             handleMenuClosed(menu.get()); // Opened again by a handler of its `closed` that ran before ours
+        }
+        if (menu->isOpen() && !openHere()) {
+            menu->close(); // In another window
+        }
+        if (menu->isOpen() && (!openHere() || _menuSlots.contains(menu.get()))) {
+            return *menu; // Opened again by a handler: closing it once more could go on forever
         }
         hideTooltip(false);
         _overlay->open(menu);
-        _menuSlots[menu.get()] = menu->closed.subscribe([this, closed = menu.get()]() { handleMenuClosed(closed); });
-        menuOpened.emit();
+        if (openHere() && !_menuSlots.contains(menu.get())) {
+            _menuSlots[menu.get()] = menu->closed.subscribe([this, closed = menu.get()]() { handleMenuClosed(closed); });
+            menuOpened.emit();
+        }
         return *menu;
     }
 
@@ -840,7 +859,7 @@ namespace psychic_ui {
     Menu &Window::openContextMenu(const MenuItems &items, const float x, const float y, const bool fromKeyboard) {
         Menu &menu = openMenu(items, static_cast<int>(x), static_cast<int>(y));
         menu.addClassName("context");
-        if (fromKeyboard) {
+        if (fromKeyboard && menu.isOpen()) {
             // As from the keyboard: the focus ring on the menu, at its first item that can be chosen
             requestFocus(&menu, true);
             const auto &rows = menu.rows();

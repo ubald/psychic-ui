@@ -222,6 +222,9 @@ namespace psychic_ui {
             } else {
                 w->requestFocus(this);
             }
+            if (popup._parent != this || popup.exiting()) {
+                return; // Closed by a handler of the focus
+            }
         }
 
         // It leaves once its transitions are over (at once with reduced motion)

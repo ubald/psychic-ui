@@ -32,6 +32,7 @@
 #include <psychic-ui/Popup.hpp>
 #include <psychic-ui/Window.hpp>
 #include <psychic-ui/psychic-ui.hpp>
+#include <psychic-ui/signals/Slot.hpp>
 #include <psychic-ui/style/Values.hpp>
 #include "../backends/fake_system_window.hpp"
 
@@ -470,6 +471,207 @@ TEST_CASE("A menu opened again as it closes tells the window of each closing", "
     fixture.window->closeMenu();
     CHECK_FALSE(menu->isOpen());
     CHECK(events == std::vector<std::string>{"open", "close", "open", "close"});
+}
+
+TEST_CASE("Window menu events stay paired across callbacks", "[popup][menu]") {
+    Popups                   fixture{};
+    const auto               menu = std::make_shared<Menu>(MenuItems{Menu::item("One", []() {})});
+    std::vector<std::string> events{};
+    fixture.window->onMenuOpen([&]() { events.emplace_back("open"); });
+    fixture.window->onMenuClose([&]() { events.emplace_back("close"); });
+
+    SECTION("opening the same menu twice while a handler reopens it on every close") {
+        ScopedSlot reopen{};
+        SECTION("from the window's menuClosed") {
+            reopen = fixture.window->menuClosed.subscribe([&]() { fixture.window->openMenu(menu); });
+        }
+        SECTION("from the menu's closed before the window hears of it") {
+            reopen = menu->closed.subscribe([&]() { fixture.window->openMenu(menu); });
+        }
+        fixture.window->openMenu(menu);
+        fixture.window->openMenu(menu);
+        reopen.disconnect();
+        CHECK(events == std::vector<std::string>{"open", "close", "open"});
+        CHECK(menu->isOpen());
+        CHECK(menu->closed.subscriptionCount() == 1);
+        fixture.window->closeMenu();
+        CHECK(events == std::vector<std::string>{"open", "close", "open", "close"});
+    }
+
+    SECTION("opening the same menu twice while a handler reopens it once") {
+        bool       again = true;
+        ScopedSlot reopen{};
+        const auto once = [&]() {
+            if (std::exchange(again, false)) {
+                fixture.window->openMenu(menu);
+            }
+        };
+        SECTION("from the window's menuClosed") { reopen = fixture.window->menuClosed.subscribe(once); }
+        SECTION("from the menu's closed before the window hears of it") { reopen = menu->closed.subscribe(once); }
+        fixture.window->openMenu(menu);
+        fixture.window->openMenu(menu);
+        fixture.window->closeMenu();
+        reopen.disconnect();
+        CHECK(events == std::vector<std::string>{"open", "close", "open", "close"});
+    }
+
+    SECTION("opening the same menu twice while a handler opens another one") {
+        const auto other = std::make_shared<Menu>(MenuItems{Menu::item("Two", []() {})});
+        ScopedSlot open{};
+        open = fixture.window->menuClosed.subscribe([&]() { fixture.window->openMenu(other); });
+        fixture.window->openMenu(menu);
+        fixture.window->openMenu(menu); // Over the other one
+        open.disconnect();
+        CHECK(events == std::vector<std::string>{"open", "close", "open", "open"});
+        fixture.window->closeMenu(); // Both
+        CHECK(events == std::vector<std::string>{"open", "close", "open", "open", "close", "close"});
+        CHECK(other->closed.subscriptionCount() == 0);
+    }
+
+    SECTION("open in another window that reopens it on every close") {
+        const Popups             other{};
+        std::vector<std::string> otherEvents{};
+        other.window->onMenuOpen([&]() { otherEvents.emplace_back("open"); });
+        other.window->onMenuClose([&]() { otherEvents.emplace_back("close"); });
+        other.window->openMenu(menu);
+        ScopedSlot reopen{};
+        reopen = other.window->menuClosed.subscribe([&]() { other.window->openMenu(menu); });
+        fixture.window->openMenu(menu); // Stays in the other one
+        reopen.disconnect();
+        CHECK(events.empty());
+        CHECK(menu->window() == other.window.get());
+        CHECK(otherEvents == std::vector<std::string>{"open", "close", "open"});
+        fixture.window->openMenu(menu); // Moves here
+        CHECK(menu->window() == fixture.window.get());
+        CHECK(otherEvents == std::vector<std::string>{"open", "close", "open", "close"});
+        fixture.window->closeMenu();
+        CHECK(events == std::vector<std::string>{"open", "close"});
+        CHECK(otherEvents.size() == 4);
+    }
+
+    SECTION("closed as it loses the focus to its own closing") {
+        int closed = 0;
+        {
+            ScopedSlot count{};
+            count = menu->closed.subscribe([&]() { ++closed; });
+            menu->onBlur([&]() { menu->close(); });
+            fixture.window->openMenu(menu);
+            fixture.window->closeMenu();
+        }
+        CHECK(closed == 1);
+        CHECK(events == std::vector<std::string>{"open", "close"});
+    }
+
+    SECTION("closed while taking focus") {
+        SECTION("when the trigger loses focus") {
+            fixture.window->requestFocus(&fixture.first);
+            fixture.first.onBlur([&]() { menu->close(); });
+        }
+        SECTION("when the menu takes focus") {
+            menu->onFocus([&]() { fixture.window->closeMenu(); });
+        }
+        fixture.window->openMenu(menu);
+        CHECK(events.empty());
+    }
+
+    SECTION("reopened while taking focus") {
+        ScopedSlot focus{};
+        focus = menu->focused.subscribe([&]() {
+            focus.disconnect();
+            fixture.window->openMenu(menu);
+        });
+        fixture.window->openMenu(menu);
+        CHECK(events == std::vector<std::string>{"open"});
+        CHECK(menu->closed.subscriptionCount() == 1);
+        fixture.window->closeMenu();
+        CHECK(events == std::vector<std::string>{"open", "close"});
+    }
+
+    SECTION("moved to another window while taking focus") {
+        const Popups other{};
+        ScopedSlot   focus{};
+        focus = menu->focused.subscribe([&]() {
+            focus.disconnect();
+            other.window->openMenu(menu);
+        });
+        fixture.window->openMenu(menu);
+        CHECK(events.empty());
+        CHECK(menu->closed.subscriptionCount() == 1);
+        other.window->closeMenu();
+        CHECK(events.empty());
+    }
+
+    SECTION("closed from menuOpened") {
+        fixture.window->onMenuOpen([&]() { fixture.window->closeMenu(); });
+        fixture.window->openMenu(menu);
+        CHECK(events == std::vector<std::string>{"open", "close"});
+    }
+
+    SECTION("replaced from menuOpened") {
+        const auto other = std::make_shared<Menu>(MenuItems{Menu::item("Two", []() {})});
+        fixture.window->onMenuOpen([&]() {
+            if (menu->isOpen()) {
+                fixture.window->openMenu(other);
+            }
+        });
+        fixture.window->openMenu(menu);
+        CHECK(events == std::vector<std::string>{"open", "close", "open"});
+        REQUIRE(other->isOpen());
+        fixture.window->closeMenu();
+        CHECK(events == std::vector<std::string>{"open", "close", "open", "close"});
+        CHECK(other->closed.subscriptionCount() == 0);
+    }
+
+    SECTION("anchor removed from menuOpened") {
+        menu->anchor(fixture.first);
+        fixture.window->onMenuOpen([&]() { fixture.bar.remove(fixture.first); });
+        fixture.window->openMenu(menu);
+        fixture.layout();
+        CHECK(events == std::vector<std::string>{"open", "close"});
+    }
+
+    CHECK_FALSE(menu->isOpen());
+    CHECK(menu->closed.subscriptionCount() == 0);
+}
+
+TEST_CASE("A menu made as it opens and closed by a handler can still be used by its opener", "[popup][menu]") {
+    Popups fixture{};
+
+    SECTION("a context menu, which doesn't take the focus") {
+        fixture.window->onMenuOpen([&]() { fixture.window->closeMenu(); });
+        const Menu &menu = fixture.window->openContextMenu({Menu::item("One", []() {})}, 10, 10, true);
+        CHECK_FALSE(menu.isOpen());
+        CHECK(hasClass(menu, "context"));
+        CHECK_FALSE(menu.hasFocus());
+        CHECK(fixture.window->focusedDiv() != &menu);
+    }
+
+    SECTION("a menu bar's, whose trigger opens it again") {
+        auto &bar = fixture.window->appContainer().add<MenuBar>(
+            MenuItems{Menu::item("File", {Menu::item("New", []() {})})}
+        );
+        fixture.layout();
+        auto &file = dynamic_cast<Button &>(*bar.children()[0]);
+        {
+            ScopedSlot close{};
+            close = fixture.window->menuOpened.subscribe([&]() { fixture.window->closeMenu(); });
+            fixture.click(file);
+        }
+        CHECK(fixture.popupCount() == 0);
+        CHECK_FALSE(file.selected());
+        fixture.click(file);
+        CHECK(fixture.popupCount() == 1);
+        CHECK(file.selected());
+    }
+
+    SECTION("a select's list") {
+        auto &select = fixture.window->appContainer().add<Select>(std::vector<std::string>{"One", "Two"});
+        fixture.layout();
+        fixture.window->onMenuOpen([&]() { fixture.window->closeMenu(); });
+        select.open();
+        CHECK_FALSE(select.isOpen());
+        CHECK_FALSE(hasClass(select, "open"));
+    }
 }
 
 TEST_CASE("A menu opened from menuClosed while another replaces the first still tells the window it closes", "[popup][menu]") {

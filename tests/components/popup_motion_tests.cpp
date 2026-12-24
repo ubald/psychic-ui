@@ -356,6 +356,43 @@ TEST_CASE("Opening a menu again while it leaves: the window is told once of each
     CHECK(closed == 2);
 }
 
+TEST_CASE("Opening an open menu that a handler reopens as it leaves brings it back once", "[popup-motion][menu]") {
+    Motions    fixture{};
+    const auto menu   = std::make_shared<Menu>(MenuItems{Menu::item("One", []() {})});
+    int        opened = 0;
+    int        closed = 0;
+    bool       reopen = true;
+    fixture.window->onMenuOpen([&]() { ++opened; });
+    fixture.window->onMenuClose([&]() {
+        ++closed;
+        if (reopen) {
+            fixture.window->openMenu(menu);
+        }
+    });
+    fixture.window->openMenu(menu);
+    fixture.frame(0ms);
+    fixture.frame(1s); // Entered
+
+    fixture.window->openMenu(menu);
+    CHECK(menu->isOpen());
+    CHECK_FALSE(hasClass(*menu, "exiting"));
+    CHECK(opened == 2);
+    CHECK(closed == 1);
+    fixture.frame(1010ms);
+    fixture.frame(2s);
+    CHECK(fixture.inOverlay() == 1); // Its exit was cancelled
+
+    reopen = false;
+    fixture.window->closeMenu();
+    CHECK(menu->exiting());
+    CHECK(opened == 2);
+    CHECK(closed == 2);
+    fixture.frame(2010ms);
+    fixture.frame(3s);
+    CHECK(fixture.inOverlay() == 0);
+    CHECK(menu->closed.subscriptionCount() == 0);
+}
+
 TEST_CASE("Hovering back onto a submenu's row while it leaves brings it back", "[popup-motion][menu]") {
     Motions fixture{};
     const Menu &menu = fixture.window->openMenu(

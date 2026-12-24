@@ -62,6 +62,13 @@ namespace psychic_ui {
 
         // Under its trigger; the bar still takes the mouse, so that hovering another trigger switches menus
         Menu &menu = window()->openMenu(sub->items, *menuItemButton, Side::Bottom, PopupAlign::Start);
+        if (!menu.isOpen()) {
+            // Closed by a handler as it opened, before we count it as open. The bar may have opened another since.
+            if (currentMenuItem != sub) {
+                menuItemButton->selected(false);
+            }
+            return;
+        }
         menu.passThrough(*this);
         menu.navigatedOut = [this](const int step) { openNeighbor(step); };
 
