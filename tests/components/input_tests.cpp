@@ -405,6 +405,107 @@ TEST_CASE("SearchField: a press anywhere on it lets one type", "[components][inp
     CHECK(search.text() == "x");
 }
 
+// UB-160: the clear button stayed visible and took presses even when the field couldn't be cleared
+TEST_CASE("SearchField: read-only before its first skin and across a skin change", "[components][inputs][search]") {
+    Inputs fixture;
+    auto field = std::make_shared<SearchField>("abc");
+    field->readOnly(true);
+    REQUIRE_FALSE(field->skin());
+    auto &search = fixture.column.add(field);
+    fixture.layout();
+    CHECK_FALSE(part<Div>(search, "clear")->visible());
+
+    search.text("");
+    fixture.layout();
+    CHECK(part<Label>(search, "placeholder")->visible());
+    search.text("cue");
+    fixture.layout();
+    CHECK_FALSE(part<Label>(search, "placeholder")->visible());
+    CHECK_FALSE(part<Div>(search, "clear")->visible());
+
+    auto skin = std::make_shared<SearchFieldSkinBase>();
+    skin->setClearable(true);
+    search.skin(skin);
+    fixture.layout();
+    CHECK(skin->textView()->text() == "cue");
+    CHECK_FALSE(part<Div>(*skin, "clear")->visible());
+    search.readOnly(false);
+    fixture.layout();
+    CHECK(part<Div>(*skin, "clear")->visible());
+}
+
+TEST_CASE("SearchField: read-only, pressing the former clear button position moves the caret", "[components][inputs][search]") {
+    Inputs fixture;
+    auto &search = fixture.column.add<SearchField>("abc").width(240);
+    std::vector<Key> bubbled{};
+    fixture.window->onKeyPress([&](Key key, Mod) { bubbled.push_back(key); });
+    fixture.layout();
+    const Div &clear = *part<Div>(search, "clear");
+    REQUIRE(clear.visible());
+    const auto [x, y] = Inputs::center(clear);
+
+    search.readOnly(true);
+    REQUIRE(search.caret() == 0);
+    SECTION("Before the next style pass") {
+        fixture.press(x, y);
+    }
+    SECTION("After the next style pass") {
+        fixture.layout();
+        CHECK_FALSE(clear.visible());
+        fixture.move(x, y);
+        CHECK_FALSE(clear.mouseOver());
+        fixture.press(x, y);
+    }
+    fixture.release(x, y);
+    CHECK(search.hasFocus());
+    CHECK(search.caret() == 3);
+    CHECK_FALSE(search.takesEscape());
+    fixture.key(Key::ESCAPE);
+    CHECK(bubbled == std::vector<Key>{Key::ESCAPE});
+    CHECK(search.text() == "abc");
+}
+
+TEST_CASE("SearchField: the clear button, caret and text input follow editability", "[components][inputs][search]") {
+    struct InputWindow : FakeSystemWindow {
+        using FakeSystemWindow::FakeSystemWindow;
+        bool typing{false};
+        void startTextInput() override { typing = true; }
+        void stopTextInput() override { typing = false; }
+    };
+    auto window = std::make_shared<TestWindow>();
+    InputWindow systemWindow{window};
+    auto &search = window->appContainer().add<SearchField>();
+    systemWindow.layout();
+    window->requestFocus(&search, true);
+    const Div  &clear = *part<Div>(search, "clear");
+    const Text &view  = *search.skin()->textView();
+    REQUIRE(systemWindow.typing);
+    REQUIRE(view.caretVisible());
+
+    search.readOnly(true).text("abc");
+    systemWindow.layout();
+    CHECK_FALSE(clear.visible());
+    CHECK_FALSE(systemWindow.typing);
+    CHECK_FALSE(view.caretVisible());
+    search.readOnly(false);
+    systemWindow.layout();
+    CHECK(clear.visible());
+    CHECK(systemWindow.typing);
+    CHECK(view.caretVisible());
+
+    search.enabled(false);
+    systemWindow.layout();
+    CHECK_FALSE(clear.visible());
+    CHECK_FALSE(systemWindow.typing);
+    CHECK_FALSE(view.caretVisible());
+    search.enabled(true);
+    systemWindow.layout();
+    CHECK(clear.visible());
+    search.readOnly(true).enabled(false).enabled(true);
+    systemWindow.layout();
+    CHECK_FALSE(clear.visible());
+}
+
 TEST_CASE("SearchField: disabled, it refuses input", "[components][inputs][search]") {
     Inputs fixture;
     auto &search = fixture.column.add<SearchField>("cue").width(240).enabled(false);
