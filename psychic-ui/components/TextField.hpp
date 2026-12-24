@@ -89,7 +89,9 @@ namespace psychic_ui {
         virtual Text *view() const = 0;
 
         /**
-         * A key, before editing has it; the field is kept alive meanwhile
+         * A key, before editing has it; the field is kept alive meanwhile. It may replace the skin: editing asks the
+         * new view (one on several lines, not laid out yet, leaves the caret where it is for Up, Down, Home and End).
+         * When it disables the field or takes it out of its window, editing doesn't see the key.
          * @return Whether it was used (then editing doesn't see it)
          */
         virtual bool fieldKey(Key /*key*/, Mod /*mod*/) { return false; }
@@ -101,7 +103,8 @@ namespace psychic_ui {
 
         /**
          * A left press, before it places the caret or starts a selection (a button part of the skin's); the field is
-         * kept alive meanwhile
+         * kept alive meanwhile. The text doesn't see the press either when this leaves the field disabled, without the
+         * focus, out of its window (even if it is back since) or with a view that isn't laid out yet.
          * @return Whether it was used (then the text doesn't see it)
          */
         virtual bool fieldPress(const MouseEvent &/*event*/) { return false; }
