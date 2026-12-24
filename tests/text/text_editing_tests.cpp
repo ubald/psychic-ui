@@ -317,6 +317,14 @@ TEST_CASE("TextEditing keeps one line on one line", "[text][editing-model]") {
     }
 }
 
+TEST_CASE("UB-143: TextEditing ignores Enter with Ctrl, Alt or Super even on several lines", "[text][editing-model]") {
+    Model model{"draft", true};
+    CHECK(model.key(Key::ENTER, ctrl) == Edit::None);
+    CHECK(model.key(Key::ENTER, Mod{.alt = true}) == Edit::None);
+    CHECK(model.key(Key::ENTER, Mod{.super = true}) == Edit::None);
+    CHECK(model.text() == "draft");
+}
+
 TEST_CASE("TextEditing copies and cuts the selection", "[text][editing-model]") {
     Model model{"Hello wörld"};
     model.editing.select(6, 11);

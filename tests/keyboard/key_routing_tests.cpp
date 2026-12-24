@@ -28,6 +28,7 @@
 #include <psychic-ui/components/Splitter.hpp>
 #include <psychic-ui/components/SplitterDivider.hpp> // NOLINT(misc-include-cleaner): complete, to convert to a Div *
 #include <psychic-ui/components/Switch.hpp>
+#include <psychic-ui/components/TextArea.hpp>
 #include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/components/Tree.hpp>
 #include <psychic-ui/psychic-ui.hpp>
@@ -457,6 +458,27 @@ TEST_CASE("UB-88: a disabled DataGrid header doesn't sort", "[keyboard][focus][d
     CHECK(grid.sortColumn() == -1);
     sort.enabled(true);
     app.uses(Key::ENTER);
+}
+
+TEST_CASE("UB-143: a focused TextArea keeps Enter and Shift+Enter and lets shortcuts through", "[keyboard][focus]") {
+    Modified app{};
+    auto    &area = app.app.add<TextArea>();
+    area.onChange([&app] { ++app.acted; });
+    app.focus(area);
+
+    SECTION("Ctrl, Alt or Super") {
+        app.letsThrough({Key::ENTER});
+        CHECK(area.text().empty());
+    }
+    SECTION("Enter") {
+        app.uses(Key::ENTER);
+        CHECK(area.text() == "\n");
+    }
+    SECTION("Shift+Enter") {
+        CHECK(app.window->handleKeyPress(Key::ENTER, Mod{.shift = true}));
+        CHECK(app.keys == 0);
+        CHECK(area.text() == "\n");
+    }
 }
 
 TEST_CASE("UB-88: a focused SearchField lets modified Enter and Escape through", "[keyboard][focus][search]") {
