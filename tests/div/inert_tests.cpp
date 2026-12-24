@@ -7,6 +7,7 @@
 #include <psychic-ui/Overlay.hpp>
 #include <psychic-ui/components/Button.hpp>
 #include <psychic-ui/components/Menu.hpp>
+#include <psychic-ui/components/NumberStepper.hpp>
 #include <psychic-ui/components/Range.hpp>
 #include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/psychic-ui.hpp>
@@ -70,6 +71,7 @@ TEST_CASE("inert says whether a div around it is disabled or hidden", "[div][ine
     CHECK_FALSE(p.button.inert()); // Its own state is not what it says
     for (const auto shut: {disable, hide, undisplay}) {
         shut(p.panel);
+        CHECK(p.group.inert()); // Before the next style pass
         p.sys.layout();
         CHECK(p.group.inert());
         CHECK(p.button.inert());
@@ -250,6 +252,42 @@ TEST_CASE("nothing drags from a disabled container, nor drops in one", "[div][in
 // endregion
 
 // region Scrolling
+
+TEST_CASE("UB-142: the wheel scrolls past a NumberStepper in a disabled or hidden container", "[div][inert][scroll][stepper]") {
+    Shut p;
+    p.outer.overflow(Overflow::Scroll);
+    p.panel.shrink(0);
+    p.outer.add<Div>().size(800, 1000).shrink(0); // Still scrollable with the panel gone
+    auto &stepper = p.group.add<NumberStepper>(6);
+    Shut::place(stepper, 10, 100, 200, 40);
+    p.sys.layout();
+    p.window->requestFocus(&stepper, true);
+    const MouseEvent wheel{.x = 110, .y = 120, .scrollY = -1};
+    p.window->handleMouseScroll(wheel);
+    REQUIRE(stepper.value() == 5);
+    REQUIRE(p.outer.scrollY() == 0);
+
+    int changes = 0;
+    stepper.onChange([&] { ++changes; });
+    const auto scrollPast = [&] {
+        p.window->handleMouseScroll(wheel);
+        CHECK(stepper.value() == 5);
+        CHECK(changes == 0);
+        CHECK(p.outer.scrollY() < 0);
+    };
+    const auto check = [&](auto shut) {
+        shut(p.panel);
+        REQUIRE(stepper.hasFocus());
+        scrollPast();
+        p.outer.scrollY(0); // Back over the same spot
+        p.window->updateStylesAndLayout();
+        CHECK_FALSE(stepper.hasFocus());
+        scrollPast();
+    };
+    SECTION("disabled") { check(disable); }
+    SECTION("hidden") { check(hide); }
+    SECTION("display none") { check(undisplay); }
+}
 
 TEST_CASE("a disabled container still scrolls, over its controls too", "[div][inert][scroll]") {
     Shut p;
