@@ -1532,6 +1532,16 @@ namespace psychic_ui {
         }
     }
 
+    void Window::focusVisible(const bool visible) {
+        if (visible == _focusVisible) {
+            return;
+        }
+        _focusVisible = visible;
+        for (Div *div: _focusPath) {
+            div->invalidateStyle(); // `:focus-visible` changed
+        }
+    }
+
     // endregion
 
     // region MouseEvents

@@ -362,7 +362,7 @@ namespace psychic_ui {
                 closedModal = closedModal || (popup->_modal && !(contextPress && popup->_passesContextPress));
                 if (Window *w = window(); w && w->focusVisible()) {
                     // As any press does, but this one may go no further: what gets the focus back shows no ring
-                    w->requestFocus(w->focusedDiv(), false);
+                    w->focusVisible(false);
                 }
                 popup->close();
             } else if (popup->_modal) {

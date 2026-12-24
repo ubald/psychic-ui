@@ -592,6 +592,12 @@ namespace psychic_ui {
         bool focusVisible() const { return _focusVisible; }
 
         /**
+         * Show the focus or not where it is (`:focus-visible`), without moving it: unlike `requestFocus` on what
+         * already has it, nothing is focused again (no `focused`, no text input started)
+         */
+        void focusVisible(bool visible);
+
+        /**
          * Move the focus to the next div that takes it (focusEnabled, enabled, visible), in document order,
          * or the previous one with `backwards`; wraps around. Tab and Shift+Tab do it. While a popup that traps the
          * focus is open (a menu, a dialog), only among its divs.
