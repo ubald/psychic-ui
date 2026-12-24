@@ -110,6 +110,7 @@ if (PSYCHIC_UI_BUILD_TESTS)
         div/api_tests.cpp
         div/event_tests.cpp
         div/inert_tests.cpp
+        div/mouse_enabled_tests.cpp
         div/mouse_event_tests.cpp
         div/opacity_tests.cpp
         div/transform_tests.cpp

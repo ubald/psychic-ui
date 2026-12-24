@@ -1678,6 +1678,20 @@ namespace psychic_ui {
         return _mouseChildren;
     }
 
+    bool Div::takesMouseAt(const float x, const float y) const {
+        if (!_visible || !boundsContains(x, y)) {
+            return false;
+        }
+        if (_mouseEnabled) {
+            return true;
+        }
+        const float localX = x - static_cast<float>(_x + _scrollX);
+        const float localY = y - static_cast<float>(_y + _scrollY);
+        return _mouseChildren && std::ranges::any_of(_children, [localX, localY](const auto &child) {
+            return child->takesMouseAt(localX, localY);
+        });
+    }
+
     bool Div::mouseOver() const {
         return _mouseOver;
     }
@@ -1760,7 +1774,7 @@ namespace psychic_ui {
 
     MouseEventStatus Div::handleMouseButtonChange(const MouseEvent &event) {
         const auto keepAlive = weak_from_this().lock(); // A handler may remove this div from its parent
-        if (!_visible || !boundsContains(event.x, event.y)) {
+        if (!takesMouseAt(event.x, event.y)) {
             return MouseEventStatus::Out;
         }
 
@@ -1793,7 +1807,7 @@ namespace psychic_ui {
 
     MouseEventStatus Div::handleMousePress(const MouseEvent &event) {
         const auto keepAlive = weak_from_this().lock(); // A handler may remove this div from its parent
-        if (!_visible || !boundsContains(event.x, event.y)) {
+        if (!takesMouseAt(event.x, event.y)) {
             return MouseEventStatus::Out;
         }
 
@@ -1833,7 +1847,8 @@ namespace psychic_ui {
         }
 
         // onClick swallows left button presses, otherwise a parent might hijack them
-        return ret == MouseEventStatus::Handled || (event.button == MouseButton::LEFT && clicked.hasSubscriptions()) ? MouseEventStatus::Handled : MouseEventStatus::Over;
+        const bool clicks = _mouseEnabled && event.button == MouseButton::LEFT && clicked.hasSubscriptions();
+        return ret == MouseEventStatus::Handled || clicks ? MouseEventStatus::Handled : MouseEventStatus::Over;
     }
 
     MouseEventStatus Div::handleMouseRelease(const MouseEvent &event) {
@@ -1866,10 +1881,7 @@ namespace psychic_ui {
         }
 
         if (!_mouseEnabled) {
-            if (!isOver) {
-                return MouseEventStatus::Out;
-            }
-            return ret == MouseEventStatus::Out ? MouseEventStatus::Over : ret;
+            return isOver ? ret : MouseEventStatus::Out; // Only what its children take is over it
         }
 
         // A press that started here ends here, wherever it is released (a drag stops even outside): mouseReleased
@@ -1948,7 +1960,7 @@ namespace psychic_ui {
 
     MouseEventStatus Div::handleClick(const MouseEvent &event) {
         const auto keepAlive = weak_from_this().lock(); // A handler may remove this div from its parent
-        if (!_visible || !boundsContains(event.x, event.y)) {
+        if (!takesMouseAt(event.x, event.y)) {
             return MouseEventStatus::Out;
         }
 
@@ -1991,7 +2003,7 @@ namespace psychic_ui {
 
     MouseEventStatus Div::handleDoubleClick(const MouseEvent &event) {
         const auto keepAlive = weak_from_this().lock(); // A handler may remove this div from its parent
-        if (!_visible || !boundsContains(event.x, event.y)) {
+        if (!takesMouseAt(event.x, event.y)) {
             return MouseEventStatus::Out;
         }
 
@@ -2030,7 +2042,7 @@ namespace psychic_ui {
 
     MouseEventStatus Div::handleContextMenuRequest(const MouseEvent &event) {
         const auto keepAlive = weak_from_this().lock(); // A handler may remove this div from its parent
-        if (!_visible || !boundsContains(event.x, event.y)) {
+        if (!takesMouseAt(event.x, event.y)) {
             return MouseEventStatus::Out;
         }
 
@@ -2233,7 +2245,7 @@ namespace psychic_ui {
 
     MouseEventStatus Div::handleMouseScroll(const MouseEvent &event) {
         const auto keepAlive = weak_from_this().lock(); // A handler may remove this div from its parent
-        if (!_visible || !boundsContains(event.x, event.y)) {
+        if (!takesMouseAt(event.x, event.y)) {
             return MouseEventStatus::Out;
         }
 
@@ -2270,7 +2282,7 @@ namespace psychic_ui {
 
     MouseEventStatus Div::handleZoom(const ZoomEvent &event) {
         const auto keepAlive = weak_from_this().lock(); // A handler may remove this div from its parent
-        if (!_visible || !boundsContains(event.x, event.y)) {
+        if (!takesMouseAt(event.x, event.y)) {
             return MouseEventStatus::Out;
         }
 

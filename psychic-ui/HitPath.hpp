@@ -13,11 +13,10 @@ namespace psychic_ui {
 
     /**
      * The divs a press at this point (in `div`'s parent's coordinates) goes through, outermost first. The overlay is
-     * only on the path where a popup takes the mouse, or everywhere under a modal popup. With `hover`, as moves are
-     * rather than presses: a div that ignores the mouse, with nothing under the point in it that takes it, lets what is
-     * behind it have it.
+     * only on the path where a popup takes the mouse, or everywhere under a modal popup. A div that ignores the mouse,
+     * with nothing under the point in it that takes it, lets what is behind it have it (`Div::takesMouseAt`).
      */
-    bool hitPath(const Overlay &overlay, Div *div, float x, float y, std::vector<Div *> &path, bool hover = false);
+    bool hitPath(const Overlay &overlay, Div *div, float x, float y, std::vector<Div *> &path);
 
     /**
      * Whether a div handles presses itself: what a press lands on keeps it, from hit slop and from a drag source
