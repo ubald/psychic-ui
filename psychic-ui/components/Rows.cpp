@@ -315,6 +315,9 @@ namespace psychic_ui {
             rows->forget(kept.get()); // A tree's row isn't told that its node left
             all = rows->RowGroup::rows(); // That calls the handler too
         }
+        if (rows->_tabStop && std::ranges::find(all, rows->_tabStop) == all.end()) {
+            rows->_tabStop = nullptr; // A nested row left with its parent, which stayed alive
+        }
         if (!rows->_tabStop) {
             // The focused row, for Tab to go on from it
             const auto focused = std::ranges::find_if(all, [](const SelectableRow *r) { return r->hasFocus(); });
