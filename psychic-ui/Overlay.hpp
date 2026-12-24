@@ -124,7 +124,8 @@ namespace psychic_ui {
         bool modal() const;
 
         /**
-         * Where Tab moves the focus: the topmost popup that traps it, or nullptr
+         * Where Tab moves the focus. The topmost open popup that traps it, or nullptr if none does.
+         * A non-modal submenu opened by hovering leaves Tab in the menu that still has the focus.
          */
         Popup *focusScope() const;
 

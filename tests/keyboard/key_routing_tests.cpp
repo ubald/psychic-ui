@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <psychic-ui/Div.hpp>
 #include <psychic-ui/Overlay.hpp>
 #include <psychic-ui/Popup.hpp>
@@ -680,6 +681,87 @@ TEST_CASE("A key doesn't leave a menu whose submenu is open by hovering", "[keyb
         fixture.sys.layout();
         fixture.send();
         fixture.checkReached(1);
+    }
+}
+
+TEST_CASE("Tab stays in the focused menu when hovering opens a submenu", "[keyboard][focus][popup][menu]") {
+    const bool shift = GENERATE(false, true);
+    CAPTURE(shift);
+    Submenus fixture{};
+    Menu    &menu = fixture.open(fixture.button);
+    fixture.hover(*menu.rows()[1]);
+    Menu *sub = menu.submenu();
+    REQUIRE(sub != nullptr);
+    REQUIRE(fixture.window->focusedDiv() == &menu);
+    REQUIRE(sub->highlighted() == -1);
+
+    SECTION("one level") {
+        CHECK(fixture.window->handleKeyPress(Key::TAB, Mod{.shift = shift}));
+        CHECK(fixture.window->focusedDiv() == &menu);
+        CHECK(menu.highlighted() == 1);
+        CHECK(sub->highlighted() == -1);
+    }
+
+    SECTION("two levels") {
+        fixture.hover(*sub->rows()[1]);
+        REQUIRE(sub->submenu() != nullptr);
+        CHECK(fixture.window->handleKeyPress(Key::TAB, Mod{.shift = shift}));
+        CHECK(fixture.window->focusedDiv() == &menu);
+    }
+
+    SECTION("Right moved the focus into the submenu") {
+        fixture.window->handleKeyPress(Key::RIGHT, Mod{});
+        REQUIRE(fixture.window->focusedDiv() == sub);
+        REQUIRE(sub->highlighted() == 0);
+        CHECK(fixture.window->handleKeyPress(Key::TAB, Mod{.shift = shift}));
+        CHECK(fixture.window->focusedDiv() == sub);
+        CHECK(sub->highlighted() == 0);
+
+        fixture.hover(*sub->rows()[1]);
+        REQUIRE(sub->submenu() != nullptr);
+        CHECK(fixture.window->handleKeyPress(Key::TAB, Mod{.shift = shift}));
+        CHECK(fixture.window->focusedDiv() == sub);
+        CHECK(sub->highlighted() == 1);
+    }
+}
+
+TEST_CASE("Tab cannot return to a dialog under another popup", "[keyboard][focus][popup][dialog]") {
+    Submenus fixture{};
+    auto    &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+    auto    &button = dialog.action("Menu", nullptr, "secondary", false);
+    fixture.sys.layout();
+
+    SECTION("a menu over the dialog") {
+        Menu &menu = fixture.open(button);
+        fixture.hover(*menu.rows()[1]);
+        REQUIRE(menu.submenu() != nullptr);
+        CHECK(fixture.window->handleKeyPress(Key::TAB, Mod{}));
+        CHECK(fixture.window->focusedDiv() == &menu);
+    }
+
+    SECTION("another dialog on top") {
+        auto &top = fixture.window->overlay().open<Dialog>("On top");
+        top.owner(dialog);
+        top.action("Done");
+        fixture.sys.layout();
+        fixture.window->requestFocus(&button);
+        REQUIRE(dialog.hasFocus());
+        CHECK(fixture.window->handleKeyPress(Key::TAB, Mod{}));
+        CHECK(top.hasFocus());
+
+        fixture.window->requestFocus(nullptr);
+        CHECK(fixture.window->handleKeyPress(Key::TAB, Mod{.shift = true}));
+        CHECK(top.hasFocus());
+    }
+
+    SECTION("an unrelated non-modal popup that traps focus") {
+        auto &top = fixture.window->overlay().open<Popup>();
+        top.trapFocus(true);
+        auto &inside = top.add<Button>("Inside");
+        fixture.sys.layout();
+        REQUIRE(dialog.hasFocus());
+        CHECK(fixture.window->handleKeyPress(Key::TAB, Mod{}));
+        CHECK(inside.hasFocus());
     }
 }
 

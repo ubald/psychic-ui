@@ -1854,7 +1854,7 @@ namespace psychic_ui {
 
     bool Window::focusNext(const bool backwards) {
         std::vector<Div *> list{};
-        // Within the topmost popup that traps the focus (a menu, a dialog), otherwise the app
+        // Within the popup that traps the focus (a menu, a dialog), otherwise the app
         if (Popup *scope = _overlay->focusScope()) {
             focusables(scope, list);
         } else {

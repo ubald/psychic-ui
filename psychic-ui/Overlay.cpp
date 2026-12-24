@@ -394,12 +394,27 @@ namespace psychic_ui {
     }
 
     Popup *Overlay::focusScope() const {
+        Popup *top   = nullptr;
+        Popup *owner = nullptr;
         for (const auto &popup: std::views::reverse(_popups)) {
-            if (popup->_trapFocus && !popup->exiting()) {
+            if (!popup->_trapFocus || popup->exiting()) {
+                continue;
+            }
+            // Hovering opens submenus without moving the focus. Look only along their chain of owners.
+            if (!top) {
+                top = popup.get();
+            } else if (popup.get() != owner) {
+                break;
+            }
+            if (popup->hasFocus()) {
                 return popup.get();
             }
+            if (popup->modal() || !popup->owner()) {
+                break;
+            }
+            owner = popup->owner();
         }
-        return nullptr;
+        return top;
     }
 
     bool Overlay::trapsFocus(const Div &div) const {
