@@ -205,7 +205,7 @@ namespace psychic_ui {
         // The focus leaves it now, while it is still there to fade out: back to what had it before, or to the
         // overlay, as a press there would. Not when it is leaving for elsewhere already (from a blur handler)
         Window *w = window();
-        if (w && w->focusGoesTo(popup)) {
+        if (w && w->_focus.focusGoesTo(popup)) {
             auto       before = popup._focusBefore.lock();
             const auto inside = [&popup](const Div *div) {
                 for (; div; div = div->parent()) {

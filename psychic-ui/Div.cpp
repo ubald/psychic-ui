@@ -208,7 +208,7 @@ namespace psychic_ui {
                 removed();
                 _parent->childRemoved(*this);
                 if (Window *w = window()) {
-                    w->releaseFocus(*this);
+                    w->_focus.releaseFocus(*this);
                 }
             }
             _parent = parent;

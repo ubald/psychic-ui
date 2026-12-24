@@ -39,7 +39,7 @@
 #include "Div.hpp"
 #include "DragAndDrop.hpp"
 #include "DragAndDropManager.hpp"
-#include "Focus.hpp"
+#include "FocusManager.hpp"
 #include "HitPath.hpp"
 #include "Overlay.hpp"
 #include "Popup.hpp"
@@ -481,7 +481,7 @@ namespace psychic_ui {
 
         styles();
         // They say what is hidden now: it doesn't keep the focus
-        settleFocus();
+        _focus.settleFocus();
         styles();
         settle();
         place();
@@ -515,7 +515,7 @@ namespace psychic_ui {
         // Even a layout above the field can move its view. Report the settled position without scrolling it back.
         if (layouts > 0 || _textInputAreaDirty) {
             _textInputAreaDirty = false;
-            Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
+            Div *holder = deepest(_focus.focusPath(), [](const Div *div) { return div->focusEnabled(); });
             if (auto *field = dynamic_cast<TextFieldBase *>(holder)) {
                 field->updateTextInputArea();
             }
@@ -1524,203 +1524,6 @@ namespace psychic_ui {
 
     // endregion
 
-    // region Focus
-
-    namespace {
-        /**
-         * Whether a div is hidden or not displayed itself. Its inline style, which wins over any rule, counts before
-         * the next style pass.
-         */
-        bool hidden(const Div &div) {
-            const Style  &style   = div.style();
-            const bool    visible = style.has(Property::visible) ? style.visible() : div.visible();
-            const Display display = style.has(Property::display) ? style.display() : div.computedStyle().display();
-            return !visible || display == Display::None;
-        }
-
-        /**
-         * Whether a div (and anything inside it) cannot take the focus: disabled, hidden or not displayed, what its
-         * inline style says counting before the next style pass (a container just shown or hidden)
-         */
-        bool shut(const Div &div) {
-            return !detail::allowsFocus(div);
-        }
-    }
-
-    void Window::settleFocus() {
-        Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
-        if (!holder) {
-            holder = focusedDiv();
-        }
-        for (const Div *div: _focusPath) {
-            if (div == holder) {
-                if (hidden(*holder)) {
-                    const auto lost = holder->weak_from_this();
-                    requestFocus(holder->parent(), _focusVisible); // Not itself: its computed style may not say so yet
-                    _focusLost = lost; // Tab goes on from its place
-                }
-                return;
-            }
-            if (shut(*div)) {
-                requestFocus(focusedDiv(), _focusVisible);
-                return;
-            }
-        }
-    }
-
-    namespace {
-        /**
-         * Owns these divs while handlers run: one may remove another
-         */
-        std::vector<std::shared_ptr<Div>> keepAlive(const std::vector<Div *> &divs) {
-            std::vector<std::shared_ptr<Div>> held{};
-            held.reserve(divs.size());
-            for (Div *div: divs) {
-                held.push_back(div->weak_from_this().lock());
-            }
-            return held;
-        }
-    }
-
-    void Window::requestFocus(Div *component, const bool visible) {
-        // Build the path
-        std::vector<Div *> path{};
-        for (Div *ancestor = component; ancestor != nullptr; ancestor = ancestor->parent()) {
-            path.insert(path.begin(), ancestor);
-        }
-        // What is being removed goes away with the focus, even if its blur handler asks for it back
-        path.erase(
-            std::ranges::find_if(path, [](const Div *div) { return div->parent() && div->parent()->childIndex(div) < 0; }),
-            path.end()
-        );
-        // When handlers keep asking, the focus only goes back along its path (a div removed from it)
-        if (_focusMoves > maxFocusRequests && std::ranges::mismatch(path, _focusPath).in1 != path.end()) {
-            return;
-        }
-
-        // Neither a disabled or hidden div nor anything inside one takes the focus (a press on a disabled field, a
-        // popup giving it back to a trigger disabled or hidden meanwhile): the path stops at its parent
-        path.erase(std::ranges::find_if(path, [](const Div *div) { return shut(*div); }), path.end());
-
-        // Tab goes on from the first div the path leaves out, if any
-        Div *last = path.empty() ? nullptr : path.back();
-        Div *lost = component == last ? nullptr : component;
-        while (lost && lost->parent() != last) {
-            lost = lost->parent();
-        }
-        _focusLost = lost ? lost->weak_from_this() : std::weak_ptr<Div>{};
-
-        focusVisible(visible);
-        // A handler of a move going on may be asking: this one replaces it, unless it goes there already
-        if (_focusTarget && path == *_focusTarget) {
-            return;
-        }
-        const bool nested = _focusMoves > 0;
-
-        // Handlers may remove any of these, the window too, and ask for the focus: each leaves `_focusTarget` pointing
-        // elsewhere if it did, and this move stops there. A div `hasFocus()` from when it is told it has it until it is
-        // told it lost it, so the move that replaces this one knows what is left to tell.
-        const std::vector<Div *> leaving     = _focusPath;
-        const auto               heldLeaving = keepAlive(leaving);
-        const auto               heldPath    = keepAlive(path);
-        struct Move {
-            Window                   &window;
-            const std::vector<Div *> &path;
-
-            Move(Window &moving, const std::vector<Div *> &target) : window(moving), path(target) {
-                ++window._focusMoves;
-                window._focusTarget = &path;
-            }
-
-            Move(const Move &) = delete;
-            Move &operator=(const Move &) = delete;
-            Move(Move &&) = delete;
-            Move &operator=(Move &&) = delete;
-
-            ~Move() {
-                --window._focusMoves;
-                if (window._focusTarget == &path) {
-                    window._focusTarget = nullptr;
-                }
-            }
-        };
-        const Move move{*this, path};
-
-        // Compare with current and unfocus
-        if (!blurLeaving(leaving)) {
-            return;
-        }
-
-        // Set new focus path
-        _focusPath = path;
-        const Div *holder = deepest(path, [](const Div *div) { return div->focusEnabled(); });
-        bool       held   = false; // Whether we're past the holder: disabled now, it keeps the focus
-        Div       *parent = nullptr;
-        for (auto it = path.begin(); it != path.end(); ++it) {
-            Div *div = *it;
-            // Removed or disabled by a handler since, with what is around it or not: the path stops before it, and Tab
-            // goes on from what was disabled
-            if (div->parent() != parent
-                || (!held && std::any_of(path.begin(), std::next(it), [](const Div *on) { return !on->enabled(); }))) {
-                requestFocus(div->parent() == parent ? div : parent, _focusVisible);
-                return;
-            }
-            // Focused again when it was already, but only once whatever its handlers ask
-            if (!nested || !div->hasFocus()) {
-                div->setFocused(true);
-                div->focused.emit();
-                if (_focusTarget != &path) {
-                    return;
-                }
-            }
-            held   = held || div == holder;
-            parent = div;
-        }
-    }
-
-    bool Window::blurLeaving(const std::vector<Div *> &leaving) {
-        const std::vector<Div *> *target = _focusTarget;
-        for (Div *div: leaving) {
-            if (div->hasFocus() && std::ranges::find(*target, div) == target->end()) {
-                div->setFocused(false);
-                div->blurred.emit();
-                if (_focusTarget != target) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    bool Window::focusGoesTo(const Div &div) const {
-        const std::vector<Div *> &path = _focusTarget ? *_focusTarget : _focusPath;
-        return std::ranges::find(path, &div) != path.end();
-    }
-
-    void Window::releaseFocus(Div &removed) {
-        const auto from = std::ranges::find(_focusPath, &removed);
-        if (from == _focusPath.end()) {
-            return;
-        }
-        if (_focusTarget && !focusGoesTo(removed)) {
-            blurLeaving({from, _focusPath.end()}); // Told while it is still in the window; the move goes on
-        } else {
-            requestFocus(removed.parent());
-        }
-    }
-
-    void Window::focusVisible(const bool visible) {
-        if (visible == _focusVisible) {
-            return;
-        }
-        _focusVisible = visible;
-        for (Div *div: _focusPath) {
-            div->invalidateStyle(); // `:focus-visible` changed
-        }
-    }
-
-    // endregion
-
     // region MouseEvents
 
     namespace {
@@ -1973,11 +1776,11 @@ namespace psychic_ui {
     }
 
     bool Window::requestContextMenuFromKeyboard() {
-        if (_focusPath.empty()) {
+        if (_focus.focusPath().empty()) {
             return false;
         }
         // At the focused div's center, for the deepest subscriber the key can reach
-        const MouseEvent center = _focusPath.back()->mouseEventAtCenter();
+        const MouseEvent center = _focus.focusPath().back()->mouseEventAtCenter();
         for (Div *div: keyPath()) {
             if (!div->mouseEnabled() || !div->contextMenuRequested.hasSubscriptions()) {
                 continue;
@@ -2037,78 +1840,10 @@ namespace psychic_ui {
         }
     }
 
-    void Window::focusables(Div *div, std::vector<Div *> &list) {
-        if (shut(*div)) {
-            return;
-        }
-        div->updateTabStops();
-        if (div->focusEnabled()) {
-            list.push_back(div);
-        }
-        for (const auto &child: div->children()) {
-            focusables(child.get(), list);
-        }
-    }
-
-    namespace {
-        /**
-         * Whether `div` comes before `other` in document order (a div comes before what is inside it)
-         */
-        bool precedes(const Div *div, const Div *other) {
-            const auto pathTo = [](const Div *end) {
-                std::vector<const Div *> path{};
-                for (; end; end = end->parent()) {
-                    path.push_back(end);
-                }
-                std::ranges::reverse(path);
-                return path;
-            };
-            const auto path      = pathTo(div);
-            const auto otherPath = pathTo(other);
-            const auto [at, otherAt] = std::ranges::mismatch(path, otherPath);
-            if (at == path.end() || otherAt == otherPath.end()) {
-                return path.size() < otherPath.size(); // One is inside the other
-            }
-            const Div *parent = (*at)->parent();
-            return parent && parent->childIndex(*at) < parent->childIndex(*otherAt);
-        }
-    }
-
-    bool Window::focusNext(const bool backwards) {
-        // From where the focus is, whether Tab stops there or not, or from what lost it to its parent. Looked for
-        // before the stops, which a row group may change as they are listed.
-        const Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
-        const auto lost   = _focusLost.lock();
-        const Div *origin = lost && lost->parent() == focusedDiv() ? lost.get() : focusedDiv();
-        std::vector<Div *> list{};
-        // Within the popup that traps the focus (a menu, a dialog), otherwise the app
-        if (Popup *scope = _overlay->focusScope()) {
-            focusables(scope, list);
-        } else {
-            focusables(app, list);
-        }
-        if (list.empty()) {
-            return false;
-        }
-        // The stops before the origin, then the origin if it is one, then those after
-        const auto count  = list.size();
-        const auto before = std::ranges::partition_point(list, [origin](const Div *stop) { return precedes(stop, origin); });
-        auto       index  = static_cast<std::size_t>(std::distance(list.begin(), before));
-        if (!backwards) {
-            index += index < count && list[index] == origin ? 1 : 0;
-        } else {
-            // The focus may be deeper than what holds it (on a button's skin): that one isn't the previous stop
-            index -= index > 0 && list[index - 1] == holder ? 1 : 0;
-            index += count - 1;
-        }
-        requestFocus(list[index % count], true);
-        return true;
-    }
-
     std::vector<Div *> Window::keyPath() {
-        settleFocus();
+        _focus.settleFocus();
         std::vector<Div *> path{};
-        for (Div *div: std::views::reverse(_focusPath)) {
+        for (Div *div: std::views::reverse(_focus.focusPath())) {
             path.push_back(div);
             if (_overlay->trapsFocus(*div)) {
                 break; // A key doesn't leave a menu or a dialog, on top or not: hovering opens a submenu over its menu
@@ -2131,7 +1866,7 @@ namespace psychic_ui {
     bool Window::handleKeyPress(Key key, Mod mod) {
         hideTooltip(false);
         _tooltipSuppressed = true;
-        settleFocus(); // What was hidden, or a container disabled, since the last frame doesn't get the key
+        _focus.settleFocus(); // What was hidden, or a container disabled, since the last frame doesn't get the key
         // Escape cancels a drag before anything else
         if (key == Key::ESCAPE && dragAndDrop().active()) {
             cancelDrag();
@@ -2140,7 +1875,7 @@ namespace psychic_ui {
         // Escape closes the topmost popup before anyone else sees it, unless the focus is in a field that has a use
         // for it (a search field with text, a number being typed), as browsers do
         if (key == Key::ESCAPE
-            && std::ranges::none_of(_focusPath, [](const Div *div) { return div->takesEscape(); })
+            && std::ranges::none_of(_focus.focusPath(), [](const Div *div) { return div->takesEscape(); })
             && _overlay->dismissTop()) {
             return true;
         }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <memory>
 #include <ranges>
 #include <vector>
 
@@ -34,4 +35,9 @@ namespace psychic_ui {
         const auto found    = std::ranges::find_if(reversed, accept);
         return found != reversed.end() ? *found : nullptr;
     }
+
+    /**
+     * Owns these divs while handlers run: one may remove another
+     */
+    std::vector<std::shared_ptr<Div>> keepAlive(const std::vector<Div *> &divs);
 }

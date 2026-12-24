@@ -1230,6 +1230,7 @@ namespace psychic_ui {
         void finishExit();
 
         friend class Window;
+        friend class FocusManager; // invalidateStyle, updateTabStops
         friend class Overlay;
 
         /**
