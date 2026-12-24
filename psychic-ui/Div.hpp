@@ -31,6 +31,10 @@ namespace psychic_ui {
 
     class Window;
 
+    namespace paint {
+        struct Box;
+    }
+
     namespace detail {
         class StyleTransitions;
     }
@@ -1344,6 +1348,9 @@ namespace psychic_ui {
         virtual void render(SkCanvas *canvas);
         void clip(SkCanvas *canvas);
         virtual void draw(SkCanvas *canvas);
+
+        // Fill a skin part's whole box and paint its border in the part's local coordinates.
+        static void drawSkinBox(SkCanvas *canvas, const Div &part, const paint::Box &box);
 
         /**
          * The `shadow*` and `outline*` styles, around the border box: every div paints them, whatever its `draw`

@@ -39,6 +39,7 @@
 #include "components/Menu.hpp"
 #include "animation/StyleTransitions.hpp"
 #include "Measure.hpp"
+#include "paint/Box.hpp"
 #include "psychic-ui.hpp"
 #include "signals/Observer.hpp"
 #include "style/Color.hpp"
@@ -123,6 +124,15 @@ namespace psychic_ui {
                 sideBorderColor(style, BorderSide::Right),
                 sideBorderColor(style, BorderSide::Bottom)
             };
+        }
+
+        // Resolve at paint time so a side's color follows transitions. When no color is set, keep the default stroke.
+        std::optional<Color> uniformBorderColor(const Style &style) {
+            const SideColors colors = sideBorderColors(style);
+            if (std::ranges::any_of(colors, [&](const auto &color) { return color != colors.front(); })) {
+                return std::nullopt;
+            }
+            return colors.front().value_or(style.borderColor());
         }
     }
 
@@ -1360,6 +1370,32 @@ namespace psychic_ui {
         }
     }
 
+    void Div::drawSkinBox(SkCanvas *canvas, const Div &part, const paint::Box &box) {
+        const Style &style = part.computedStyle();
+        paint::fill(canvas, box.outer, style.backgroundColor(), style.antiAlias());
+        if (!part._drawBorder) {
+            return;
+        }
+
+        // Keep the skin's inset stroke (including its inset radii) for a uniform border.
+        const auto color = uniformBorderColor(style);
+        if (!part._drawComplexBorders && color) {
+            const float width = part._borderLeft;
+            paint::stroke(canvas, box.inset(width / 2), *color, width, style.antiAlias());
+            return;
+        }
+
+        // Shape callbacks draw from (0, 0), but the side painters use the rect in the parent's coordinates.
+        canvas->save();
+        canvas->translate(-part._rect.left(), -part._rect.top());
+        if (part._drawComplexBorders && !part._drawRoundRect) {
+            part.drawSideLines(canvas);
+        } else {
+            part.drawSides(canvas);
+        }
+        canvas->restore();
+    }
+
     void Div::draw(SkCanvas *canvas) {
         // region Background & Borders
         if (_drawBackground || _drawBorder) {
@@ -1372,13 +1408,8 @@ namespace psychic_ui {
             const float width      = _borderLeft;
             const float halfBorder = width / 2;
 
-            // From the computed style at each paint, so that a side's color in a transition counts as what it is now.
-            // One stroke paints equal sides of one color: theirs, or the default when nothing sets one
-            const SideColors sideColors  = sideBorderColors(_computedStyle);
-            const Color      strokeColor = sideColors.front().value_or(_computedStyle.borderColor());
-            const bool       ownColors   = _drawBorder && std::ranges::any_of(sideColors, [&](const auto &color) {
-                return color != sideColors.front();
-            });
+            const auto strokeColor = uniformBorderColor(_computedStyle);
+            const bool ownColors   = _drawBorder && !strokeColor;
 
             if (_drawComplexBorders ? _drawRoundRect : ownColors) {
                 // The background under the whole border box, the sides over it along its outline
@@ -1399,7 +1430,7 @@ namespace psychic_ui {
 
                 if (_drawBorder) {
                     paint.setStyle(SkPaint::kStroke_Style);
-                    paint.setColor(strokeColor.argb());
+                    paint.setColor(strokeColor->argb());
                     paint.setStrokeWidth(width);
                     canvas->drawRRect(roundRect, paint);
                 }
@@ -1413,7 +1444,7 @@ namespace psychic_ui {
                         canvas->drawRoundRect(inset, _radiusTopLeft, _radiusTopLeft, paint);
                     }
                     paint.setStyle(SkPaint::kStroke_Style);
-                    paint.setColor(strokeColor.argb());
+                    paint.setColor(strokeColor->argb());
                     paint.setStrokeWidth(width);
                     canvas->drawRoundRect(inset, _radiusTopLeft, _radiusTopLeft, paint);
                 }
@@ -1425,7 +1456,7 @@ namespace psychic_ui {
                 if (_drawBorder && !_drawComplexBorders) {
                     const SkRect inset = _rect.makeInset(halfBorder, halfBorder);
                     paint.setStyle(SkPaint::kStroke_Style);
-                    paint.setColor(strokeColor.argb());
+                    paint.setColor(strokeColor->argb());
                     paint.setStrokeWidth(width);
                     canvas->drawRect(inset, paint);
                 }

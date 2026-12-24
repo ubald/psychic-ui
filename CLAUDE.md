@@ -819,7 +819,10 @@ lives in `namespace psychic_ui`.
   rows), `.icon` (`MenuItem::icon`, displayed in menus with icons), `.label`, `.shortcut`, `.indicator` (the check after
   the label, in a select's list), `.arrow` (a chevron, displayed for a submenu), and the row's `checked` and `danger`
   classes; and calls one `drawChrome(canvas, box, SkinState)` hook from `draw`, the override point for a skin that only
-  changes the chrome; the check box's draws the check mark). Skins only draw and say where things are (decision D4):
+  changes the chrome; the check box's draws the check mark). The check box's `.box` and the avatar use
+  `Div::drawSkinBox` to fill the whole box and paint the border with each side's width and color, as on a div.
+  Uniform borders keep the skin's single inset stroke. A colorful Pivotal avatar covers the hairline with its tint.
+  Skins only draw and say where things are (decision D4):
   components own the input, so a new look never reimplements it. `Range` handles presses and drags and asks its skin
   `valueAt(x, y)` (the linear value at a point), `ScrollBar` drags the thumb from its skin's `trackRect()` and
   `thumbRect()`, and one directory per set: `pivotal/` is `PivotalSkins` (named "Default": the library's own set), its
