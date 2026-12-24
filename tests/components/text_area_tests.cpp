@@ -174,6 +174,46 @@ TEST_CASE("TextArea: the mouse selects across lines", "[components][text-area][m
     CHECK(fixture.area.selection() == std::pair{22u, 22u});
 }
 
+TEST_CASE("UB-181: TextArea: the mouse past a wrapped line's end stays on that line", "[components][text-area][mouse]") {
+    Area              fixture;
+    const std::string word = "wwwwwwwwwwww"; // Two don't fit on a line
+    // Past the end of the line an index is on, in the viewport
+    auto past = [&](unsigned int index) { return std::pair{fixture.at(index).first + 15.0f, fixture.at(index).second}; };
+
+    for (const unsigned int spaces: {1u, 3u}) {
+        CAPTURE(spaces);
+        fixture.area.text(word + std::string(spaces, ' ') + word);
+        fixture.layout();
+        const unsigned int next = 12 + spaces;
+        const unsigned int end  = next - 1; // Before the space it wraps at
+        REQUIRE(fixture.view().caretRect(end).fTop == 0.0f);
+        REQUIRE(fixture.view().caretRect(next).fTop > 0.0f);
+
+        // A click
+        fixture.press(past(end));
+        fixture.release(past(end));
+        CHECK(fixture.area.selection() == std::pair{end, end});
+        fixture.type("x"); // Where the caret shows
+        CHECK(fixture.area.text() == word + std::string(spaces - 1, ' ') + "x " + word);
+        fixture.key(Key::BACKSPACE);
+
+        // A drag past the end, then on to the next line, and back
+        fixture.press(fixture.at(2));
+        fixture.move(past(end));
+        CHECK(fixture.area.selection() == std::pair{2u, end});
+        fixture.move(fixture.at(next + 3));
+        CHECK(fixture.area.selection() == std::pair{2u, next + 3});
+        fixture.move(past(end));
+        CHECK(fixture.area.selection() == std::pair{2u, end});
+        fixture.release(past(end));
+
+        // A double click selects the spaces the line wraps at, not the next line's word
+        fixture.press(past(end), 2);
+        CHECK(fixture.area.selection() == std::pair{12u, next});
+        fixture.release(past(end));
+    }
+}
+
 TEST_CASE("TextArea: Up and Down keep the caret's column", "[components][text-area]") {
     Area fixture;
     fixture.area.text("abcdefgh\nab\nabcdefgh");

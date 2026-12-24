@@ -1209,7 +1209,9 @@ lives in `namespace psychic_ui`.
   clipboard is a `TextEditing::Clipboard`. Its tests need no Div (`tests/text/text_editing_tests.cpp`, a fake monospaced
   geometry). `TextLayout` wraps SkParagraph (shaping, bidi, font fallback, wrapping, alignment) and answers the
   geometry: `caretRect(index)` (a zero-width rectangle a line high; on an empty line, where the alignment puts the first
-  character in the text's direction) and `indexAt(x, y)`;
+  character in the text's direction) and `indexAt(x, y)`, always an index whose caret is on the line at that height: past
+  the line's end, the last one on it, where the End key goes (before its line return, the space it wraps at, or the last
+  grapheme when a word is broken there, as a caret after it would show on the next line);
   a line that ends the text or before a line return is aligned with its trailing spaces as far as they fit, moved from
   where SkParagraph, which leaves them out, puts it (`placeLines`, for the carets, hits, glyphs and selection alike), so
   the text makes room for a space typed; those that don't fit, and those where a line wraps, hang past the edge, the

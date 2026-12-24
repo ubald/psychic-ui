@@ -377,11 +377,28 @@ namespace psychic_ui {
         return end;
     }
 
+    size_t TextLayout::lastIndexOn(tl::Paragraph &paragraph, size_t number) const {
+        const tl::LineMetrics &line = _lines[number];
+        if (number + 1 == _lines.size()) {
+            return line.fEndIncludingNewline;
+        }
+        const size_t end = endBeforeReturn(line);
+        if (end < line.fEndIncludingNewline) {
+            return end;
+        }
+        tl::Paragraph::GlyphInfo glyph{};
+        const bool found = paragraph.getGlyphInfoAtUTF16Offset(end - 1, &glyph) && glyph.fGraphemeClusterTextRange.width() > 0;
+        // A grapheme no font has whole may itself be broken over lines, and start on one before
+        return found ? std::max(glyph.fGraphemeClusterTextRange.start, line.fStartIndex) : end - 1;
+    }
+
     size_t TextLayout::lineNumberAt(float y) const {
-        if (!(_style.lineHeight > 0.0f)) {
+        // SkParagraph rounds the line height to whole pixels
+        const auto height = static_cast<float>(_lines.front().fHeight);
+        if (!(height > 0.0f)) {
             return 0;
         }
-        return static_cast<size_t>(std::clamp(std::floor(y / _style.lineHeight), 0.0f, static_cast<float>(_lines.size() - 1)));
+        return static_cast<size_t>(std::clamp(std::floor(y / height), 0.0f, static_cast<float>(_lines.size() - 1)));
     }
 
     void TextLayout::paintLines(tl::Paragraph &paragraph, SkCanvas *canvas, float x, float y, SkColor color) const {
@@ -519,21 +536,12 @@ namespace psychic_ui {
         const tl::LineMetrics &line      = _lines[number];
         const LinePlace       &place     = _places[number];
         x -= left();
+        const auto last = static_cast<unsigned int>(lastIndexOn(*paragraph, number));
         if (place.hangs) {
             // The carets among the hanging spaces are all at the edge: there and past it, the line's last one
-            auto last = line.fEndIncludingNewline;
-            if (number + 1 < _lines.size()) {
-                // Before its line return, or the space it wraps at: after them is the next line
-                tl::Paragraph::GlyphInfo glyph{};
-                --last;
-                if (paragraph->getGlyphInfoAtUTF16Offset(last, &glyph) && glyph.fGraphemeClusterTextRange.width() > 0) {
-                    last = glyph.fGraphemeClusterTextRange.start;
-                }
-            }
-            const auto  index = static_cast<unsigned int>(last);
-            const float edge  = caretRect(index).fLeft - left();
+            const float edge = caretRect(last).fLeft - left();
             if ((edge <= 0.0f && x <= 0.0f) || (edge >= _paragraphWidth && x >= _paragraphWidth)) {
-                return index;
+                return last;
             }
         }
         x -= place.shift;
@@ -548,7 +556,11 @@ namespace psychic_ui {
                 x = std::max(x, leftmost.rect.fLeft + 0.1f); // Just inside it
             }
         }
-        const auto position = paragraph->getGlyphPositionAtCoordinate(x, y).position;
-        return static_cast<unsigned int>(std::clamp<int32_t>(position, 0, static_cast<int32_t>(_text.size())));
+        // On this line: SkParagraph goes past what ends it, to the next line's start, and right of a right-to-left line
+        // that wraps from another, back to that one's end. Asked halfway down it: where two lines meet, it may find the
+        // other.
+        const float middle   = (static_cast<float>(number) + 0.5f) * static_cast<float>(line.fHeight);
+        const auto  position = static_cast<unsigned int>(std::max<int32_t>(paragraph->getGlyphPositionAtCoordinate(x, middle).position, 0));
+        return std::clamp(position, static_cast<unsigned int>(line.fStartIndex), last);
     }
 }
