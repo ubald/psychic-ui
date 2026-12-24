@@ -583,12 +583,16 @@ namespace psychic_ui {
             return _boundsBottom;
         }
 
+        /**
+         * How far the content goes from our top left corner, our own size at least: what there is to scroll through.
+         * What sticks out above or left of that corner is in the bounds but not in here, as scrolling never shows it.
+         */
         int contentWidth() const {
-            return _boundsRight - _boundsLeft;
+            return _contentWidth;
         }
 
         int contentHeight() const {
-            return _boundsBottom - _boundsTop;
+            return _contentHeight;
         }
 
         // endregion
@@ -913,6 +917,9 @@ namespace psychic_ui {
         int  _boundsTop{0};
         int  _boundsRight{0};
         int  _boundsBottom{0};
+        // From our top left corner to the content's end
+        int  _contentWidth{0};
+        int  _contentHeight{0};
 
         // region Focus
 

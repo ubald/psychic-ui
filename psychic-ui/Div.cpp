@@ -26,6 +26,7 @@
 #include "include/core/SkRRect.h"
 #include "include/core/SkRect.h"
 #include "include/core/SkScalar.h"
+#include "include/core/SkSize.h"
 #include "include/effects/SkDashPathEffect.h"
 #include "yoga/YGConfig.h"
 #include "yoga/YGEnums.h"
@@ -447,6 +448,38 @@ namespace psychic_ui {
             return div.computedStyle().overflow() == Overflow::Visible
                    ? SkIRect::MakeLTRB(div.boundsLeft(), div.boundsTop(), div.boundsRight(), div.boundsBottom())
                    : SkIRect::MakeXYWH(div.x(), div.y(), div.getWidth(), div.getHeight());
+        }
+
+        /**
+         * How far a div, and what shows of its descendants, reaches right of and below a scroller's origin. As in CSS, a
+         * box wholly above or left of the origin counts for nothing: scrolling never shows it.
+         * @param originX, originY The div's parent, from the scroller's origin
+         */
+        SkISize reach(const Div &div, const int originX, const int originY) {
+            const auto before = [](const SkIRect &rect) {
+                return (rect.left() < 0 && rect.right() <= 0) || (rect.top() < 0 && rect.bottom() <= 0);
+            };
+            const SkIRect bounds = unclippedBounds(div).makeOffset(originX, originY);
+            if (before(bounds)) {
+                return SkISize::MakeEmpty();
+            }
+            if (bounds.left() >= 0 && bounds.top() >= 0) {
+                return SkISize::Make(bounds.right(), bounds.bottom());
+            }
+            // Something sticks out before the origin: each box on its own, as the bounds don't say which is where
+            const int     x    = originX + div.x();
+            const int     y    = originY + div.y();
+            const SkIRect box  = SkIRect::MakeXYWH(x, y, div.getWidth(), div.getHeight());
+            SkISize       size = before(box) ? SkISize::MakeEmpty() : SkISize::Make(box.right(), box.bottom());
+            if (div.computedStyle().overflow() == Overflow::Visible) {
+                for (const auto &child: div.children()) {
+                    const SkISize childReach = reach(*child, x, y);
+                    size = SkISize::Make(
+                        std::max(size.width(), childReach.width()), std::max(size.height(), childReach.height())
+                    );
+                }
+            }
+            return size;
         }
     }
 
@@ -1033,6 +1066,9 @@ namespace psychic_ui {
         const int previousWidth  = _width;
         const int previousHeight = _height;
 
+        const int previousContentWidth  = _contentWidth;
+        const int previousContentHeight = _contentHeight;
+
         _width  = (int) std::ceil(YGNodeLayoutGetWidth(_yogaNode));
         _height = (int) std::ceil(YGNodeLayoutGetHeight(_yogaNode));
 
@@ -1074,10 +1110,12 @@ namespace psychic_ui {
 
 
         // Children should also update
-        _boundsLeft   = _x;
-        _boundsTop    = _y;
-        _boundsRight  = _x + _width;
-        _boundsBottom = _y + _height;
+        _boundsLeft    = _x;
+        _boundsTop     = _y;
+        _boundsRight   = _x + _width;
+        _boundsBottom  = _y + _height;
+        _contentWidth  = _width;
+        _contentHeight = _height;
         // A scrolling div's content ends with its end padding, as CSS's scrollable overflow area does, so that the last
         // child doesn't touch its edge once scrolled to the end
         const bool scrolls     = _computedStyle.overflow() == Overflow::Scroll;
@@ -1092,13 +1130,19 @@ namespace psychic_ui {
             _boundsTop    = std::min(_boundsTop, _y + childBounds.top());
             _boundsRight  = std::max(_boundsRight, _x + childBounds.right() + endPaddingX);
             _boundsBottom = std::max(_boundsBottom, _y + childBounds.bottom() + endPaddingY);
+
+            // Nor is what sticks out before our origin, where scrolling starts
+            const SkISize childReach = reach(*child, 0, 0);
+            _contentWidth  = std::max(_contentWidth, childReach.width() + endPaddingX);
+            _contentHeight = std::max(_contentHeight, childReach.height() + endPaddingY);
         }
         const SkRect previousBoundsRect = _boundsRect;
         _boundsRect = SkRect::Make(SkIRect::MakeLTRB(_boundsLeft, _boundsTop, _boundsRight, _boundsBottom));
 
         layoutReady = true;
 
-        if (previousWidth != _width || previousHeight != _height || previousBoundsRect != _boundsRect) {
+        if (previousWidth != _width || previousHeight != _height || previousBoundsRect != _boundsRect
+            || previousContentWidth != _contentWidth || previousContentHeight != _contentHeight) {
             resized.emit(_width, _height);
         }
     }

@@ -307,8 +307,10 @@ lives in `namespace psychic_ui`.
   the DOM moves a node; within the same parent the index is among the others, less those that leave with it, a
   `SidebarItem`'s nested items; past their end it goes back where it was and `add` throws). `children()` returns the
   vector by reference, in document order. The computed style is the only input of its Yoga node (`updateLayout` pushes
-  it); `x()`/`y()`/`getWidth()`/`getHeight()` read the last layout. A component's own defaults go in `_defaultStyle`,
-  which stylesheets override.
+  it); `x()`/`y()`/`getWidth()`/`getHeight()` read the last layout, and `contentWidth()`/`contentHeight()` how far the
+  content goes from the div's top left corner, what a scroller scrolls through: what sticks out above or left of it is in
+  the bounds (`boundsLeft()`..., for culling and hit testing) but adds nothing there, as in CSS (a box wholly above or
+  left of it adds nothing either way). A component's own defaults go in `_defaultStyle`, which stylesheets override.
 - **The API is chainable**: every style property has a setter on `Div` itself, generated from the property table,
   writing the inline style (`div.padding(24).overflow(Overflow::Scroll)`; read values back from `computedStyle()`, or
   `style()` for the inline ones), plus helpers (`row()`, `column()`, `size(w, h)`, `style(const Style &)` to overlay a

@@ -248,6 +248,27 @@ TEST_CASE("Touch: a finger drag pans, kinetic scrolling decelerates and a touch 
     CHECK(fixture.contentPresses == 0);
 }
 
+// UB-129
+TEST_CASE("Touch: content sticking out above a scroller isn't panned past its end", "[backend][touch][scroll]") {
+    ScrollFixture fixture;
+    fixture.content.position(Position::Absolute).left(0.0f);
+
+    SECTION("a pan stops at the end") {
+        fixture.content.top(-870.0f); // Ends 30 px under the scroller
+        fixture.systemWindow.layout();
+        fixture.swipeUp();
+        CHECK(fixture.viewport.scrollY() == -30);
+        CHECK(fixture.contentPresses == 0);
+    }
+    SECTION("with nothing under the scroller there's no pan: the content gets the drag") {
+        fixture.content.top(-900.0f);
+        fixture.systemWindow.layout();
+        fixture.swipeUp();
+        CHECK(fixture.viewport.scrollY() == 0);
+        CHECK(fixture.contentPresses == 1);
+    }
+}
+
 TEST_CASE("Touch: kinetic scrolling stops by itself", "[backend][touch][scroll]") {
     ScrollFixture fixture(100000.0f);
     fixture.swipeUp();
