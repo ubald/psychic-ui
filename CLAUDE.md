@@ -607,7 +607,8 @@ lives in `namespace psychic_ui`.
   `Window::openContextMenu(items, x, y, fromKeyboard)`, which opens it at the point with the `context` class; from the
   keyboard (`MouseEvent::fromKeyboard`, set by `mouseEventAtCenter`: the Menu key, Shift+F10) the menu takes the focus
   visibly at its first enabled row. A touch long press is the context press first; only when it opened nothing does the
-  tooltip show. `MenuBar` opens its menus under their triggers, as pass-through.
+  tooltip show. `MenuBar` opens its menus under their triggers, as pass-through. Removing the bar or an ancestor
+  closes its menu and clears the trigger selection immediately, even if the bar returns before the next layout.
 - **Select** (`components/Select.hpp`): a focusable closed field (`.value`, with the `placeholder` class while nothing
   is chosen, then `.chevron`) whose options (`options`, `selectedIndex`, `value()`, `placeholder`) open in a `Menu` with
   the `listbox` class below it, at least its width, the chosen option highlighted and checked after its label; a click,
