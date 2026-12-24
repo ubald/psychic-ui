@@ -334,9 +334,10 @@ lives in `namespace psychic_ui`.
   the popups' placement (`Overlay::place`) and the styles again (their new places, sides and origins), laid out and
   placed again until nothing moves, then the starting classes let go (`Div::startingClass`) and the styles again (their
   transitions start), then the exits that are over leave (`Div::exit`), then the layout and the popups' placement again
-  if anything changed it (at most `maxLayoutPasses` layouts a frame, and one for what the last left; the rest waits for
-  the next frame), then, once, when a layout ran, the layout transitions (`slideLayout`), then `render()` on the Skia
-  canvas, which only paints: per Div, its shadows (`shadow*`, a blurred copy of its border box outside it, grown or
+  if anything changed it. After `maxLayoutPasses` layouts, one last layout can run for what remains. If it runs, the
+  window places and styles the popups again against their latest anchors. A changed position leaves Yoga dirty for the
+  next frame. If any layout ran, the window updates layout transitions once (`slideLayout`). Finally, `render()` paints
+  on the Skia canvas. For each Div it paints its shadows (`shadow*`, a blurred copy of its border box outside it, grown or
   shrunk by `shadowSpread`, like CSS `box-shadow`; `shadow2*` is a second layer under the first, for two-layer
   elevations), `draw()`, its children (clipped by `overflow`), then its `outline*` (a line `outlineOffset` outside the
   border box, over the children), so any Div gets a shadow or a focus ring whatever its `draw`; neither is inherited, so
