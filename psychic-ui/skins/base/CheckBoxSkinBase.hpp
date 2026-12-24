@@ -28,8 +28,8 @@ namespace psychic_ui {
 
         /**
          * Paint the `.box` part, in its coordinates (`box` is its border box; its colors are in
-         * `_box->computedStyle()`). The default fills it with its background color, strokes its border, and draws a
-         * check mark in its `color` when checked.
+         * `_box->computedStyle()`). The default fills it with its background color, paints each side of the border,
+         * and draws a check mark in its `color` when checked.
          */
         virtual void drawChrome(SkCanvas *canvas, const paint::Box &box, SkinState state);
     };

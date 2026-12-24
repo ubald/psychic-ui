@@ -30,6 +30,7 @@ namespace psychic_ui {
 
         /**
          * Creates the window's SDL window and GL context, from the window's title, size and flags
+         * @throws std::invalid_argument for no window
          */
         SDL3SystemWindow &open(std::shared_ptr<Window> window);
         void close(const std::shared_ptr<Window> &window);

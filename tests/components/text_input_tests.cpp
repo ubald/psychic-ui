@@ -98,9 +98,19 @@ namespace {
     struct TextInputWindow : FakeSystemWindow {
         using FakeSystemWindow::FakeSystemWindow;
         std::vector<std::string> calls{};
+        int                      areas{0};
+        int                      top{0};
+        int                      width{0};
+        int                      cursor{0};
 
         void startTextInput() override { calls.emplace_back("start"); }
         void stopTextInput() override { calls.emplace_back("stop"); }
+        void setTextInputArea(int, int y, int w, int, int offset) override {
+            ++areas;
+            top    = y;
+            width  = w;
+            cursor = offset;
+        }
     };
 
     using Calls = std::vector<std::string>;
@@ -480,6 +490,72 @@ TEST_CASE("TextInput: text input stops when the focused field turns read-only, a
     CHECK(fixture.calls().empty());
 }
 
+TEST_CASE("UB-126: starting text input supplies the current caret even without a new edit", "[components][text-input][text-input-state]") {
+    TextInputFixture fixture;
+    auto             &system = fixture.systemWindow;
+    fixture.first.readOnly(true);
+    fixture.focus(fixture.first);
+    fixture.first.selection(3, 3);
+    CHECK(system.areas == 0);
+    fixture.first.readOnly(false);
+    CHECK(fixture.calls() == Calls{"start"});
+    CHECK(system.areas == 1);
+    CHECK(system.cursor > 0);
+
+    system.areas = 0;
+    fixture.first.enabled(false);
+    system.layout();
+    CHECK(system.areas == 0);
+    fixture.first.enabled(true);
+    CHECK(system.areas == 1);
+    system.layout();
+    system.layout();
+    CHECK(system.areas == 1);
+
+    fixture.first.readOnly(true);
+    fixture.window->windowResized(800, 600);
+    system.layout();
+    CHECK(fixture.calls() == Calls{"stop", "start", "stop"});
+    CHECK(system.areas == 1);
+    fixture.focus(fixture.other);
+    fixture.first.readOnly(false);
+    fixture.window->windowResized(800, 600);
+    system.layout();
+    CHECK(system.areas == 1);
+}
+
+TEST_CASE("UB-126: a field focused before its first layout waits for its view", "[components][text-input][text-input-state]") {
+    TextInputFixture fixture;
+    auto             &input = fixture.group.add<TextInput>("Hello").width(200);
+    fixture.window->requestFocus(&input);
+    CHECK(fixture.systemWindow.areas == 0);
+    fixture.systemWindow.layout();
+    CHECK(fixture.systemWindow.areas == 1);
+    CHECK(fixture.systemWindow.width > 0);
+}
+
+TEST_CASE("UB-126: the text input area follows its field without moving the caret", "[components][text-input][text-input-state]") {
+    TextInputFixture fixture;
+    auto             &system = fixture.systemWindow;
+    fixture.focus(fixture.first);
+    const int top = system.top;
+    system.areas = 0;
+    fixture.group.paddingTop(20);
+    system.layout();
+    CHECK(system.top == top + 20);
+    fixture.group.scrollY(-8);
+    system.layout();
+    CHECK(system.top == top + 12);
+    fixture.second.width(100); // An unrelated layout
+    system.layout();
+    CHECK(system.areas == 2);
+
+    fixture.window->windowResized(800, 600); // A scale change can leave the logical size alone
+    system.layout();
+    system.layout();
+    CHECK(system.areas == 3);
+}
+
 TEST_CASE("TextInput: text input stops once when the focused field leaves its window", "[components][text-input][text-input-state]") {
     TextInputFixture fixture;
     fixture.focus(fixture.first);
@@ -618,6 +694,25 @@ TEST_CASE("TextInput: an onChange that sets another text keeps the caret where o
         fixture.type("a2b3c"); // The refused characters don't push the caret over what follows
         CHECK(fixture.input.text() == "1234");
         CHECK(fixture.input.caret() == 3);
+        agree();
+    }
+
+    SECTION("UB-157: filtering a digit before a sharp s that expands to SS") {
+        fixture.input.text("\u00DF");
+        fixture.input.onChange([&fixture](std::string text) {
+            std::erase_if(text, [](char c) { return c >= '0' && c <= '9'; });
+            std::string upper;
+            icu::UnicodeString::fromUTF8(text).toUpper().toUTF8String(upper);
+            fixture.input.text(upper);
+        });
+        fixture.focus();
+        fixture.input.selection(0, 0);
+        fixture.type("1");
+        CHECK(fixture.input.text() == "SS");
+        CHECK(fixture.input.caret() == 0);
+        agree();
+        fixture.type("b");
+        CHECK(fixture.input.text() == "BSS");
         agree();
     }
 

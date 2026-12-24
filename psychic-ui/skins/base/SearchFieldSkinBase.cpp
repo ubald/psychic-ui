@@ -1,13 +1,12 @@
 #include "include/core/SkCanvas.h"
+#include "Placeholder.hpp"
 #include "SearchFieldSkinBase.hpp"
 #include "SkinState.hpp"
 #include "psychic-ui/Div.hpp"
 #include "psychic-ui/components/Icon.hpp"
-#include "psychic-ui/components/Label.hpp"
 #include "psychic-ui/components/SearchField.hpp"
 #include "psychic-ui/components/Text.hpp"
 #include "psychic-ui/paint/Box.hpp"
-#include "psychic-ui/style/Values.hpp"
 
 namespace psychic_ui {
     SearchFieldSkinBase::SearchFieldSkinBase() :
@@ -17,15 +16,10 @@ namespace psychic_ui {
         _icon->addClassName("icon")
              .mouseEnabled(false);
 
-        // The text, and under it the placeholder, out of the layout: the box's justify and alignment put it where
-        // the text starts
+        // The text, and under it the placeholder
         _field = &add<Div>();
         _field->addClassName("field");
-        _placeholder = &_field->add<Label>();
-        _placeholder->addClassName("placeholder")
-                    .mouseEnabled(false)
-                    .position(Position::Absolute)
-                    .visible(false);
+        _placeholder = &_field->add<Placeholder>();
         _text = &_field->add<Text>(); // Its field takes the mouse
         _text->addClassName("text");
 

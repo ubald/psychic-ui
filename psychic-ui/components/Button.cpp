@@ -54,8 +54,12 @@ namespace psychic_ui {
         }
     }
 
+    Atom Button::skinVariant() const {
+        return style().has(Property::skin) ? style().skin() : computedStyle().skin();
+    }
+
     bool Button::danger() const {
-        return style().skin() == "danger" || computedStyle().skin() == "danger";
+        return skinVariant() == "danger";
     }
 
     bool Button::click() {
