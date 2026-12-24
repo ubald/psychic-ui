@@ -715,7 +715,8 @@ namespace psychic_ui {
          * A key or a character from the system window. Escape closes the topmost popup and Tab moves the focus
          * first; otherwise it bubbles up the focus path, deepest first, until a handler returns true (it used it),
          * not past an open popup that traps the focus: up to the window's own handlers, which also get it when
-         * nothing has the focus, so that the app's shortcuts work wherever the focus is.
+         * nothing has the focus, so that the app's shortcuts work wherever the focus is. A key pressed is offered to
+         * the divs around the focused one first, outermost first (`Div::captureKey`).
          * @return Whether something used it
          */
         bool handleKeyPress(Key key, Mod mod);
@@ -1089,6 +1090,12 @@ namespace psychic_ui {
         int _windowHeight{0};
 
     private:
+        /**
+         * The divs a key goes to, deepest first: the focus path, up to an open popup that traps the focus, or the
+         * window when nothing has the focus
+         */
+        std::vector<Div *> keyPath();
+
         /**
          * Emit a key signal up the focus path until a handler uses it (see `handleKeyPress`)
          */

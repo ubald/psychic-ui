@@ -124,7 +124,7 @@ namespace psychic_ui {
         /**
          * The button Enter clicks now, or nullptr
          */
-        Button *defaultButton() const override;
+        Button *defaultButton() const;
 
         Div &panel() const { return *_panel; }
         Div &body() const { return *_body; }
@@ -157,10 +157,20 @@ namespace psychic_ui {
         void updateDescription(const std::string &description);
 
         /**
+         * Enter on a focused button is the dialog's: it clicks the default button instead, and never a `danger` one
+         */
+        bool captureKey(Key key, Mod mod) override;
+
+        /**
          * Enter, when nothing in the dialog used it
          * @return Whether it clicked the default button
          */
         bool handleEnter(Key key, Mod modifiers);
+
+        /**
+         * Whether a key is an Enter for this dialog: open, and not under another popup that traps the focus
+         */
+        bool takesEnter(Key key, Mod modifiers) const;
         void opened() override;
         void laidOut() override;
     };

@@ -12,8 +12,6 @@
 #include "NumberStepper.hpp"
 #include "TextField.hpp"
 #include "psychic-ui/Div.hpp"
-#include "psychic-ui/Overlay.hpp"
-#include "psychic-ui/Window.hpp"
 #include "psychic-ui/psychic-ui.hpp"
 
 namespace psychic_ui {
@@ -206,9 +204,8 @@ namespace psychic_ui {
                 stepBy(-steps);
                 return true;
             case Key::ENTER:
-                // With nothing typed to set, it is for the default button of the dialog around it, if there is one
-                if (const Window *win = window(); win && !takesEscape() && win->overlay().defaultButton(*this)) {
-                    return false;
+                if (text() == valueString()) {
+                    return false; // Nothing typed to set
                 }
                 commit();
                 return true;

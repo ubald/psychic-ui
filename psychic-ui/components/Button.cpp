@@ -1,25 +1,11 @@
 #include <string>
 #include <utility>
 #include "Button.hpp"
-#include "Dialog.hpp"
 #include "psychic-ui/Component.hpp"
 #include "psychic-ui/Div.hpp"
-#include "psychic-ui/Overlay.hpp"
-#include "psychic-ui/Window.hpp"
 #include "psychic-ui/psychic-ui.hpp"
 
 namespace psychic_ui {
-
-    namespace {
-        bool inDialog(const Div &div) {
-            for (const Div *around = div.parent(); around; around = around->parent()) {
-                if (dynamic_cast<const Dialog *>(around)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-    }
 
     Button::Button(std::string label, ClickCallback onClickCallback) :
         Component(),
@@ -27,20 +13,14 @@ namespace psychic_ui {
         tag("Button");
 
         _mouseChildren = false; // !important
-        _focusEnabled  = true;  // Tab reaches it; Space or Enter clicks it (Enter a dialog's default button instead)
+        _focusEnabled  = true;  // Tab reaches it; Space or Enter clicks it
 
         keyPressed.subscribe(
             [this](const Key key, const Mod modifiers) {
-                const bool enter = key == Key::ENTER || key == Key::KP_ENTER;
-                if (modifiers.shortcut() || (key != Key::SPACE && !enter)) {
+                if (modifiers.shortcut() || (key != Key::SPACE && key != Key::ENTER && key != Key::KP_ENTER)) {
                     return false;
                 }
-                const Window *win    = enter ? window() : nullptr;
-                Button       *target = win ? win->overlay().defaultButton(*this) : nullptr;
-                if (enter && !target && danger() && inDialog(*this)) {
-                    return true; // Enter is for a dialog's default, which nothing that destroys is: only Space clicks it
-                }
-                return (target ? target : this)->click();
+                return click();
             }
         );
 

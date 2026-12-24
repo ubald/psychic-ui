@@ -131,20 +131,49 @@ namespace psychic_ui {
         return around ? button : nullptr;
     }
 
-    bool Dialog::handleEnter(const Key key, const Mod modifiers) {
-        Window *w = window();
-        if (!w || modifiers.shortcut() || (key != Key::ENTER && key != Key::KP_ENTER)) {
+    bool Dialog::takesEnter(const Key key, const Mod modifiers) const {
+        const Window *w = window();
+        if (!w || !isOpen() || modifiers.shortcut() || (key != Key::ENTER && key != Key::KP_ENTER)) {
             return false;
         }
+        for (const Popup *popup: std::views::reverse(w->overlay().popups())) {
+            if (popup == this) {
+                return true;
+            }
+            if (popup->trapFocus()) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    bool Dialog::captureKey(const Key key, const Mod mod) {
+        if (!takesEnter(key, mod)) {
+            return false;
+        }
+        const Button *focused = nullptr;
+        for (const Div *div = window()->focusedDiv(); div && div != this && !focused; div = div->parent()) {
+            focused = dynamic_cast<const Button *>(div);
+        }
+        if (!focused) {
+            return false; // A control may use it; it comes back to `handleEnter` when none does
+        }
+        if (Button *button = defaultButton()) {
+            return button->click();
+        }
+        return focused->danger(); // Only Space clicks it
+    }
+
+    bool Dialog::handleEnter(const Key key, const Mod modifiers) {
         // Asked again: what saw the key before may have closed the dialog, or opened another over it
-        Button *button = w->overlay().defaultButton(*this);
+        Button *button = takesEnter(key, modifiers) ? defaultButton() : nullptr;
         if (!button) {
             return false;
         }
         // The keypad's, which some controls don't know (a text area's new line): again as Enter, for the focused one to
         // use or to come back here
         if (key == Key::KP_ENTER && hasFocus()) {
-            return w->handleKeyPress(Key::ENTER, modifiers);
+            return window()->handleKeyPress(Key::ENTER, modifiers);
         }
         return button->click();
     }

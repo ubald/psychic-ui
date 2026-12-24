@@ -3,8 +3,13 @@
 #include <initializer_list>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <psychic-ui/Div.hpp>
+#include <psychic-ui/Overlay.hpp>
+#include <psychic-ui/Popup.hpp>
+#include <psychic-ui/Window.hpp>
 #include <psychic-ui/components/Button.hpp>
 #include <psychic-ui/components/CheckBox.hpp>
 #include <psychic-ui/components/Chip.hpp>
@@ -479,6 +484,7 @@ TEST_CASE("UB-88: a focused NumberStepper lets modified arrows, Enter and Escape
     CHECK(stepper.text() == "12");
     app.uses(Key::ENTER);
     CHECK(stepper.value() == 12);
+    app.letsThrough({Key::ENTER}, {Mod{}}); // Nothing typed to set any more
     app.uses(Key::UP);
 
     // The combinations that edit text stay its own
@@ -733,4 +739,69 @@ TEST_CASE("A popup that is leaving keeps no key", "[keyboard][focus][popup][menu
     REQUIRE(menu.hasFocus());
     fixture.send();
     fixture.checkReached(2);
+}
+
+namespace {
+    /**
+     * A container that sees the keys before what is in it, and takes one of them
+     */
+    class Capturing : public Div {
+    public:
+        Capturing(std::vector<std::string> &log, std::string name, const Key taken = Key::UNKNOWN) :
+            _log(log),
+            _name(std::move(name)),
+            _taken(taken) {
+            focusEnabled(true);
+            onKeyPress([this] { _log.push_back(_name); });
+        }
+
+        bool captureKey(const Key key, const Mod /*mod*/) override {
+            _log.push_back("capture " + _name);
+            return key == _taken;
+        }
+
+    private:
+        std::vector<std::string> &_log;
+        std::string               _name;
+        Key                       _taken;
+    };
+}
+
+TEST_CASE("UB-116: a key is offered to what is around the focused div first, outermost first", "[keyboard][focus]") {
+    const auto               window = std::make_shared<TestWindow>();
+    FakeSystemWindow         sys{window, 800, 600};
+    std::vector<std::string> log{};
+    auto &outer   = window->appContainer().add<Capturing>(log, "outer");
+    auto &inner   = outer.add<Capturing>(log, "inner", Key::ENTER);
+    auto &focused = inner.add<Capturing>(log, "focused", Key::SPACE);
+    sys.layout();
+    window->requestFocus(&focused, true);
+
+    window->handleKeyPress(Key::A, Mod{});
+    CHECK(log == std::vector<std::string>{"capture outer", "capture inner", "focused", "inner", "outer"});
+
+    log.clear();
+    CHECK(window->handleKeyPress(Key::ENTER, Mod{}));
+    CHECK(log == std::vector<std::string>{"capture outer", "capture inner"});
+
+    // Not the focused div itself: its own handlers get the key
+    log.clear();
+    CHECK_FALSE(window->handleKeyPress(Key::SPACE, Mod{}));
+    CHECK(log == std::vector<std::string>{"capture outer", "capture inner", "focused", "inner", "outer"});
+}
+
+TEST_CASE("UB-116: a popup that traps the focus keeps its keys from what is around it", "[keyboard][focus][popup]") {
+    const auto               window = std::make_shared<TestWindow>();
+    FakeSystemWindow         sys{window, 800, 600};
+    std::vector<std::string> log{};
+    auto &page = window->appContainer().add<Capturing>(log, "page", Key::ENTER);
+    auto &popup = window->overlay().open<Popup>();
+    popup.trapFocus(true);
+    auto &around  = popup.add<Capturing>(log, "around");
+    auto &focused = around.add<Capturing>(log, "focused");
+    sys.layout();
+    window->requestFocus(&page, false);
+    window->requestFocus(&focused, true);
+    CHECK_FALSE(window->handleKeyPress(Key::ENTER, Mod{}));
+    CHECK(log == std::vector<std::string>{"capture around", "focused", "around"});
 }

@@ -112,7 +112,6 @@ TEST_CASE("UB-116: outside dialogs, Enter clicks the focused button", "[dialog][
     bar.add<Button>("Primary").skin("primary").onClick([&] { ++accent; });
     sys.layout();
     window->requestFocus(&button, true);
-    CHECK(window->overlay().defaultButton(button) == nullptr);
     window->handleKeyPress(Key::ENTER, Mod{});
     window->handleKeyPress(Key::KP_ENTER, Mod{});
     CHECK(plain == 2);
@@ -419,8 +418,13 @@ TEST_CASE("UB-116: with no default button, the keypad's Enter stays as it was", 
     fixture.dialog.defaultButton(nullptr);
     auto &stepper = fixture.dialog.body().add<NumberStepper>(5);
     fixture.focus(stepper);
-    CHECK(fixture.key(Key::ENTER)); // Kept, as in a page
+    CHECK_FALSE(fixture.key(Key::ENTER)); // Nothing typed to set
+    stepper.text("12");
+    CHECK(fixture.key(Key::ENTER));
+    CHECK(stepper.value() == 12);
+    stepper.text("13");
     CHECK_FALSE(fixture.key(Key::KP_ENTER));
+    CHECK(stepper.value() == 12);
     CHECK(fixture.accepted == 0);
 }
 
