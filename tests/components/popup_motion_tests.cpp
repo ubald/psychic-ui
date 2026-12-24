@@ -410,11 +410,17 @@ TEST_CASE("Hovering back onto a submenu's row while it leaves brings it back", "
 }
 
 TEST_CASE("A submenu closed from the keyboard reopens while it leaves", "[popup-motion][menu][keyboard]") {
-    Motions fixture{};
-    int     chosen = 0;
-    Menu   &menu   = fixture.window->openMenu(
+    Motions    fixture{};
+    int        chosen = 0;
+    const auto pinned = Menu::check("Pinned", false);
+    Menu      &menu   = fixture.window->openMenu(
         {
-            Menu::item("Recent", {Menu::item("A", [&]() { chosen = 1; }), Menu::item("B", []() {})}),
+            Menu::item("Recent", {
+                Menu::item("A", [&]() { chosen = 1; }),
+                pinned,
+                Menu::item("B", [&]() { chosen = 3; }),
+                Menu::item("More", {Menu::item("D", []() {}), Menu::item("E", []() {})}),
+            }),
             Menu::item("Export", {Menu::item("C", [&]() { chosen = 2; })}),
         },
         fixture.first
@@ -427,11 +433,15 @@ TEST_CASE("A submenu closed from the keyboard reopens while it leaves", "[popup-
     key(Key::RIGHT);
     fixture.frame(2 * motion.medium);
     fixture.frame(3 * motion.medium);
-    const Menu *sub = menu.submenu();
+    Menu *sub = menu.submenu();
     REQUIRE(sub != nullptr);
     REQUIRE(fixture.window->focusedDiv() == sub);
+    key(Key::DOWN);
+    key(Key::DOWN);
+    REQUIRE(sub->highlighted() == 2);
 
-    const auto t = std::chrono::nanoseconds{3 * motion.medium} + motion.fast / 2;
+    const auto t     = std::chrono::nanoseconds{3 * motion.medium} + motion.fast / 2;
+    float      faded = 0.0f;
     // Closed by itself, not by its menu, then halfway through its exit
     const auto leave = [&](const Key k) {
         key(k);
@@ -440,12 +450,15 @@ TEST_CASE("A submenu closed from the keyboard reopens while it leaves", "[popup-
         fixture.frame(t);
         REQUIRE(sub->exiting());
         REQUIRE(fixture.inOverlay() == 2);
+        faded = opacityOf(*sub);
+        REQUIRE(faded < 1.0f);
     };
     // The same one is back, for good
     const auto back = [&]() {
         CHECK(menu.submenu() == sub);
         CHECK(sub->isOpen());
         fixture.frame(t); // Its transitions head back from here
+        CHECK(opacityOf(*sub) == Approx(faded));
         fixture.frame(t + motion.medium);
         CHECK(opacityOf(*sub) == 1.0f);
         CHECK(fixture.inOverlay() == 2);
@@ -456,6 +469,19 @@ TEST_CASE("A submenu closed from the keyboard reopens while it leaves", "[popup-
         key(Key::RIGHT);
         back();
         CHECK(fixture.window->focusedDiv() == sub);
+        CHECK(sub->highlighted() == 0);
+        CHECK_FALSE(sub->rows()[2]->selected());
+        key(Key::ENTER);
+        CHECK(chosen == 1);
+    }
+
+    SECTION("Left, then Right after the fade") {
+        leave(Key::LEFT);
+        fixture.frame(t + motion.medium);
+        REQUIRE(fixture.inOverlay() == 1);
+        key(Key::RIGHT);
+        REQUIRE(menu.submenu() != nullptr);
+        CHECK(menu.submenu()->highlighted() == 0);
         key(Key::ENTER);
         CHECK(chosen == 1);
     }
@@ -465,6 +491,7 @@ TEST_CASE("A submenu closed from the keyboard reopens while it leaves", "[popup-
         key(Key::RIGHT);
         back();
         CHECK(fixture.window->focusedDiv() == sub);
+        CHECK(sub->highlighted() == 0);
         key(Key::ENTER);
         CHECK(chosen == 1);
     }
@@ -474,6 +501,70 @@ TEST_CASE("A submenu closed from the keyboard reopens while it leaves", "[popup-
         fixture.hover(*menu.rows()[0]);
         back();
         CHECK(fixture.window->focusedDiv() == &menu); // Hovering leaves the focus
+        CHECK(sub->highlighted() == -1);
+        CHECK_FALSE(sub->rows()[2]->selected());
+        key(Key::RIGHT); // Into it: not from where the arrows were
+        CHECK(fixture.window->focusedDiv() == sub);
+        CHECK(sub->highlighted() == 0);
+    }
+
+    SECTION("Right skips a disabled first row") {
+        leave(Key::LEFT);
+        sub->rows()[0]->enabled(false);
+        key(Key::RIGHT);
+        back();
+        CHECK(sub->highlighted() == 1);
+    }
+
+    SECTION("No enabled row left") {
+        leave(Key::LEFT);
+        for (auto *row: sub->rows()) {
+            row->enabled(false);
+        }
+        key(Key::RIGHT);
+        back();
+        CHECK(fixture.window->focusedDiv() == sub);
+        CHECK(sub->highlighted() == -1);
+        CHECK_FALSE(sub->rows()[2]->selected());
+    }
+
+    SECTION("The check mark and scroll position stay") {
+        sub->height(70).overflow(Overflow::Scroll).scrollY(-20);
+        leave(Key::LEFT);
+        pinned->checked = true;
+        sub->rows()[1]->itemChanged();
+        key(Key::RIGHT);
+        back();
+        CHECK(sub->highlighted() == 0);
+        CHECK(sub->rows()[1]->checked());
+        CHECK(hasClass(*sub->rows()[1], "checked"));
+        CHECK(sub->scrollY() == -20);
+    }
+
+    SECTION("Left with a nested submenu open") {
+        fixture.hover(*sub->rows()[3]);
+        fixture.frame(t);
+        fixture.frame(t + motion.medium);
+        const Menu *nested = sub->submenu();
+        REQUIRE(nested != nullptr);
+        fixture.hover(*nested->rows()[1]);
+        REQUIRE(nested->highlighted() == 1);
+        key(Key::LEFT); // The focus is still in the first one, which takes the nested one with it
+        REQUIRE(sub->exiting());
+        REQUIRE(nested->exiting());
+
+        key(Key::RIGHT);
+        REQUIRE(menu.submenu() == sub);
+        CHECK(fixture.window->focusedDiv() == sub);
+        CHECK(sub->highlighted() == 0);
+        CHECK(sub->submenu() == nullptr); // The nested one stays closed
+
+        // Until its row opens it, at its first row too
+        key(Key::END);
+        key(Key::RIGHT);
+        REQUIRE(sub->submenu() == nested);
+        CHECK(fixture.window->focusedDiv() == nested);
+        CHECK(nested->highlighted() == 0);
     }
 
     SECTION("Left, then another row's submenu") {

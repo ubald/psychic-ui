@@ -619,7 +619,8 @@ lives in `namespace psychic_ui`.
   disabled rows), Home, End, Right or Enter on a submenu row opens the submenu and moves into it, Left in a submenu
   closes it, Enter or Space chooses (`choose(index)`), Escape closes the topmost menu; Left or Right past a menu bar's
   menu opens its neighbor (`navigatedOut`). Submenus open beside their row (`Side::Right`, first rows level), flip left
-  at the window's edge, and are not modal so that the mouse still reaches their menu; hovering opens them without moving
+  at the window's edge, and are not modal so that the mouse still reaches their menu; one brought back while it leaves
+  has no row highlighted, as a new one (its first enabled row from the keyboard); hovering opens them without moving
   the focus. `Window::openMenu(items, x, y)` (at a point), `openMenu(items, anchor, side, align)` (beside a div, 6 px
   away) and `openMenu(shared_ptr<Menu>)` close the open menu first, emit `menuOpened`, and `menuClosed` when it closes;
   `closeMenu()` closes it. `Div::contextMenu(items)` gives a div a context menu: it subscribes to its
