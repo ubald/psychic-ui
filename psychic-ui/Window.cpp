@@ -1000,6 +1000,9 @@ namespace psychic_ui {
     }
 
     void Window::updateSkinSet(std::unique_ptr<SkinSet> skinSet) {
+        if (!skinSet) {
+            throw std::invalid_argument("Window: setting no skin set");
+        }
         // Which theme a skin set switch picks. A theme picked with `theme(t)` stays picked: itself if it is one of
         // the new set's themes, else the new set's theme of the same scheme (its light theme for a light one, its
         // dark theme for a dark one). A window following the system keeps following it: with the pair given to

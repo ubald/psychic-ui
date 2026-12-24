@@ -1,5 +1,6 @@
 #include <chrono>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include "SystemWindow.hpp"
@@ -9,7 +10,7 @@
 namespace psychic_ui {
 
     SystemWindow::SystemWindow(std::shared_ptr<Window> window) :
-        _window(std::move(window)),
+        _window(window ? std::move(window) : throw std::invalid_argument("SystemWindow needs a Psychic UI window")),
         _width(_window->windowWidth()),
         _height(_window->windowHeight()),
         _fbWidth(_width),

@@ -416,6 +416,8 @@ lives in `namespace psychic_ui`.
   are pixels (1440×900 asked for is 2880×1800 at 200 %), then shows them. `SDL3Application` is the only runner: SDL
   init, one SDL window and GL context per `Window`, the loop. There is no application interface; embedding hosts have no
   application object. A system window detaches from its `Window` in its destructor, with its context still current.
+  `SDL3Application::open` and the `SystemWindow` constructor throw `std::invalid_argument` for a null `Window` before
+  creating or attaching to a native window.
 - **Frames and idling**: nothing redraws by itself. A window says what it needs: `needsFrame()` (a frame was asked for
   with `requestFrame()` — the first one, a resize, a visibility change, `Div::scrollTo`, `reducedMotion(true)` ending
   what moves, or app code whose `draw` reads something that changed without input —, tasks posted and not run yet, dirty
@@ -591,8 +593,10 @@ lives in `namespace psychic_ui`.
   rows each time a menu opens, so they keep their state: `Menu::item(label, callback, shortcut, icon)`,
   `Menu::item(label, items)` (a submenu), `Menu::check(label, checked, callback)` (toggled when chosen, the menu stays
   open), `Menu::radio(group, label, value)` (a `MenuRadioGroup` holds the value and its callback; `closes` makes
-  choosing one close the menu, as a select's list does), `Menu::separator()`, `Menu::group(label)` (a group label). A
-  `Menu` is a modal popup of `MenuButton` rows (`rows()`), `.separator` divs and `.group-label` labels; when one row has
+  choosing one close the menu, as a select's list does), `Menu::separator()`, `Menu::group(label)` (a group label).
+  `Menu` and `Div::contextMenu(items)` throw `std::invalid_argument` for a null item before replacing the current menu.
+  Each submenu's items are checked when it opens, since they can change after the parent menu is made.
+  A `Menu` is a modal popup of `MenuButton` rows (`rows()`), `.separator` divs and `.group-label` labels; when one row has
   an icon every row keeps the icon column, and when one is checkable every row keeps the check column
   (`MenuButton::setColumns`; the `.check` part before the icon, or the `.indicator` part after the label with
   `checksAfter(true)`); a checked row has the `checked` class, a danger one `danger`. One row is highlighted
@@ -792,7 +796,8 @@ lives in `namespace psychic_ui`.
   set's). `window.skinSet<PivotalSkins>()` (or `StyleManager::skinSet<S>()`, or `loadStyleSheet<S>()`) installs one per
   style manager (the window picks the theme as **Light and dark** says, the style manager alone the set's theme for a
   scheme or a given one, `StyleManager::skinSet(set, theme)`; `window.skinSet(std::unique_ptr<SkinSet>)` takes a set
-  made elsewhere) and bumps `skinsGeneration()`; `Component::styleUpdated` hatches
+  made elsewhere) and bumps `skinsGeneration()`. Both the window and the style manager throw `std::invalid_argument`
+  for a null set, leaving the set, theme and rules in place. `Component::styleUpdated` hatches
   `styleManager()->skin<SkinT>(variant)` when the `skin` style property (the variant name, "" for the default) or the
   generation changes: the variant from the set or its fallbacks, else the interface's default, so never no skin once a
   set is in use. `.skin(std::make_shared<MySkin>())` sets one by hand, kept until the property or the set changes. On a

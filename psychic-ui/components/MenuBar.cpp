@@ -49,6 +49,8 @@ namespace psychic_ui {
                     }
                 }
             );
+            // The bar selects the trigger once its menu has opened successfully.
+            menuItem->autoToggle(false);
             return menuItem;
         }
 

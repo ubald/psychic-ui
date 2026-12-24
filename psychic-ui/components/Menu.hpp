@@ -126,6 +126,10 @@ namespace psychic_ui {
 
     using MenuItems = std::vector<std::shared_ptr<MenuItem>>;
 
+    namespace internal {
+        void validateMenuItems(const MenuItems &items);
+    }
+
     /**
      * @class Menu
      *
@@ -141,6 +145,9 @@ namespace psychic_ui {
      */
     class Menu : public Popup {
     public:
+        /**
+         * @throws std::invalid_argument for a null item. A submenu's items are checked when it opens.
+         */
         explicit Menu(const MenuItems &items);
 
         /**
@@ -152,7 +159,7 @@ namespace psychic_ui {
         }
 
         /**
-         * An item opening a submenu of these items
+         * An item opening a submenu of these items. Opening it throws std::invalid_argument for a null item.
          */
         static std::shared_ptr<SubMenuItem>
         item(const std::string &label, const MenuItems &items, const std::string &shortcut = "", const std::string &icon = "") {
@@ -201,11 +208,13 @@ namespace psychic_ui {
         /**
          * Highlight a row (-1 for none, as a disabled row does, though the arrows go on from it). With `openSubmenu`,
          * a submenu row opens its submenu, as hovering does.
+         * @throws std::invalid_argument for a null item in the submenu being opened
          */
         void highlight(int index, bool openSubmenu = false);
 
         /**
          * Choose a row, as clicking it does: call it, toggle it, or open its submenu (and move into it)
+         * @throws std::invalid_argument for a null item in the submenu being opened
          */
         void choose(int index);
 
