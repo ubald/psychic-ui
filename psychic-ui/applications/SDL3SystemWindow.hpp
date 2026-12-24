@@ -213,7 +213,8 @@ namespace psychic_ui {
         std::vector<std::string> _droppedFiles{};
 
         /**
-         * The trackpad pinch in progress: the scale SDL last reported, and where the mouse was then
+         * The trackpad pinch in progress: the scale SDL last reported, and where the mouse was then, in
+         * window units as `_mouseX` and `_mouseY`
          */
         float _pinchScale{1.0f};
         float _pinchX{0};
