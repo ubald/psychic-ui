@@ -1574,7 +1574,7 @@ namespace {
     };
 }
 
-TEST_CASE("After a dialog closes, the ring follows how it was closed", "[popup][dialog][focus][ring]") {
+TEST_CASE("After a dialog closes, the ring shows only while the keyboard moves the focus", "[popup][dialog][focus][ring]") {
     for (const bool buttons: {false, true}) {
         for (const With opened: hands) {
             const auto withDialog = [&](const std::function<void(Rings &, Dialog &)> &close, const bool visible) {
@@ -1603,7 +1603,7 @@ TEST_CASE("After a dialog closes, the ring follows how it was closed", "[popup][
 
             for (const With closed: hands) {
                 INFO((buttons ? "with" : "without") << " a button, opened with " << name(opened) << ", closed with " << name(closed));
-                withDialog([&](Rings &fixture, Dialog &) { fixture.dismiss(closed); }, closed == With::Keyboard);
+                withDialog([&](Rings &fixture, Dialog &) { fixture.dismiss(closed); }, opened == With::Keyboard && closed == With::Keyboard);
             }
             INFO((buttons ? "with" : "without") << " a button, opened with " << name(opened));
             {
@@ -1616,7 +1616,7 @@ TEST_CASE("After a dialog closes, the ring follows how it was closed", "[popup][
             }
             {
                 INFO("a press on the panel, then Escape");
-                withDialog([](Rings &fixture, Dialog &dialog) { fixture.click(dialog.panel()); fixture.dismiss(With::Keyboard); }, true);
+                withDialog([](Rings &fixture, Dialog &dialog) { fixture.click(dialog.panel()); fixture.dismiss(With::Keyboard); }, false);
             }
             {
                 INFO("closed by code, nothing pressed since it opened");
@@ -1626,7 +1626,7 @@ TEST_CASE("After a dialog closes, the ring follows how it was closed", "[popup][
     }
 }
 
-TEST_CASE("After a menu closes, the ring follows how it was closed", "[popup][menu][focus][ring]") {
+TEST_CASE("After a menu closes, the ring shows only while the keyboard moves the focus", "[popup][menu][focus][ring]") {
     for (const bool submenu: {false, true}) {
         for (const With opened: hands) {
             for (const With closed: hands) {
@@ -1672,14 +1672,14 @@ TEST_CASE("After a menu closes, the ring follows how it was closed", "[popup][me
                         }
                     }
                     CHECK(chosen == (choose ? 1 : 0));
-                    fixture.checkRing(closed == With::Keyboard);
+                    fixture.checkRing(opened == With::Keyboard && closed == With::Keyboard);
                 }
             }
         }
     }
 }
 
-TEST_CASE("After a select closes, its ring follows how it was closed", "[popup][select][focus][ring]") {
+TEST_CASE("After a select closes, its ring shows only while the keyboard moves the focus", "[popup][select][focus][ring]") {
     for (const With opened: hands) {
         for (const With closed: hands) {
             for (const bool choose: {false, true}) {
@@ -1703,7 +1703,7 @@ TEST_CASE("After a select closes, its ring follows how it was closed", "[popup][
                 }
                 CHECK_FALSE(select.isOpen());
                 CHECK(fixture.window->focusedDiv() == &select);
-                CHECK(fixture.window->focusVisible() == (closed == With::Keyboard));
+                CHECK(fixture.window->focusVisible() == (opened == With::Keyboard && closed == With::Keyboard));
             }
         }
     }
@@ -1768,7 +1768,7 @@ TEST_CASE("A dialog opened from another gives the ring back to it, then to what 
             }
             REQUIRE(fixture.popupCount() == 1);
             CHECK(fixture.window->focusedDiv() == more);
-            CHECK(Rings::ring(*more) == (closed == With::Keyboard));
+            CHECK_FALSE(Rings::ring(*more)); // Opened with the mouse: Escape alone doesn't show it
             fixture.dismiss(With::Mouse);
             fixture.checkRing(false);
         }

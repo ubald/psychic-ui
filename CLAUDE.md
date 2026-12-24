@@ -552,10 +552,11 @@ lives in `namespace psychic_ui`.
   path has a use for it (`Div::takesEscape()`: a `SearchField` with text clears it, a `NumberStepper` whose typed text
   isn't its value reverts), as browsers do: then the key goes to the focus path, and the next Escape closes the popup.
   Focus: `trapFocus` keeps Tab within the topmost popup that traps it (`Overlay::focusScope`); a popup notes what had
-  the focus when it opened and, closing with the focus inside it, gives it back (`restoreFocus`, the default), its ring
-  following how the person works as it closes, not how it opened: shown when a key was used last, not after a press
-  (`Window::keyboardInUse()`). `Window::updatePopups(now)` advances what goes with time (tooltip delays, toast timers),
-  from `drawAll` with the system window's `gestureTime()` like `updateGestures`, and from tests with explicit times.
+  the focus when it opened and, closing with the focus inside it, gives it back (`restoreFocus`, the default), with a
+  ring only while the keyboard moves the focus (`focusVisible()` as it closes): not for Escape alone in a popup opened
+  with the mouse, nor after a press, which `pressOutside` makes the focus not visible for. `Window::updatePopups(now)`
+  advances what goes with time (tooltip delays, toast timers), from `drawAll` with the system window's `gestureTime()`
+  like `updateGestures`, and from tests with explicit times.
 - **Menus** (`components/Menu.hpp`): items are data (`MenuItem`: label, shortcut, icon, `enabled`, `danger`), made into
   rows each time a menu opens, so they keep their state: `Menu::item(label, callback, shortcut, icon)`,
   `Menu::item(label, items)` (a submenu), `Menu::check(label, checked, callback)` (toggled when chosen, the menu stays
