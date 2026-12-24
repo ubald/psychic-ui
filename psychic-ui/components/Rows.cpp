@@ -35,8 +35,8 @@ namespace psychic_ui {
                     if (rows && !RowGroup::stillIn(weakRows, weakRow)) {
                         return;
                     }
-                } else if (_owner) {
-                    _owner->updateTabStop(this); // Tab goes on from here, until the focus leaves the group
+                } else if (RowGroup *rows = group()) {
+                    rows->updateTabStop(this); // Tab goes on from here, until the focus leaves the group
                 }
                 if (window()) {
                     window()->requestFocus(this); // The keyboard goes on from here; no ring for a click
@@ -46,15 +46,20 @@ namespace psychic_ui {
     }
 
     SelectableRow::~SelectableRow() {
-        if (_owner) {
-            _owner->forget(this);
+        if (const auto rows = owner()) {
+            _owner.reset();
+            rows->forget(this);
         }
     }
 
+    std::shared_ptr<RowGroup> SelectableRow::owner() const {
+        return std::dynamic_pointer_cast<RowGroup>(_owner.lock());
+    }
+
     void SelectableRow::removed() {
-        if (_owner) {
-            _owner->forget(this);
-            _owner = nullptr;
+        if (const auto rows = owner()) {
+            _owner.reset();
+            rows->forget(this);
         }
         Div::removed();
     }
@@ -135,12 +140,7 @@ namespace psychic_ui {
         );
     }
 
-    RowGroup::~RowGroup() {
-        // Our rows go after us
-        for (SelectableRow *row: RowGroup::rows()) {
-            row->_owner = nullptr;
-        }
-    }
+    RowGroup::~RowGroup() = default;
 
     namespace {
         void collectRows(const Div &div, std::vector<SelectableRow *> &rows) {
@@ -178,7 +178,7 @@ namespace psychic_ui {
         _selection = row;
         if (_selection) {
             _selection->setSelected(true);
-            _selection->_owner = this;
+            _selection->_owner = weak_from_this();
         }
         updateTabStop(_selection);
         selectionUpdated();
@@ -190,7 +190,7 @@ namespace psychic_ui {
     }
 
     void RowGroup::rowAdded(SelectableRow *row) {
-        row->_owner = this; // Until it leaves: it tells us then
+        row->_owner = weak_from_this(); // Until it leaves: it tells us then
         if (!_tabStop) {
             updateTabStop(row);
         } else if (row != _tabStop) {
@@ -227,7 +227,7 @@ namespace psychic_ui {
         _tabStop = row;
         if (_tabStop) {
             _tabStop->_focusEnabled = true;
-            _tabStop->_owner = this;
+            _tabStop->_owner = weak_from_this();
         }
     }
 
@@ -255,12 +255,15 @@ namespace psychic_ui {
         if (_reordering) {
             return;
         }
-        if (_selection == row) {
-            _selection = nullptr;
-            selectionUpdated();
+        if (row && row->_owner.lock().get() == this) {
+            row->_owner.reset();
         }
         if (_tabStop == row) {
             _tabStop = nullptr; // Another one takes its place when Tab next looks for it (updateTabStops)
+        }
+        if (_selection == row) {
+            _selection = nullptr;
+            selectionUpdated();
         }
     }
 
