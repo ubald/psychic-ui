@@ -113,7 +113,7 @@ namespace psychic_ui {
         SkRect caretRect(unsigned int index);
 
         /**
-         * The caret index closest to a point
+         * The caret index closest to a point, on the line at its height: past the line's end, the last one on it
          */
         unsigned int indexAt(float x, float y);
 
@@ -173,7 +173,13 @@ namespace psychic_ui {
         [[nodiscard]] size_t endBeforeReturn(const skia::textlayout::LineMetrics &line) const;
 
         /**
-         * The line at that height, the nearest above or below them all
+         * The last index whose caret is on a line, where the End key goes: before its line return, or before the
+         * grapheme it wraps after (a space, or a letter of a word broken there), as after them is the next line
+         */
+        [[nodiscard]] size_t lastIndexOn(skia::textlayout::Paragraph &paragraph, size_t number) const;
+
+        /**
+         * The line at that height, where SkParagraph paints it, the nearest above or below them all
          */
         [[nodiscard]] size_t lineNumberAt(float y) const;
 

@@ -128,6 +128,7 @@ if (PSYCHIC_UI_BUILD_TESTS)
         text/text_style_tests.cpp
         text/text_editing_tests.cpp
         text/text_direction_tests.cpp
+        text/line_end_tests.cpp
         signals/signal_tests.cpp
         signals/lifetime_tests.cpp
         animation/animation_tests.cpp
