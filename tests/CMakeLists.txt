@@ -77,6 +77,7 @@ if (PSYCHIC_UI_BUILD_TESTS)
         style/style_manager_tests.cpp
         style/theme_tests.cpp
         skins/skin_set_tests.cpp
+        skins/border_tests.cpp
         skins/pivotal_skins_tests.cpp
         skins/desk_skins_tests.cpp
         skins/float_skins_tests.cpp
@@ -91,9 +92,11 @@ if (PSYCHIC_UI_BUILD_TESTS)
         components/scroll_bar_tests.cpp
         components/text_area_tests.cpp
         components/text_input_tests.cpp
+        components/text_field_hook_tests.cpp
         components/popup_tests.cpp
         components/popup_motion_tests.cpp
         components/dialog_default_tests.cpp
+        components/focus_visible_tests.cpp
         style/style_tests.cpp
         style/style_rule_tests.cpp
         style/cascade_tests.cpp

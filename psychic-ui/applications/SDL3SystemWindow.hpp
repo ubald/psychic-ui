@@ -51,6 +51,7 @@ namespace psychic_ui {
         /**
          * @param glContext The window's context, made current to draw; `nullptr` when the host makes
          *                  a context current itself before `render()`
+         * @throws std::invalid_argument for no Psychic UI window or no SDL window
          */
         SDL3SystemWindow(std::shared_ptr<Window> window, SDL_Window *sdlWindow, SDL_GLContext glContext);
         ~SDL3SystemWindow() override;

@@ -13,6 +13,8 @@
 #include "Overlay.hpp"
 #include "Window.hpp"
 #include "psychic-ui.hpp"
+#include "style/Properties.hpp"
+#include "style/Style.hpp"
 #include "style/Values.hpp"
 
 namespace psychic_ui {
@@ -31,11 +33,20 @@ namespace psychic_ui {
         }
 
         /**
-         * Whether a drag can start from the div, or drop on it: it gets the mouse, and it isn't disabled, hidden or
-         * leaving, nor inside a div that is
+         * Whether the div itself isn't `display: none`. The inline display wins over any rule and applies at once, before
+         * the next frame styles it.
+         */
+        bool displayed(const Div &div) {
+            const Style &style = div.style().has(Property::display) ? div.style() : div.computedStyle();
+            return style.display() != Display::None;
+        }
+
+        /**
+         * Whether a drag can start from the div, or drop on it: it gets the mouse, and it isn't disabled, hidden, not
+         * displayed or leaving, nor inside a div that is
          */
         bool takesDrags(const Div &div) {
-            if (!div.visible() || !div.enabled() || !div.mouseEnabled() || div.inert() || leaving(div)) {
+            if (!div.visible() || !displayed(div) || !div.enabled() || !div.mouseEnabled() || div.inert() || leaving(div)) {
                 return false;
             }
             for (const Div *around = div.parent(); around; around = around->parent()) {
@@ -55,7 +66,8 @@ namespace psychic_ui {
         }
 
         /**
-         * The visible and enabled divs with a drop target, from `div` down, their ancestors up to it too
+         * The visible and enabled divs with a drop target, from `div` down, their ancestors up to it too. Those not
+         * displayed are among them: `markTargets` marks them if they show while the drag lasts.
          */
         void dropTargets(Div &div, std::vector<std::shared_ptr<Div>> &targets) {
             if (!div.visible() || !div.enabled()) {

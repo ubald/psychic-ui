@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <iostream>
 #include <iterator>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -26,6 +25,7 @@
 #include "include/core/SkRRect.h"
 #include "include/core/SkRect.h"
 #include "include/core/SkScalar.h"
+#include "include/core/SkSize.h"
 #include "include/effects/SkDashPathEffect.h"
 #include "yoga/YGConfig.h"
 #include "yoga/YGEnums.h"
@@ -39,6 +39,7 @@
 #include "components/Menu.hpp"
 #include "animation/StyleTransitions.hpp"
 #include "Measure.hpp"
+#include "paint/Box.hpp"
 #include "psychic-ui.hpp"
 #include "signals/Observer.hpp"
 #include "style/Color.hpp"
@@ -123,6 +124,15 @@ namespace psychic_ui {
                 sideBorderColor(style, BorderSide::Right),
                 sideBorderColor(style, BorderSide::Bottom)
             };
+        }
+
+        // Resolve at paint time so a side's color follows transitions. When no color is set, keep the default stroke.
+        std::optional<Color> uniformBorderColor(const Style &style) {
+            const SideColors colors = sideBorderColors(style);
+            if (std::ranges::any_of(colors, [&](const auto &color) { return color != colors.front(); })) {
+                return std::nullopt;
+            }
+            return colors.front().value_or(style.borderColor());
         }
     }
 
@@ -399,6 +409,10 @@ namespace psychic_ui {
             if (!around->_enabled || !around->_visible || around->_computedStyle.display() == Display::None) {
                 return true;
             }
+            // An inline hide takes effect for input even before the next style pass.
+            if (around->_styleDirty && (!around->_inlineStyle.visible() || around->_inlineStyle.display() == Display::None)) {
+                return true;
+            }
         }
         return false;
     }
@@ -447,6 +461,38 @@ namespace psychic_ui {
             return div.computedStyle().overflow() == Overflow::Visible
                    ? SkIRect::MakeLTRB(div.boundsLeft(), div.boundsTop(), div.boundsRight(), div.boundsBottom())
                    : SkIRect::MakeXYWH(div.x(), div.y(), div.getWidth(), div.getHeight());
+        }
+
+        /**
+         * How far a div, and what shows of its descendants, reaches right of and below a scroller's origin. As in CSS, a
+         * box wholly above or left of the origin counts for nothing: scrolling never shows it.
+         * @param originX, originY The div's parent, from the scroller's origin
+         */
+        SkISize reach(const Div &div, const int originX, const int originY) {
+            const auto before = [](const SkIRect &rect) {
+                return (rect.left() < 0 && rect.right() <= 0) || (rect.top() < 0 && rect.bottom() <= 0);
+            };
+            const SkIRect bounds = unclippedBounds(div).makeOffset(originX, originY);
+            if (before(bounds)) {
+                return SkISize::MakeEmpty();
+            }
+            if (bounds.left() >= 0 && bounds.top() >= 0) {
+                return SkISize::Make(bounds.right(), bounds.bottom());
+            }
+            // Something sticks out before the origin: each box on its own, as the bounds don't say which is where
+            const int     x    = originX + div.x();
+            const int     y    = originY + div.y();
+            const SkIRect box  = SkIRect::MakeXYWH(x, y, div.getWidth(), div.getHeight());
+            SkISize       size = before(box) ? SkISize::MakeEmpty() : SkISize::Make(box.right(), box.bottom());
+            if (div.computedStyle().overflow() == Overflow::Visible) {
+                for (const auto &child: div.children()) {
+                    const SkISize childReach = reach(*child, x, y);
+                    size = SkISize::Make(
+                        std::max(size.width(), childReach.width()), std::max(size.height(), childReach.height())
+                    );
+                }
+            }
+            return size;
         }
     }
 
@@ -509,6 +555,9 @@ namespace psychic_ui {
     }
 
     void Div::setStyleManager(std::shared_ptr<StyleManager> styleManager) {
+        if (!styleManager && dynamic_cast<Window *>(this)) {
+            throw std::invalid_argument("Window: setting no style manager");
+        }
         _styleManager = std::move(styleManager);
         invalidateStyle();
         styleManagerChanged();
@@ -1033,6 +1082,9 @@ namespace psychic_ui {
         const int previousWidth  = _width;
         const int previousHeight = _height;
 
+        const int previousContentWidth  = _contentWidth;
+        const int previousContentHeight = _contentHeight;
+
         _width  = (int) std::ceil(YGNodeLayoutGetWidth(_yogaNode));
         _height = (int) std::ceil(YGNodeLayoutGetHeight(_yogaNode));
 
@@ -1074,10 +1126,12 @@ namespace psychic_ui {
 
 
         // Children should also update
-        _boundsLeft   = _x;
-        _boundsTop    = _y;
-        _boundsRight  = _x + _width;
-        _boundsBottom = _y + _height;
+        _boundsLeft    = _x;
+        _boundsTop     = _y;
+        _boundsRight   = _x + _width;
+        _boundsBottom  = _y + _height;
+        _contentWidth  = _width;
+        _contentHeight = _height;
         // A scrolling div's content ends with its end padding, as CSS's scrollable overflow area does, so that the last
         // child doesn't touch its edge once scrolled to the end
         const bool scrolls     = _computedStyle.overflow() == Overflow::Scroll;
@@ -1092,13 +1146,19 @@ namespace psychic_ui {
             _boundsTop    = std::min(_boundsTop, _y + childBounds.top());
             _boundsRight  = std::max(_boundsRight, _x + childBounds.right() + endPaddingX);
             _boundsBottom = std::max(_boundsBottom, _y + childBounds.bottom() + endPaddingY);
+
+            // Nor is what sticks out before our origin, where scrolling starts
+            const SkISize childReach = reach(*child, 0, 0);
+            _contentWidth  = std::max(_contentWidth, childReach.width() + endPaddingX);
+            _contentHeight = std::max(_contentHeight, childReach.height() + endPaddingY);
         }
         const SkRect previousBoundsRect = _boundsRect;
         _boundsRect = SkRect::Make(SkIRect::MakeLTRB(_boundsLeft, _boundsTop, _boundsRight, _boundsBottom));
 
         layoutReady = true;
 
-        if (previousWidth != _width || previousHeight != _height || previousBoundsRect != _boundsRect) {
+        if (previousWidth != _width || previousHeight != _height || previousBoundsRect != _boundsRect
+            || previousContentWidth != _contentWidth || previousContentHeight != _contentHeight) {
             resized.emit(_width, _height);
         }
     }
@@ -1360,6 +1420,32 @@ namespace psychic_ui {
         }
     }
 
+    void Div::drawSkinBox(SkCanvas *canvas, const Div &part, const paint::Box &box) {
+        const Style &style = part.computedStyle();
+        paint::fill(canvas, box.outer, style.backgroundColor(), style.antiAlias());
+        if (!part._drawBorder) {
+            return;
+        }
+
+        // Keep the skin's inset stroke (including its inset radii) for a uniform border.
+        const auto color = uniformBorderColor(style);
+        if (!part._drawComplexBorders && color) {
+            const float width = part._borderLeft;
+            paint::stroke(canvas, box.inset(width / 2), *color, width, style.antiAlias());
+            return;
+        }
+
+        // Shape callbacks draw from (0, 0), but the side painters use the rect in the parent's coordinates.
+        canvas->save();
+        canvas->translate(-part._rect.left(), -part._rect.top());
+        if (part._drawComplexBorders && !part._drawRoundRect) {
+            part.drawSideLines(canvas);
+        } else {
+            part.drawSides(canvas);
+        }
+        canvas->restore();
+    }
+
     void Div::draw(SkCanvas *canvas) {
         // region Background & Borders
         if (_drawBackground || _drawBorder) {
@@ -1372,13 +1458,8 @@ namespace psychic_ui {
             const float width      = _borderLeft;
             const float halfBorder = width / 2;
 
-            // From the computed style at each paint, so that a side's color in a transition counts as what it is now.
-            // One stroke paints equal sides of one color: theirs, or the default when nothing sets one
-            const SideColors sideColors  = sideBorderColors(_computedStyle);
-            const Color      strokeColor = sideColors.front().value_or(_computedStyle.borderColor());
-            const bool       ownColors   = _drawBorder && std::ranges::any_of(sideColors, [&](const auto &color) {
-                return color != sideColors.front();
-            });
+            const auto strokeColor = uniformBorderColor(_computedStyle);
+            const bool ownColors   = _drawBorder && !strokeColor;
 
             if (_drawComplexBorders ? _drawRoundRect : ownColors) {
                 // The background under the whole border box, the sides over it along its outline
@@ -1399,7 +1480,7 @@ namespace psychic_ui {
 
                 if (_drawBorder) {
                     paint.setStyle(SkPaint::kStroke_Style);
-                    paint.setColor(strokeColor.argb());
+                    paint.setColor(strokeColor->argb());
                     paint.setStrokeWidth(width);
                     canvas->drawRRect(roundRect, paint);
                 }
@@ -1413,7 +1494,7 @@ namespace psychic_ui {
                         canvas->drawRoundRect(inset, _radiusTopLeft, _radiusTopLeft, paint);
                     }
                     paint.setStyle(SkPaint::kStroke_Style);
-                    paint.setColor(strokeColor.argb());
+                    paint.setColor(strokeColor->argb());
                     paint.setStrokeWidth(width);
                     canvas->drawRoundRect(inset, _radiusTopLeft, _radiusTopLeft, paint);
                 }
@@ -1425,7 +1506,7 @@ namespace psychic_ui {
                 if (_drawBorder && !_drawComplexBorders) {
                     const SkRect inset = _rect.makeInset(halfBorder, halfBorder);
                     paint.setStyle(SkPaint::kStroke_Style);
-                    paint.setColor(strokeColor.argb());
+                    paint.setColor(strokeColor->argb());
                     paint.setStrokeWidth(width);
                     canvas->drawRect(inset, paint);
                 }
@@ -1442,28 +1523,24 @@ namespace psychic_ui {
     }
 
     void Div::drawSideLines(SkCanvas *canvas) const {
-        // Each side a line, past the corners by half a pixel so that they meet without anti-aliasing
-        constexpr float overhang = 0.5f;
-        SkPaint         paint;
+        // Each side a band of the border box, its whole length: without anti-aliasing its ends and the box's edges
+        // round to the same pixels, so the sides meet and nothing shows outside. The last one painted owns a corner
+        SkPaint paint;
         paint.setAntiAlias(false);
-        paint.setStyle(SkPaint::kStroke_Style);
-        const auto line = [&](float sideWidth, BorderSide side, SkPoint start, SkPoint finish) {
+        paint.setStyle(SkPaint::kFill_Style);
+        const auto band = [&](float sideWidth, BorderSide side, const SkRect &rect) {
             const std::optional<Color> color = sideBorderColor(_computedStyle, side);
             if (sideWidth <= 0 || !color) {
                 return;
             }
-            paint.setStrokeWidth(sideWidth);
             paint.setColor(color->argb());
-            canvas->drawLine(start, finish, paint);
+            canvas->drawRect(rect, paint);
         };
-        const float left   = _rect.left() + (_borderLeft / 2.0f);
-        const float right  = _rect.right() - (_borderRight / 2.0f);
-        const float top    = _rect.top() + (_borderTop / 2.0f);
-        const float bottom = _rect.bottom() - (_borderBottom / 2.0f);
-        line(_borderLeft, BorderSide::Left, SkPoint::Make(left, _rect.top() - overhang), SkPoint::Make(left, _rect.bottom() + overhang));
-        line(_borderRight, BorderSide::Right, SkPoint::Make(right, _rect.top() - overhang), SkPoint::Make(right, _rect.bottom() + overhang));
-        line(_borderTop, BorderSide::Top, SkPoint::Make(_rect.left() - overhang, top), SkPoint::Make(_rect.right() + overhang, top));
-        line(_borderBottom, BorderSide::Bottom, SkPoint::Make(_rect.left() - overhang, bottom), SkPoint::Make(_rect.right() + overhang, bottom));
+        const auto [left, top, right, bottom] = _rect;
+        band(_borderLeft, BorderSide::Left, SkRect::MakeLTRB(left, top, left + _borderLeft, bottom));
+        band(_borderRight, BorderSide::Right, SkRect::MakeLTRB(right - _borderRight, top, right, bottom));
+        band(_borderTop, BorderSide::Top, SkRect::MakeLTRB(left, top, right, top + _borderTop));
+        band(_borderBottom, BorderSide::Bottom, SkRect::MakeLTRB(left, bottom - _borderBottom, right, bottom));
     }
 
     void Div::drawSides(SkCanvas *canvas) const {
@@ -1524,30 +1601,31 @@ namespace psychic_ui {
             return;
         }
 
-        // Each color clipped to its sides' parts of the band: two sides meet on the line from the outer corner through
-        // the inner one, as CSS's, which goes on past a rounded corner's curve, until it meets another corner's (there
-        // the parts share out the whole box); beside a side without a width, the corner is the side's whole
-        const auto across = [](float length, float both) {
-            return both > 0 ? length / both : std::numeric_limits<float>::max();
+        // Two sides meet on the line from the outer corner through the padding box's corner. Extend it past
+        // the inner curve to the chord between that curve's ends (x/rx + y/ry = 1, measured from the corner).
+        // The chord lies inside the padding box, so the join crosses the whole band without reaching another
+        // corner. With one width zero the line runs along the edge and the other side owns the whole corner.
+        const auto join = [&](SkPoint outer, SkPoint corner, SkRRect::Corner which) {
+            const SkVector r     = innerRect.radii(which);
+            const SkVector inset = corner - outer;
+            if (r.x() == 0 || r.y() == 0 || inset.isZero()) {
+                return corner;
+            }
+            const float scale = 1.0f / (std::abs(inset.x()) / r.x() + std::abs(inset.y()) / r.y());
+            return corner + inset * scale;
         };
-        const float reach = std::min(
-            across(_rect.width(), _borderLeft + _borderRight),
-            across(_rect.height(), _borderTop + _borderBottom)
-        );
-        const float left   = _rect.left() + (_borderLeft * reach);
-        const float top    = _rect.top() + (_borderTop * reach);
-        const float right  = _rect.right() - (_borderRight * reach);
-        const float bottom = _rect.bottom() - (_borderBottom * reach);
+        const SkPoint topLeft     = join(_rect.TL(), inner.TL(), SkRRect::kUpperLeft_Corner);
+        const SkPoint topRight    = join(_rect.TR(), inner.TR(), SkRRect::kUpperRight_Corner);
+        const SkPoint bottomRight = join(_rect.BR(), inner.BR(), SkRRect::kLowerRight_Corner);
+        const SkPoint bottomLeft  = join(_rect.BL(), inner.BL(), SkRRect::kLowerLeft_Corner);
 
-        const SkPoint topLeft     = SkPoint::Make(_rect.left(), _rect.top());
-        const SkPoint topRight    = SkPoint::Make(_rect.right(), _rect.top());
-        const SkPoint bottomRight = SkPoint::Make(_rect.right(), _rect.bottom());
-        const SkPoint bottomLeft  = SkPoint::Make(_rect.left(), _rect.bottom());
-        const std::array<std::array<SkPoint, 4>, 4> parts{{
-            {topLeft, SkPoint::Make(left, top), SkPoint::Make(left, bottom), bottomLeft},
-            {topLeft, SkPoint::Make(left, top), SkPoint::Make(right, top), topRight},
-            {topRight, SkPoint::Make(right, top), SkPoint::Make(right, bottom), bottomRight},
-            {bottomLeft, SkPoint::Make(left, bottom), SkPoint::Make(right, bottom), bottomRight}
+        // Close the clips inside the padding box so they don't cut into the band's antialiased inner edge.
+        const SkPoint center = (topLeft + topRight + bottomRight + bottomLeft) * 0.25f;
+        const std::array<std::array<SkPoint, 5>, 4> parts{{
+            {_rect.TL(), topLeft, center, bottomLeft, _rect.BL()},
+            {_rect.TL(), topLeft, center, topRight, _rect.TR()},
+            {_rect.TR(), topRight, center, bottomRight, _rect.BR()},
+            {_rect.BL(), bottomLeft, center, bottomRight, _rect.BR()}
         }};
         for (std::size_t i = 0; i < parts.size(); ++i) {
             const std::optional<Color> color = colors.at(i);
@@ -1617,6 +1695,7 @@ namespace psychic_ui {
     }
 
     void Div::updateContextMenu(std::vector<std::shared_ptr<MenuItem>> items) {
+        internal::validateMenuItems(items);
         _contextMenu = std::move(items);
         if (_contextMenu.empty()) {
             _contextMenuSlot.disconnect();
@@ -1816,8 +1895,11 @@ namespace psychic_ui {
         }
 
         // Only the left button clicks: a right click (or a touch long press, which is one) is for mousePressed
-        // A disabled div still blocks the click below, even though it didn't take the press.
-        if ((_enabled && !_mouseDown) || event.button != MouseButton::LEFT || inert()) {
+        // In a disabled container we were never pressed, but still take the clicks we would if it were enabled, without
+        // telling anyone: the container may ignore the mouse itself, and let them through to what is behind it. Nor does
+        // a disabled div take the press, and it still keeps the click from what is around it.
+        const bool shut = inert();
+        if ((_enabled && !_mouseDown && !shut) || event.button != MouseButton::LEFT) {
             return MouseEventStatus::Over;
         }
 
@@ -1840,7 +1922,7 @@ namespace psychic_ui {
 
         // Disabled, we take the click without telling anyone: it is not for what is underneath either
         if (_mouseEnabled && ret != MouseEventStatus::Handled && (!_enabled || clicked.hasSubscriptions())) {
-            if (_enabled) {
+            if (_enabled && !shut) {
                 clicked.emit(local);
             }
             ret = MouseEventStatus::Handled;
@@ -1855,7 +1937,8 @@ namespace psychic_ui {
             return MouseEventStatus::Out;
         }
 
-        if ((_enabled && !_mouseDown) || inert()) {
+        const bool shut = inert(); // As in handleClick
+        if (_enabled && !_mouseDown && !shut) {
             return MouseEventStatus::Over;
         }
 
@@ -1878,7 +1961,7 @@ namespace psychic_ui {
 
         // Disabled, as in handleClick
         if (_mouseEnabled && ret != MouseEventStatus::Handled && (!_enabled || doubleClicked.hasSubscriptions())) {
-            if (_enabled) {
+            if (_enabled && !shut) {
                 doubleClicked.emit(local);
             }
             ret = MouseEventStatus::Handled;
@@ -2025,6 +2108,7 @@ namespace psychic_ui {
             _scrollX = scrollX;
             _scrollY = scrollY;
             if (Window *w = window()) {
+                w->_textInputAreaDirty = true;
                 w->requestFrame(); // Only painting changes: no style or layout tells the window
             }
             scrolled.emit(_scrollX, _scrollY);

@@ -4,11 +4,51 @@
 #include <psychic-ui/style/StyleManager.hpp>
 #include <psychic-ui/style/Style.hpp>
 #include <psychic-ui/Div.hpp>
+#include <psychic-ui/Window.hpp>
 #include <psychic-ui/components/Button.hpp>
 #include <psychic-ui/style/Color.hpp>
 #include <psychic-ui/style/Properties.hpp>
+#include "../backends/fake_system_window.hpp"
 
 using namespace psychic_ui;
+
+TEST_CASE("Giving a window no style manager throws and leaves it as it was", "[style][windows]") {
+    const auto manager = std::make_shared<StyleManager>();
+    const auto window  = std::make_shared<psychic_ui_tests::TestWindow>();
+    psychic_ui_tests::FakeSystemWindow system{window};
+    window->setStyleManager(manager);
+    auto &probe = window->appContainer().add<Div>().addClassName("probe");
+    window->updateStylesAndLayout();
+    REQUIRE_FALSE(window->needsFrame());
+    system.wakes = 0;
+
+    Div &root = *window;
+    CHECK_THROWS_AS(root.setStyleManager(nullptr), std::invalid_argument);
+    CHECK(manager->invalidated.subscriptionCount() == 1);
+    REQUIRE(window->styleManager() == manager.get());
+    CHECK_FALSE(window->needsFrame());
+    CHECK(system.wakes == 0);
+
+    manager->style(".probe").height(42.0f);
+    CHECK(system.wakes == 1);
+    window->updateStylesAndLayout();
+    CHECK(probe.getHeight() == 42);
+    CHECK_FALSE(window->needsFrame());
+}
+
+TEST_CASE("A div can clear its style manager with or without a parent", "[style]") {
+    const auto div = std::make_shared<Div>();
+    div->setStyleManager(std::make_shared<StyleManager>());
+    div->setStyleManager(nullptr);
+    CHECK(div->styleManager() == nullptr);
+
+    const auto window = std::make_shared<Window>("test");
+    REQUIRE(window->styleManager() == StyleManager::getInstance().get());
+    window->appContainer().add(div);
+    div->setStyleManager(std::make_shared<StyleManager>());
+    div->setStyleManager(nullptr);
+    CHECK(div->styleManager() == window->styleManager());
+}
 
 TEST_CASE("basic style getter", "[style]") {
     auto styleManager = std::make_shared<StyleManager>();

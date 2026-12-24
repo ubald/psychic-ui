@@ -28,7 +28,7 @@ namespace psychic_ui {
         virtual void setPlaceholder(const std::string &/*placeholder*/, bool /*shown*/) {}
 
         /**
-         * Whether the field has text to clear: shows the `.clear` part
+         * Show the `.clear` part while the field is editable and has text
          */
         virtual void setClearable(bool /*clearable*/) {}
 
@@ -42,7 +42,8 @@ namespace psychic_ui {
      * @class SearchField
      *
      * A text field for a query: its skin shows a search icon, the text, with a placeholder while it is empty
-     * ("Search" by default), and a clear button while it has text. Escape clears it, Enter submits it.
+     * ("Search" by default), and a clear button while it is editable and has text. Escape clears editable
+     * text, Enter submits the query.
      */
     class SearchField : public TextField<SearchFieldSkin> {
     public:
@@ -72,7 +73,7 @@ namespace psychic_ui {
         PSYCHIC_UI_EVENT(onSubmit, submitted)
 
         /**
-         * While it has text: Escape clears it before closing a popup
+         * While editable and nonempty, Escape clears the field before closing a popup
          */
         bool takesEscape() const override;
 
@@ -90,5 +91,7 @@ namespace psychic_ui {
         bool fieldPress(const MouseEvent &event) override;
         void textChanged() override;
         void textEdited() override;
+        void enabledChanged() override;
+        void readOnlyChanged() override;
     };
 }

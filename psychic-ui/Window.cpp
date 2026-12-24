@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <cstring>
@@ -38,6 +39,7 @@
 #include "Div.hpp"
 #include "DragAndDrop.hpp"
 #include "DragAndDropManager.hpp"
+#include "Focus.hpp"
 #include "HitPath.hpp"
 #include "Overlay.hpp"
 #include "Popup.hpp"
@@ -46,6 +48,7 @@
 #include "animation/Animation.hpp"
 #include "components/Menu.hpp"
 #include "components/MenuButton.hpp"
+#include "components/TextField.hpp"
 #include "components/Toast.hpp"
 #include "components/Tooltip.hpp"
 #include "psychic-ui.hpp"
@@ -67,9 +70,7 @@ namespace psychic_ui {
         Div::Div(),
         _title(std::move(title)) {
         // NOTE: Each window could get its own style manager
-        // A window starts in pointer mode. The style manager is shared: its density follows the window that changed
-        // its input mode last.
-        StyleManager::getInstance()->density(Density::Pointer);
+        // Only used here, never changed: other windows may be showing its density (see `_densityInherited`)
         setStyleManager(StyleManager::getInstance());
         tag("Window");
         constexpr int initialWidth  = 1440;
@@ -111,6 +112,7 @@ namespace psychic_ui {
     // region Lifecycle
 
     void Window::open(SystemWindow *systemWindow) {
+        _sentTextInputArea.reset();
         // Skia's GPU objects belong to the previous system window's GL context
         releaseSkia();
         {
@@ -300,7 +302,8 @@ namespace psychic_ui {
         if (_windowVisible != value) {
             _windowVisible = value;
             if (_windowVisible && _touchPhase != TouchPhase::None) {
-                touchAbort(); // The finger may have lifted unseen while the window was hidden
+                _fingers.clear(); // They may have lifted unseen while the window was hidden
+                touchAbort();
             }
             if (_systemWindow) {
                 _systemWindow->setVisible(_windowVisible);
@@ -496,14 +499,26 @@ namespace psychic_ui {
         if (settle()) {
             place();
         }
-        // Out of layouts: the popups' last places are laid out all the same, what else is left waits for the next frame
-        layout();
+        // The last layout can still move an anchor. With the budget spent, place() updates the popups' styles
+        // without another layout. A changed position leaves Yoga dirty for the next frame.
+        if (layout()) {
+            place();
+        }
 
         // What moved slides from where it was painted (layout transitions), before the paint
         if (layouts > 0) {
             slideLayout();
             // What started or stopped sliding has its `sliding` class styled for this paint (paint only)
             styles();
+        }
+
+        // Even a layout above the field can move its view. Report the settled position without scrolling it back.
+        if (layouts > 0 || _textInputAreaDirty) {
+            _textInputAreaDirty = false;
+            Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
+            if (auto *field = dynamic_cast<TextFieldBase *>(holder)) {
+                field->updateTextInputArea();
+            }
         }
     }
 
@@ -730,18 +745,23 @@ namespace psychic_ui {
         _animationClockFresh = true;
 
         // A callback may start animations: they land in the emptied list, and keep going after these
-        const std::vector<std::weak_ptr<Animation>> scheduled = std::move(_scheduledAnimations);
-        _scheduledAnimations.clear();
+        const auto reductions = _motionReductions;
+        auto       scheduled  = std::exchange(_scheduledAnimations, {});
         std::vector<std::weak_ptr<Animation>> kept{};
-        for (const auto &weak: scheduled) {
-            const auto animation = weak.lock();
-            if (!animation || animation->_scheduledIn != this) {
-                continue; // Its owner let it go, or it moved to another window
+        for (auto &weak: scheduled) {
+            if (const auto animation = weak.lock(); animation && animation->_scheduledIn == this) {
+                if (animation->advance(now)) {
+                    kept.push_back(weak);
+                } else {
+                    animation->_scheduledIn = nullptr;
+                    weak.reset(); // A later callback may schedule this animation again
+                }
             }
-            if (animation->advance(now)) {
-                kept.push_back(weak);
-            } else {
-                animation->_scheduledIn = nullptr;
+            // A callback reduced motion while this batch was out of reach. Let advance return first so the
+            // caller isn't re-entered or finished twice. Leave anything started after motion resumed alone.
+            if (_motionReductions != reductions) {
+                finishAnimations(scheduled);
+                return;
             }
         }
         kept.insert(kept.end(), _scheduledAnimations.begin(), _scheduledAnimations.end());
@@ -777,9 +797,11 @@ namespace psychic_ui {
         if (!reduced) {
             return;
         }
-        // What moves gets there now
-        const std::vector<std::weak_ptr<Animation>> scheduled = std::move(_scheduledAnimations);
-        _scheduledAnimations.clear();
+        ++_motionReductions;
+        finishAnimations(std::exchange(_scheduledAnimations, {}));
+    }
+
+    void Window::finishAnimations(const std::vector<std::weak_ptr<Animation>> &scheduled) {
         bool ended = false;
         for (const auto &weak: scheduled) {
             if (const auto animation = weak.lock(); animation && animation->_scheduledIn == this) {
@@ -884,8 +906,7 @@ namespace psychic_ui {
             // It just started
             hideTooltip(false);
             if (_touchPhase != TouchPhase::None) {
-                touchAbort(); // A finger already down beside the mouse or the pen does nothing more until it lifts
-                _touchPhase = TouchPhase::Ignored;
+                touchAbort(); // Fingers already down beside the mouse or the pen do nothing more until they lift
             }
         }
         return taken;
@@ -986,12 +1007,12 @@ namespace psychic_ui {
     }
 
     void Window::styleManagerChanged() {
+        _densityInherited = _styleManager && _styleManager->density() != inputDensity();
+
         // Its generations are its own
         _appliedRules       = std::nullopt;
-        _restoredGeneration = _styleManager ? _styleManager->clearedGeneration() : 0;
-        _onRulesInvalidated = _styleManager
-                                  ? ScopedSlot{_styleManager->invalidated.subscribe([this] { requestFrame(); })}
-                                  : ScopedSlot{};
+        _restoredGeneration = _styleManager->clearedGeneration();
+        _onRulesInvalidated = _styleManager->invalidated.subscribe([this] { requestFrame(); });
     }
 
     void Window::restoreRuntimeStyles() {
@@ -1000,6 +1021,9 @@ namespace psychic_ui {
     }
 
     void Window::updateSkinSet(std::unique_ptr<SkinSet> skinSet) {
+        if (!skinSet) {
+            throw std::invalid_argument("Window: setting no skin set");
+        }
         // Which theme a skin set switch picks. A theme picked with `theme(t)` stays picked: itself if it is one of
         // the new set's themes, else the new set's theme of the same scheme (its light theme for a light one, its
         // dark theme for a dark one). A window following the system keeps following it: with the pair given to
@@ -1064,6 +1088,10 @@ namespace psychic_ui {
     // region Input Mode
 
     void Window::handleInputModeChange(const InputMode mode) {
+        // The first input since the window got a style manager at another density: it decides, even in the same mode
+        if (std::exchange(_densityInherited, false) && styleManager()->density() != inputDensity()) {
+            _densityStale = true;
+        }
         if (mode == _inputMode) {
             return;
         }
@@ -1090,9 +1118,13 @@ namespace psychic_ui {
             return;
         }
         _densityStale = false;
-        if (styleManager()->density(_inputMode == InputMode::Touch ? Density::Touch : Density::Pointer)) {
+        if (styleManager()->density(inputDensity())) {
             restoreRuntimeStyles();
         }
+    }
+
+    Density Window::inputDensity() const {
+        return _inputMode == InputMode::Touch ? Density::Touch : Density::Pointer;
     }
 
     // endregion
@@ -1116,10 +1148,11 @@ namespace psychic_ui {
 
     void Window::handleTouchPress(const float x, const float y, const GestureTime time, const std::uint64_t finger) {
         handleInputModeChange(InputMode::Touch);
-        // As another button's, a finger's press cancels the mouse's or a pen's drag and does nothing else
-        const bool cancels = dragAndDrop().active() && !dragAndDrop().heldBy(InputMode::Touch);
-        if (cancels) {
-            cancelDrag();
+        // As any other device's press, a finger landing cancels the mouse's or a pen's drag and does nothing else, or
+        // disarms one only armed and stays an ordinary touch
+        const bool cancels = _drags.interrupt(touchEvent(x, y, MouseButton::LEFT, true));
+        if (std::ranges::find(_fingers, finger) == _fingers.end()) {
+            _fingers.push_back(finger);
         }
         switch (_touchPhase) {
             case TouchPhase::None:
@@ -1137,7 +1170,7 @@ namespace psychic_ui {
                 return;
 
             default:
-                return; // A third finger, or one beside a finger that does nothing
+                return; // A third finger, or one beside fingers that do nothing
         }
         _touchFinger = finger;
         _touchStartX = _touchX = x;
@@ -1255,15 +1288,13 @@ namespace psychic_ui {
         handleZoom(zoom);
     }
 
-    void Window::pinchEnd(const std::uint64_t finger) {
+    void Window::pinchEnd() {
         pinchZoom();
-        if (finger == _touchFinger) {
-            // The second finger is the one left
-            _touchFinger = _pinchFinger;
-            _touchX      = _pinchX;
-            _touchY      = _pinchY;
-        }
-        _touchPhase = TouchPhase::Ignored;
+        _touchPhase = phaseAfterGesture();
+    }
+
+    Window::TouchPhase Window::phaseAfterGesture() const {
+        return _fingers.empty() ? TouchPhase::None : TouchPhase::Ignored;
     }
 
     void Window::touchEnd() {
@@ -1271,7 +1302,7 @@ namespace psychic_ui {
         if (!dragAndDrop().active()) {
             handleMouseExit(touchEvent(_touchX, _touchY));
         }
-        _touchPhase = TouchPhase::None;
+        _touchPhase = phaseAfterGesture();
         if (_touchTooltip) {
             hideTooltip(false);
             _tooltipTarget.reset();
@@ -1351,7 +1382,7 @@ namespace psychic_ui {
 
             case TouchPhase::Dragging:
                 if (!_drags.move(x, y, InputMode::Touch)) {
-                    _touchPhase = TouchPhase::Ignored; // Cancelled meanwhile: nothing more until it lifts
+                    _touchPhase = phaseAfterGesture(); // Cancelled meanwhile
                 }
                 break;
 
@@ -1372,10 +1403,17 @@ namespace psychic_ui {
     }
 
     void Window::handleTouchRelease(const float x, const float y, const GestureTime time, const std::uint64_t finger) {
+        std::erase(_fingers, finger);
         if (_touchPhase == TouchPhase::Pinching) {
             if (finger == _touchFinger || finger == _pinchFinger) {
                 handleTouchMove(x, y, time, finger); // Where it lifted
-                pinchEnd(finger);
+                pinchEnd();
+            }
+            return;
+        }
+        if (_touchPhase == TouchPhase::Ignored) {
+            if (_fingers.empty()) {
+                touchEnd(); // The last one
             }
             return;
         }
@@ -1417,9 +1455,16 @@ namespace psychic_ui {
     }
 
     void Window::handleTouchCancel(const GestureTime /*time*/, const std::uint64_t finger) {
+        std::erase(_fingers, finger);
         if (_touchPhase == TouchPhase::Pinching) {
             if (finger == _touchFinger || finger == _pinchFinger) {
-                pinchEnd(finger);
+                pinchEnd();
+            }
+            return;
+        }
+        if (_touchPhase == TouchPhase::Ignored) {
+            if (_fingers.empty()) {
+                touchEnd(); // The last one
             }
             return;
         }
@@ -1500,13 +1545,20 @@ namespace psychic_ui {
         // trigger disabled meanwhile): when the deepest div that would is one, the path stops at its parent
         const auto reversed = std::views::reverse(path);
         const auto taker    = std::ranges::find_if(reversed, [](const Div *div) { return div->focusEnabled(); });
-        if (taker != reversed.end()
-            && (!(*taker)->enabled() || !(*taker)->visible() || (*taker)->computedStyle().display() == Display::None)) {
+        if (taker != reversed.end() && !detail::allowsFocus(**taker)) {
             path.erase(std::prev(taker.base()), path.end());
         }
         // Nor does anything in a disabled or hidden container: the path stops at the container's parent (asked before
         // the focus moves, which makes styles due)
         path.erase(std::ranges::find_if(path, [](const Div *div) { return shut(*div); }), path.end());
+
+        // Tab goes on from the first div the path leaves out, if any
+        Div *last = path.empty() ? nullptr : path.back();
+        Div *lost = component == last ? nullptr : component;
+        while (lost && lost->parent() != last) {
+            lost = lost->parent();
+        }
+        _focusLost = lost ? lost->weak_from_this() : std::weak_ptr<Div>{};
 
         if (visible != _focusVisible) {
             _focusVisible = visible;
@@ -1529,6 +1581,16 @@ namespace psychic_ui {
         for (Div *div: _focusPath) {
             div->setFocused(true);
             div->focused.emit();
+        }
+    }
+
+    void Window::focusVisible(const bool visible) {
+        if (visible == _focusVisible) {
+            return;
+        }
+        _focusVisible = visible;
+        for (Div *div: _focusPath) {
+            div->invalidateStyle(); // `:focus-visible` changed
         }
     }
 
@@ -1555,7 +1617,9 @@ namespace psychic_ui {
          * divs that clip their children
          */
         void findSlopTarget(Div *div, int originX, int originY, int clipLeft, int clipTop, int clipRight, int clipBottom, SlopSearch &search) {
-            if (!div->visible()) {
+            if (!div->enabled() || !div->visible()
+                || div->computedStyle().display() == Display::None
+                || (div->style().has(Property::display) && div->style().display() == Display::None)) {
                 return;
             }
             const int left   = originX + div->x();
@@ -1564,7 +1628,7 @@ namespace psychic_ui {
             const int bottom = top + div->getHeight();
 
             const float slop = div->computedStyle().hitSlop();
-            if (slop > 0 && div->mouseEnabled() && div->enabled()) {
+            if (slop > 0 && div->mouseEnabled()) {
                 const int visibleLeft   = std::max(left, clipLeft);
                 const int visibleTop    = std::max(top, clipTop);
                 const int visibleRight  = std::min(right, clipRight);
@@ -1591,7 +1655,7 @@ namespace psychic_ui {
                 }
             }
 
-            if (div->mouseChildren() && div->enabled()) {
+            if (div->mouseChildren()) {
                 if (div->computedStyle().overflow() != Overflow::Visible) {
                     clipLeft   = std::max(clipLeft, left);
                     clipTop    = std::max(clipTop, top);
@@ -1785,9 +1849,9 @@ namespace psychic_ui {
         if (_focusPath.empty()) {
             return false;
         }
-        // At the focused div's center, for the deepest div of the focus path that asks for it
+        // At the focused div's center, for the deepest subscriber the key can reach
         const MouseEvent center = _focusPath.back()->mouseEventAtCenter();
-        for (Div *div: std::views::reverse(_focusPath)) {
+        for (Div *div: keyPath()) {
             if (!div->mouseEnabled() || !div->contextMenuRequested.hasSubscriptions()) {
                 continue;
             }
@@ -1825,25 +1889,29 @@ namespace psychic_ui {
     // region Keyboard Events
 
     void Window::startTextInput() {
+        _sentTextInputArea.reset();
         if (_systemWindow) {
             _systemWindow->startTextInput();
         }
     }
 
     void Window::stopTextInput() {
+        _sentTextInputArea.reset();
         if (_systemWindow) {
             _systemWindow->stopTextInput();
         }
     }
 
     void Window::setTextInputArea(const int x, const int y, const int width, const int height, const int cursor) {
-        if (_systemWindow) {
+        const std::array area{x, y, width, height, cursor};
+        if (_systemWindow && area != _sentTextInputArea) {
+            _sentTextInputArea = area;
             _systemWindow->setTextInputArea(x, y, width, height, cursor);
         }
     }
 
     void Window::focusables(Div *div, std::vector<Div *> &list) {
-        if (!div->enabled() || !div->visible() || div->computedStyle().display() == Display::None) {
+        if (!detail::allowsFocus(*div)) {
             return;
         }
         div->updateTabStops();
@@ -1855,7 +1923,36 @@ namespace psychic_ui {
         }
     }
 
+    namespace {
+        /**
+         * Whether `div` comes before `other` in document order (a div comes before what is inside it)
+         */
+        bool precedes(const Div *div, const Div *other) {
+            const auto pathTo = [](const Div *end) {
+                std::vector<const Div *> path{};
+                for (; end; end = end->parent()) {
+                    path.push_back(end);
+                }
+                std::ranges::reverse(path);
+                return path;
+            };
+            const auto path      = pathTo(div);
+            const auto otherPath = pathTo(other);
+            const auto [at, otherAt] = std::ranges::mismatch(path, otherPath);
+            if (at == path.end() || otherAt == otherPath.end()) {
+                return path.size() < otherPath.size(); // One is inside the other
+            }
+            const Div *parent = (*at)->parent();
+            return parent && parent->childIndex(*at) < parent->childIndex(*otherAt);
+        }
+    }
+
     bool Window::focusNext(const bool backwards) {
+        // From where the focus is, whether Tab stops there or not, or from what lost it to its parent. Looked for
+        // before the stops, which a row group may change as they are listed.
+        const Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
+        const auto lost   = _focusLost.lock();
+        const Div *origin = lost && lost->parent() == focusedDiv() ? lost.get() : focusedDiv();
         std::vector<Div *> list{};
         // Within the topmost popup that traps the focus (a menu, a dialog), otherwise the app
         if (Popup *scope = _overlay->focusScope()) {
@@ -1866,14 +1963,18 @@ namespace psychic_ui {
         if (list.empty()) {
             return false;
         }
-        const Div *current = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
-        auto       found = std::ranges::find(list, current);
-        const auto count = static_cast<std::ptrdiff_t>(list.size());
-        std::ptrdiff_t index = backwards ? count - 1 : 0;
-        if (found != list.end()) {
-            index = (std::distance(list.begin(), found) + (backwards ? count - 1 : 1)) % count;
+        // The stops before the origin, then the origin if it is one, then those after
+        const auto count  = list.size();
+        const auto before = std::ranges::partition_point(list, [origin](const Div *stop) { return precedes(stop, origin); });
+        auto       index  = static_cast<std::size_t>(std::distance(list.begin(), before));
+        if (!backwards) {
+            index += index < count && list[index] == origin ? 1 : 0;
+        } else {
+            // The focus may be deeper than what holds it (on a button's skin): that one isn't the previous stop
+            index -= index > 0 && list[index - 1] == holder ? 1 : 0;
+            index += count - 1;
         }
-        requestFocus(list[static_cast<std::size_t>(index)], true);
+        requestFocus(list[index % count], true);
         return true;
     }
 
@@ -1973,6 +2074,10 @@ namespace psychic_ui {
     }
 
     void Window::windowResized(const int width, const int height) {
+        // The adapter may have a new display scale even if all the logical coordinates stay the same.
+        _sentTextInputArea.reset();
+        _textInputAreaDirty = true;
+
         // The system window already holds the new size, the next frame lays out the root at it
         _windowWidth  = width;
         _windowHeight = height;

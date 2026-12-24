@@ -8,8 +8,10 @@
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <unicode/unistr.h>
 #include "include/core/SkRect.h"
+#include <psychic-ui/animation/Timing.hpp>
 #include <psychic-ui/components/Button.hpp>
 #include <psychic-ui/components/DataContainer.hpp>
 #include <psychic-ui/components/Dialog.hpp>
@@ -32,6 +34,7 @@
 #include <psychic-ui/Popup.hpp>
 #include <psychic-ui/Window.hpp>
 #include <psychic-ui/psychic-ui.hpp>
+#include <psychic-ui/style/Properties.hpp>
 #include <psychic-ui/style/Values.hpp>
 #include "../backends/fake_system_window.hpp"
 
@@ -266,6 +269,21 @@ namespace {
             CHECK(Popups::origin(popup).first == Popups::origin(anchor).first);
             CHECK(Popups::origin(popup).second == Popups::origin(anchor).second + anchor.getHeight() + 6);
         }
+
+        void checkAnchor(const Popup &popup, const Div &anchor) const {
+            CHECK(popup.anchorRect().left() == Popups::origin(anchor).first - Popups::origin(window->overlay()).first);
+        }
+
+        void checkLastLayout(const Popup &popup, const Div &anchor) {
+            CHECK(window->layouts == Window::maxLayoutPasses + 1);
+            checkAnchor(popup, anchor);
+            // Only run another frame if the window would get one.
+            if (window->needsFrame()) {
+                frame();
+            }
+            checkUnder(popup, anchor);
+            CHECK_FALSE(window->needsFrame());
+        }
     };
 }
 
@@ -309,15 +327,90 @@ TEST_CASE("A menu follows its anchor in nested splitters, in one frame", "[popup
     CHECK_FALSE(fixture.window->needsFrame());
 }
 
+TEST_CASE("A menu follows nested splitters at the layout limit", "[popup][menu][splitter]") {
+    SplitPopups fixture{};
+    fixture.splitter.position(100).minimum(SplitterPane::Second, 240);
+    const auto nest = [](Splitter &outer, float minimum) -> Splitter & {
+        return outer.second().add<Splitter>().grow(1).position(100).minimum(SplitterPane::Second, minimum);
+    };
+    Splitter &third = nest(nest(fixture.splitter, 180), 120);
+
+    SECTION("Three splitters leave the last layout for the menu alone") {
+        Button &button = third.second().add<Button>("Menu");
+        const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, button);
+        fixture.settle();
+        REQUIRE(fixture.along(button) == 300);
+
+        fixture.splitter.width(300);
+        fixture.frame();
+        REQUIRE(fixture.along(button) == 180);
+        CHECK(fixture.window->layouts == Window::maxLayoutPasses + 1);
+        fixture.checkUnder(menu, button);
+        CHECK_FALSE(fixture.window->needsFrame());
+    }
+
+    SECTION("With four splitters the last layout still moves the anchor") {
+        Splitter &fourth = nest(third, 60);
+        Button &button = fourth.second().add<Button>("Menu");
+        const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, button);
+        fixture.settle();
+        REQUIRE(fixture.along(button) == 400);
+
+        // Each second pane gets its minimum, one layout after the one around it.
+        fixture.splitter.width(300);
+        fixture.frame();
+        REQUIRE(fixture.along(button) == 240);
+        fixture.checkLastLayout(menu, button);
+    }
+}
+
+TEST_CASE("A menu follows a splitter that regains room when its sibling exits", "[popup][menu][splitter]") {
+    SplitPopups fixture{};
+    Div &row = fixture.window->appContainer().direction(Direction::Row);
+    fixture.splitter.shrink(1);
+    Div &sibling = row.add<Div>().width(100).shrink(0);
+    Button &button = fixture.splitter.second().add<Button>("Menu");
+    const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, button);
+    fixture.settle();
+    REQUIRE(fixture.along(button) == 400);
+
+    fixture.window->reducedMotion(false);
+    fixture.window->updateAnimations(0ms);
+    sibling.transition(Property::opacity, Timing{100ms}).opacity(0);
+    sibling.exit("leaving", [&]() { row.remove(sibling); });
+    REQUIRE(sibling.exiting());
+
+    // Fit the splitter and place the menu in the narrower space before settleExits gives the space back.
+    sibling.width(430);
+    fixture.window->updateAnimations(100ms);
+    fixture.frame();
+    REQUIRE(row.childCount() == 1);
+    REQUIRE(fixture.along(button) == 400);
+    fixture.checkLastLayout(menu, button);
+}
+
 TEST_CASE("Layouts that never settle are bounded in a frame, and go on in the next", "[popup][layout]") {
     SplitPopups fixture{};
-    Button &button = fixture.splitter.second().add<Button>("Menu");
-    fixture.window->appContainer().add<Restless>();
+    Div &row = fixture.splitter.second().direction(Direction::Row);
+    Restless &restless = row.add<Restless>();
+    Button &button = row.add<Button>("Menu");
     const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, button);
     fixture.frame();
+    const int before = fixture.along(button);
     CHECK(fixture.window->layouts <= Window::maxLayoutPasses + 1);
-    fixture.checkUnder(menu, button);
+    fixture.checkAnchor(menu, button);
+    REQUIRE(fixture.window->needsFrame());
+
+    fixture.frame();
+    CHECK(fixture.along(button) != before);
+    CHECK(fixture.window->layouts <= Window::maxLayoutPasses + 1);
+    fixture.checkAnchor(menu, button);
     CHECK(fixture.window->needsFrame());
+
+    row.remove(restless);
+    fixture.frame();
+    fixture.checkUnder(menu, button);
+    CHECK_FALSE(fixture.window->needsFrame());
 }
 
 TEST_CASE("A popup whose anchor leaves the window closes", "[popup]") {
@@ -662,9 +755,27 @@ TEST_CASE("A disabled submenu doesn't open", "[popup][menu][keyboard]") {
         fixture.key(Key::END);
         REQUIRE(menu.highlighted() == 1);
         menu.rows()[1]->enabled(false);
-        fixture.key(Key::RIGHT);
+        for (const Key key: {Key::RIGHT, Key::ENTER, Key::SPACE}) {
+            CAPTURE(key);
+            fixture.key(key);
+            REQUIRE(fixture.top<Menu>() == &menu);
+            CHECK(fixture.window->focusedDiv() == &menu);
+            CHECK(chosen == 0);
+        }
         CHECK(menu.submenu() == nullptr);
         CHECK(fixture.popupCount() == 1);
+    }
+
+    SECTION("disabled while open by hover") {
+        const Menu &menu = fixture.window->openMenu({more}, fixture.first);
+        fixture.layout();
+        fixture.hover(*menu.rows()[0]);
+        const Menu *sub = menu.submenu();
+        REQUIRE(sub != nullptr);
+        menu.rows()[0]->enabled(false);
+        fixture.key(Key::RIGHT);
+        CHECK(menu.submenu() == sub);
+        CHECK(fixture.window->focusedDiv() == &menu);
     }
 }
 
@@ -781,6 +892,74 @@ TEST_CASE("Menu bars switch menus with Left and Right", "[popup][menu][keyboard]
     CHECK(fixture.popupCount() == 1);
 }
 
+TEST_CASE("Menu bar navigation past a submenu disabled after highlighting", "[popup][menu][keyboard]") {
+    Popups fixture{};
+    const auto more = Menu::item("More", {Menu::item("Empty", MenuItems{})});
+    auto &bar = fixture.window->appContainer().add<MenuBar>(
+        MenuItems{
+            Menu::item("File", {Menu::item("New", []() {})}),
+            Menu::item("Edit", {Menu::item("Copy", []() {}), more}),
+            Menu::item("View", {Menu::item("Zoom", []() {})}),
+        }
+    );
+    fixture.layout();
+    fixture.click(*bar.children()[1]);
+    const Menu *edit = fixture.top<Menu>();
+    REQUIRE(edit != nullptr);
+    fixture.key(Key::END);
+    REQUIRE(edit->highlighted() == 1);
+
+    const auto checkNeighbor = [&](const std::string &label) {
+        const Menu *menu = fixture.top<Menu>();
+        REQUIRE(menu != nullptr);
+        REQUIRE_FALSE(menu->rows().empty());
+        CHECK(menu->rows()[0]->menuItem()->label == label);
+        CHECK(fixture.window->focusedDiv() == menu);
+        CHECK(fixture.popupCount() == 1);
+    };
+
+    SECTION("Right opens the next menu") {
+        edit->rows()[1]->enabled(false);
+        fixture.key(Key::RIGHT);
+        checkNeighbor("Zoom");
+    }
+    SECTION("Right also closes the submenu opened by hovering") {
+        fixture.hover(*edit->rows()[1]);
+        REQUIRE(edit->submenu() != nullptr);
+        REQUIRE(fixture.window->focusedDiv() == edit);
+        edit->rows()[1]->enabled(false);
+        fixture.key(Key::RIGHT);
+        checkNeighbor("Zoom");
+    }
+    SECTION("Left opens the previous menu") {
+        edit->rows()[1]->enabled(false);
+        fixture.key(Key::LEFT);
+        checkNeighbor("New");
+    }
+    SECTION("Right enters an enabled submenu") {
+        fixture.key(Key::RIGHT);
+        const Menu *sub = fixture.top<Menu>();
+        REQUIRE(sub != nullptr);
+        REQUIRE(sub->owner() == edit);
+        REQUIRE(fixture.window->focusedDiv() == sub);
+        REQUIRE(sub->highlighted() == 0);
+
+        SECTION("Right past its disabled row opens the next menu") {
+            sub->rows()[0]->enabled(false);
+            fixture.key(Key::RIGHT);
+            checkNeighbor("Zoom");
+        }
+        SECTION("Right enters even an empty submenu") {
+            fixture.key(Key::RIGHT);
+            const Menu *empty = fixture.top<Menu>();
+            REQUIRE(empty != nullptr);
+            REQUIRE(empty->owner() == sub);
+            CHECK(fixture.window->focusedDiv() == empty);
+            CHECK(empty->highlighted() == -1);
+        }
+    }
+}
+
 TEST_CASE("A context menu opens at a point, inside the window", "[popup][menu]") {
     Popups fixture{};
     const Menu &menu = fixture.window->openContextMenu({Menu::item("One", []() {}), Menu::item("Two", []() {})}, 790, 590);
@@ -820,6 +999,108 @@ namespace {
     }
 
     using Labels = std::vector<std::string>;
+
+    void checkBarMenu(const Popups &fixture, const MenuBar &bar, const std::size_t index) {
+        const auto &trigger = triggerAt(bar, index);
+        const auto *menu    = fixture.top<Menu>();
+        CAPTURE(trigger.label());
+        REQUIRE(menu);
+        REQUIRE(menu->rows().size() == 1);
+        CHECK(menu->rows()[0]->menuItem()->label == "In " + trigger.label());
+        CHECK(menu->anchorDiv() == &trigger);
+        CHECK(menu->side() == Side::Bottom);
+        CHECK(fixture.popupCount() == 1);
+        for (std::size_t i = 0; i < bar.children().size(); ++i) {
+            CHECK(triggerAt(bar, i).selected() == (i == index));
+        }
+    }
+}
+
+TEST_CASE("Menu bar arrows follow the triggers even when some items make no button", "[popup][menu][keyboard][data]") {
+    Popups fixture{};
+    auto   items = barItems({"File", "Edit", "View"});
+    SECTION("a separator between menus") { items.insert(items.begin() + 1, Menu::separator()); }
+    SECTION("a leading separator") { items.insert(items.begin(), Menu::separator()); }
+    SECTION("a trailing separator") { items.push_back(Menu::separator()); }
+    SECTION("consecutive separators") { items.insert(items.begin() + 1, {Menu::separator(), Menu::separator()}); }
+    SECTION("a group label, a check and a radio item") {
+        items.insert(items.begin() + 1, {
+            Menu::group("Options"), Menu::check("Show", true), Menu::radio(std::make_shared<MenuRadioGroup>(), "One", "1")
+        });
+    }
+
+    auto &bar = fixture.window->appContainer().add<MenuBar>(items);
+    fixture.layout();
+    REQUIRE(labels(bar) == Labels{"File", "Edit", "View"});
+    fixture.click(triggerAt(bar, 0));
+    checkBarMenu(fixture, bar, 0);
+    for (const auto index: {1u, 2u, 0u}) { // Right wraps from View to File
+        fixture.key(Key::RIGHT);
+        checkBarMenu(fixture, bar, index);
+    }
+    for (const auto index: {2u, 1u, 0u}) { // Left wraps from File to View
+        fixture.key(Key::LEFT);
+        checkBarMenu(fixture, bar, index);
+    }
+}
+
+TEST_CASE("Menu bar arrows skip buttons that don't open menus", "[popup][menu][keyboard][data]") {
+    Popups fixture{};
+    int    calls = 0;
+    auto   items = barItems({"File", "Edit"});
+    auto   &bar  = fixture.window->appContainer().add<MenuBar>(items);
+    fixture.layout();
+
+    SECTION("a command between menus") {
+        items.insert(items.begin() + 1, Menu::item("Reload", [&]() { ++calls; }));
+        bar.data(items);
+    }
+    SECTION("a button the app inserted through Div") {
+        static_cast<Div &>(bar).add(1, std::make_shared<Button>("Extra", [&]() { ++calls; }));
+    }
+    fixture.layout();
+    fixture.click(triggerAt(bar, 0));
+    fixture.key(Key::RIGHT);
+    checkBarMenu(fixture, bar, 2);
+    fixture.key(Key::LEFT);
+    checkBarMenu(fixture, bar, 0);
+    CHECK(calls == 0);
+}
+
+TEST_CASE("Menu bar arrows leave a lone menu open", "[popup][menu][keyboard][data]") {
+    Popups fixture{};
+    auto   items = barItems({"File"});
+    items.push_back(Menu::separator());
+    items.push_back(Menu::item("Reload", []() {}));
+    auto &bar = fixture.window->appContainer().add<MenuBar>(items);
+    fixture.layout();
+    fixture.click(triggerAt(bar, 0));
+    REQUIRE(fixture.top<Menu>());
+    const auto menu = fixture.top<Menu>()->shared_from_this();
+    for (const auto key: {Key::LEFT, Key::RIGHT}) {
+        fixture.key(key);
+        CHECK(fixture.top<Menu>() == menu.get());
+        checkBarMenu(fixture, bar, 0);
+    }
+}
+
+TEST_CASE("Menu bar arrows use the displayed triggers until replacement data is laid out", "[popup][menu][keyboard][data]") {
+    Popups fixture{};
+    auto   &bar = fixture.window->appContainer().add<MenuBar>(barItems({"File", "Edit"}));
+    fixture.layout();
+    fixture.click(triggerAt(bar, 0));
+
+    auto items = barItems({"View", "Help"});
+    items.insert(items.begin() + 1, Menu::separator());
+    bar.data(items);
+    fixture.window->handleKeyPress(Key::RIGHT, Mod{}); // Before the style pass rebuilds the bar
+    checkBarMenu(fixture, bar, 1);
+    fixture.layout();
+    CHECK(fixture.popupCount() == 0);
+    REQUIRE(labels(bar) == Labels{"View", "Help"});
+    fixture.click(triggerAt(bar, 0));
+    fixture.key(Key::RIGHT);
+    checkBarMenu(fixture, bar, 1);
 }
 
 TEST_CASE("A menu bar has its triggers for the frame that shows its data", "[menu][data][frames]") {
@@ -923,6 +1204,108 @@ TEST_CASE("A data container builds its children once for the data set since the 
     CHECK(built == 3);
 }
 
+TEST_CASE("Removing a menu bar closes its menu before the next layout", "[popup][menu]") {
+    Popups fixture{};
+    auto   &app   = fixture.window->appContainer();
+    auto   parent = std::make_shared<Div>();
+    auto   bar    = std::make_shared<MenuBar>(barItems({"File", "Edit"}));
+    app.add(parent);
+    parent->add(bar);
+    fixture.layout();
+    int closed = 0;
+    fixture.window->onMenuClose([&]() { ++closed; });
+    fixture.click(triggerAt(*bar, 0));
+    REQUIRE(triggerAt(*bar, 0).selected());
+    REQUIRE(fixture.top<Menu>());
+    const auto menu = std::static_pointer_cast<Menu>(fixture.top<Menu>()->shared_from_this());
+
+    const auto checkClosed = [&]() {
+        CHECK_FALSE(menu->isOpen());
+        CHECK_FALSE(menu->navigatedOut);
+        CHECK(closed == 1);
+        CHECK_FALSE(triggerAt(*bar, 0).selected());
+        CHECK_FALSE(triggerAt(*bar, 1).selected());
+    };
+    const auto checkReattached = [&](Popups &destination) {
+        destination.layout();
+        destination.hover(triggerAt(*bar, 1));
+        CHECK_FALSE(destination.top<Menu>());
+        destination.click(triggerAt(*bar, 0));
+        REQUIRE(destination.top<Menu>());
+        CHECK(destination.top<Menu>()->anchorDiv() == &triggerAt(*bar, 0));
+        CHECK(triggerAt(*bar, 0).selected());
+    };
+
+    SECTION("reattached after the overlay has checked the anchor") {
+        parent->remove(bar);
+        checkClosed();
+        fixture.layout();
+        parent->add(bar);
+        fixture.layout();
+        fixture.click(triggerAt(*bar, 0)); // The first click on the same trigger opens it
+        REQUIRE(fixture.top<Menu>());
+        CHECK(triggerAt(*bar, 0).selected());
+    }
+    SECTION("reattached in the same frame") {
+        parent->remove(bar);
+        checkClosed();
+        parent->add(bar);
+        checkReattached(fixture);
+    }
+    SECTION("its ancestor leaves") {
+        app.remove(parent);
+        checkClosed();
+        fixture.layout();
+        app.add(parent);
+        checkReattached(fixture);
+    }
+    SECTION("moved to another window") {
+        Popups other{};
+        other.window->appContainer().add(bar);
+        checkClosed();
+        checkReattached(other);
+        fixture.layout();
+        CHECK(triggerAt(*bar, 0).selected());
+    }
+    SECTION("destroyed while the old menu is still held") {
+        std::weak_ptr<MenuBar> weak = bar;
+        parent->remove(bar);
+        checkClosed();
+        bar.reset();
+        CHECK(weak.expired());
+        fixture.click(fixture.first);
+        CHECK(fixture.firstClicks == 1);
+    }
+    SECTION("a separate menu is open on the overlay") {
+        auto &other = fixture.window->overlay().open<Menu>(barItems({"Other"}));
+        parent->remove(bar);
+        checkClosed();
+        CHECK(fixture.top<Menu>() == &other);
+    }
+    fixture.layout();
+    CHECK(closed == 1);
+}
+
+TEST_CASE("Removing a menu bar from menuOpened leaves it closed", "[popup][menu]") {
+    Popups fixture{};
+    auto   &app = fixture.window->appContainer();
+    auto   bar  = std::make_shared<MenuBar>(barItems({"File", "Edit"}));
+    app.add(bar);
+    fixture.layout();
+    int closed = 0;
+    fixture.window->onMenuClose([&]() { ++closed; });
+    fixture.window->onMenuOpen([&]() { app.remove(bar); });
+    triggerAt(*bar, 0).click(); // No layout to notice a missing anchor
+    CHECK_FALSE(fixture.top<Menu>());
+    CHECK(closed == 1);
+    CHECK_FALSE(triggerAt(*bar, 0).selected());
+    app.add(bar);
+    fixture.layout();
+    fixture.hover(triggerAt(*bar, 1));
+    CHECK_FALSE(fixture.top<Menu>());
+    CHECK(closed == 1);
+}
+
 TEST_CASE("A menu bar given data by its open menu closes it and starts over", "[popup][menu][data]") {
     Popups  fixture{};
     MenuBar *bar  = nullptr;
@@ -1001,6 +1384,144 @@ TEST_CASE("Tabs are built before one is selected", "[data][tabs]") {
     tabs.select("Two");
     CHECK_FALSE(triggerAt(tabs, 0).selected());
     CHECK(triggerAt(tabs, 1).selected());
+}
+
+namespace {
+    std::shared_ptr<Tabs<>> makeTabs(const Labels &names, Tabs<>::TabChanged changed = nullptr) {
+        return std::make_shared<Tabs<>>(names, [](const std::string &name) { return name; }, std::move(changed));
+    }
+
+    /**
+     * The labels of the tabs that show as selected
+     */
+    Labels selectedTabs(const Tabs<> &tabs) {
+        Labels selected{};
+        for (std::size_t i = 0; i < tabs.children().size(); ++i) {
+            if (const auto &tab = triggerAt(tabs, i); tab.selected()) {
+                selected.push_back(tab.label());
+            }
+        }
+        return selected;
+    }
+}
+
+TEST_CASE("Tabs given the data they have keep their selection and show the next", "[data][tabs]") {
+    Popups       fixture{};
+    const Labels names{"One", "Two", "Three"};
+    const auto   tabs = makeTabs(names);
+
+    SECTION("once built") {
+        fixture.window->appContainer().add(tabs);
+        fixture.layout();
+        tabs->select("Two");
+        const auto *second = &triggerAt(*tabs, 1);
+
+        tabs->data(names);
+        CHECK(selectedTabs(*tabs) == Labels{"Two"});
+        tabs->select("Three");
+        CHECK(selectedTabs(*tabs) == Labels{"Three"});
+        fixture.layout();
+        CHECK(selectedTabs(*tabs) == Labels{"Three"});
+        CHECK(&triggerAt(*tabs, 1) == second); // Not built again
+
+        fixture.click(triggerAt(*tabs, 0));
+        CHECK(selectedTabs(*tabs) == Labels{"One"});
+    }
+
+    SECTION("before they are built") {
+        tabs->select("Two");
+        tabs->data(names);
+        fixture.window->appContainer().add(tabs);
+        fixture.layout();
+        CHECK(selectedTabs(*tabs) == Labels{"Two"});
+        tabs->select("Three");
+        CHECK(selectedTabs(*tabs) == Labels{"Three"});
+    }
+
+    SECTION("while other data waits to be built") {
+        fixture.window->appContainer().add(tabs);
+        fixture.layout();
+        tabs->data({"Four", "Five"}).select("Five");
+        tabs->data({"Four", "Five"});
+        fixture.layout();
+        REQUIRE(labels(*tabs) == Labels{"Four", "Five"});
+        CHECK(selectedTabs(*tabs) == Labels{"Five"});
+    }
+}
+
+TEST_CASE("Tabs given other data start over with nothing selected", "[data][tabs]") {
+    Popups       fixture{};
+    const Labels names{"One", "Two"};
+    const auto   tabs = makeTabs(names);
+    fixture.window->appContainer().add(tabs);
+    fixture.layout();
+    tabs->select("Two");
+
+    SECTION("other data") {
+        tabs->data({"Two", "Three", "Four"});
+        fixture.layout();
+        REQUIRE(labels(*tabs) == Labels{"Two", "Three", "Four"});
+        CHECK(selectedTabs(*tabs).empty());
+        tabs->select("Three");
+        CHECK(selectedTabs(*tabs) == Labels{"Three"});
+    }
+
+    SECTION("other data, then what they had, before the next frame") {
+        tabs->data({"Three"});
+        tabs->data(names);
+
+        SECTION("selected after the frame") {
+            fixture.layout();
+            CHECK(selectedTabs(*tabs).empty());
+            tabs->select("One");
+        }
+
+        SECTION("selected before the frame") {
+            tabs->select("One");
+            fixture.layout();
+        }
+
+        REQUIRE(labels(*tabs) == Labels{"One", "Two"});
+        CHECK(selectedTabs(*tabs) == Labels{"One"});
+        fixture.click(triggerAt(*tabs, 1));
+        CHECK(selectedTabs(*tabs) == Labels{"Two"});
+    }
+}
+
+TEST_CASE("Tabs can be given data by a tab's own callback", "[data][tabs]") {
+    Popups     fixture{};
+    Labels     next{};
+    int        calls   = 0;
+    Tabs<>     *target = nullptr;
+    const auto tabs    = makeTabs({"One", "Two", "Three"}, [&](const std::string & /*name*/) {
+        ++calls;
+        target->data(next);
+    });
+    target = tabs.get();
+    fixture.window->appContainer().add(tabs);
+    fixture.layout();
+
+    SECTION("the data they have") {
+        next = {"One", "Two", "Three"};
+        fixture.click(triggerAt(*tabs, 1));
+        CHECK(selectedTabs(*tabs) == Labels{"Two"});
+        fixture.click(triggerAt(*tabs, 2));
+        CHECK(selectedTabs(*tabs) == Labels{"Three"});
+        CHECK(calls == 2);
+        fixture.click(triggerAt(*tabs, 2)); // Selected already
+        CHECK(calls == 2);
+    }
+
+    SECTION("other data") {
+        next = {"Four", "Five"};
+        fixture.click(triggerAt(*tabs, 1));
+        fixture.layout();
+        REQUIRE(labels(*tabs) == Labels{"Four", "Five"});
+        CHECK(selectedTabs(*tabs).empty());
+        fixture.click(triggerAt(*tabs, 1)); // The data they have, now
+        CHECK(selectedTabs(*tabs) == Labels{"Five"});
+        CHECK(calls == 2);
+    }
 }
 
 // endregion
@@ -1139,6 +1660,79 @@ TEST_CASE("A right press elsewhere while a context menu is open opens it there",
     CHECK(fixture.firstClicks == 0);
 }
 
+TEST_CASE("The window can answer a context press when no modal popup remains", "[popup][menu][context]") {
+    const bool onRelease = GENERATE(false, true);
+    CAPTURE(onRelease);
+    Popups fixture{};
+    auto  &window = *fixture.window;
+    window.contextMenuOnRelease(onRelease).contextMenu({Menu::item("Window", [] {})});
+    const auto checkWindowMenu = [&](const Div &target) {
+        const auto [x, y] = Popups::center(target);
+        fixture.press(x, y, MouseButton::RIGHT);
+        CHECK((fixture.top<Menu>() == nullptr) == onRelease);
+        fixture.release(x, y, MouseButton::RIGHT);
+        REQUIRE(fixture.top<Menu>() != nullptr);
+        CHECK(fixture.top<Menu>()->rows().at(0)->menuItem()->label == "Window");
+    };
+    SECTION("no popup") {
+        checkWindowMenu(fixture.first);
+    }
+    SECTION("over a non-modal toast") {
+        auto &toast = window.toast({.title = "Saved"});
+        fixture.layout();
+        checkWindowMenu(toast);
+    }
+    SECTION("through a tooltip") {
+        auto &tip = window.overlay().open<Tooltip>("Tip").anchor(400, 300).dismissOnOutsidePress(false);
+        fixture.layout();
+        checkWindowMenu(tip);
+    }
+    SECTION("outside a menu that passes the right press on") {
+        window.openMenu({Menu::item("Old", [] {})}, 400, 300);
+        fixture.layout();
+        checkWindowMenu(fixture.first);
+    }
+}
+
+TEST_CASE("A menu keeps unanswered context presses from the window", "[popup][menu][context]") {
+    Popups fixture{};
+    fixture.window->contextMenu({Menu::item("Window", [] {})});
+    auto &bar = fixture.window->appContainer().add<MenuBar>(MenuItems{
+        Menu::item("File", {Menu::item("New", {Menu::item("Document", [] {})})})
+    });
+    fixture.layout();
+    auto &trigger = triggerAt(bar, 0);
+    fixture.click(trigger);
+    const auto *menu = fixture.top<Menu>();
+    REQUIRE(menu != nullptr);
+    const auto press = [&](const Div &target) {
+        const auto [x, y] = Popups::center(target);
+        fixture.press(x, y, MouseButton::RIGHT);
+    };
+    const auto staysOpen = [&](const Div &target) {
+        const auto original = fixture.top<Menu>()->shared_from_this();
+        press(target);
+        CHECK(fixture.top<Menu>() == original.get());
+    };
+    SECTION("on the menu") {
+        staysOpen(*menu->rows().at(0));
+    }
+    SECTION("on its non-modal submenu") {
+        fixture.hover(*menu->rows().at(0));
+        REQUIRE(menu->submenu() != nullptr);
+        staysOpen(*menu->submenu()->rows().at(0));
+    }
+    SECTION("on the pass-through trigger") {
+        staysOpen(trigger);
+    }
+    SECTION("the trigger can still answer") {
+        trigger.contextMenu({Menu::item("Trigger", [] {})});
+        press(trigger);
+        REQUIRE(fixture.top<Menu>() != nullptr);
+        CHECK(fixture.top<Menu>()->rows().at(0)->menuItem()->label == "Trigger");
+    }
+}
+
 TEST_CASE("On the right button's press by default, on its release as on Windows", "[popup][menu][context]") {
     #ifdef _WIN32
     CHECK(std::make_shared<Window>("default")->contextMenuOnRelease());
@@ -1265,6 +1859,93 @@ TEST_CASE("The Menu key and Shift+F10 open the focused div's context menu at its
 
     fixture.key(Key::F10, Mod{.shift = true});
     CHECK(fixture.menu() != nullptr);
+}
+
+TEST_CASE("Keyboard context menu requests stay in the popup that traps the focus", "[popup][menu][context][keyboard]") {
+    const Key key = GENERATE(Key::MENU, Key::F10);
+    const Mod mod{.shift = key == Key::F10};
+    INFO((key == Key::MENU ? "Menu" : "Shift+F10"));
+    Popups fixture{};
+    int    appKeys = 0;
+    fixture.window->contextMenu({Menu::item("Window", [] {})});
+    fixture.window->onKeyPress([&] { ++appKeys; });
+
+    SECTION("a dialog still gets the keys when nothing in it has a context menu") {
+        auto &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+        int   dialogKeys = 0;
+        dialog.onKeyPress([&] { ++dialogKeys; });
+        fixture.layout();
+        REQUIRE(dialog.hasFocus());
+
+        fixture.key(key, mod);
+        CHECK(fixture.top<Menu>() == nullptr);
+        CHECK(dialogKeys == 1);
+    }
+
+    SECTION("the overlay doesn't get the request either") {
+        fixture.window->overlay().contextMenu({Menu::item("Overlay", [] {})});
+        fixture.window->overlay().open<Dialog>("Dialog");
+        fixture.layout();
+        fixture.key(key, mod);
+        CHECK(fixture.top<Menu>() == nullptr);
+    }
+
+    SECTION("a menu") {
+        auto &menu = fixture.window->openMenu({Menu::item("More", {Menu::item("One", [] {})})}, fixture.first);
+        fixture.layout();
+        const bool hover = GENERATE(false, true);
+        CAPTURE(hover);
+        if (hover) {
+            fixture.hover(*menu.rows()[0]);
+            REQUIRE(menu.submenu() != nullptr);
+        }
+        REQUIRE(fixture.window->focusedDiv() == &menu);
+        const auto top = fixture.top<Menu>()->shared_from_this();
+
+        fixture.key(key, mod);
+        CHECK(fixture.top<Menu>() == top.get());
+    }
+    CHECK(appKeys == 0);
+}
+
+TEST_CASE("Keyboard context menus include the dialog itself and prefer its contents", "[popup][menu][context][keyboard]") {
+    Popups fixture{};
+    auto  &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+    auto  &button = dialog.action("Save");
+    dialog.contextMenu({Menu::item("Dialog", [] {})});
+    fixture.layout();
+    REQUIRE(fixture.window->focusedDiv() == &button);
+
+    fixture.key(Key::MENU);
+    REQUIRE(fixture.top<Menu>() != nullptr);
+    CHECK(fixture.top<Menu>()->rows().at(0)->menuItem()->label == "Dialog");
+    fixture.key(Key::ESCAPE);
+    REQUIRE(fixture.window->focusedDiv() == &button);
+
+    button.contextMenu({Menu::item("Button", [] {})});
+    fixture.key(Key::F10, {.shift = true});
+    REQUIRE(fixture.top<Menu>() != nullptr);
+    CHECK(fixture.top<Menu>()->rows().at(0)->menuItem()->label == "Button");
+}
+
+TEST_CASE("The window's keyboard context menu needs focus but can open from a non-trapping popup", "[popup][menu][context][keyboard]") {
+    Popups fixture{};
+    int    appKeys = 0;
+    fixture.window->contextMenu({Menu::item("Window", [] {})});
+    fixture.window->onKeyPress([&] { ++appKeys; });
+    REQUIRE(fixture.window->focusedDiv() == nullptr);
+    fixture.key(Key::MENU);
+    CHECK(fixture.top<Menu>() == nullptr);
+    CHECK(appKeys == 1);
+
+    auto &popup  = fixture.window->overlay().open<Popup>();
+    auto &button = popup.add<Button>("Open");
+    fixture.layout();
+    fixture.window->requestFocus(&button);
+    REQUIRE(fixture.window->focusedDiv() == &button);
+    fixture.key(Key::MENU);
+    CHECK(fixture.top<Menu>() != nullptr);
+    CHECK(appKeys == 1);
 }
 
 TEST_CASE("A touch long press opens the context menu instead of the tooltip", "[popup][menu][context][touch]") {
@@ -1524,6 +2205,24 @@ TEST_CASE("Tooltips show on the new controls", "[popup][tooltip][inputs]") {
 
 // region Dialogs
 
+TEST_CASE("UB-125: Tab continues inside a dialog after its focused control is hidden", "[popup][dialog][focus]") {
+    for (bool shift: {false, true}) {
+        CAPTURE(shift);
+        Popups fixture{};
+        auto &dialog = fixture.window->overlay().open<Dialog>("Rename");
+        auto &before = dialog.action("Before");
+        auto &middle = dialog.action("Middle");
+        auto &after  = dialog.action("After");
+        fixture.layout();
+        fixture.window->requestFocus(&middle, true);
+        REQUIRE(middle.hasFocus());
+        middle.visible(false);
+        fixture.layout();
+        fixture.key(Key::TAB, Mod{.shift = shift});
+        CHECK(fixture.window->focusedDiv() == (shift ? &before : &after));
+    }
+}
+
 TEST_CASE("A dialog traps the focus and gives it back", "[popup][dialog][focus]") {
     Popups fixture{};
     fixture.key(Key::TAB);
@@ -1663,6 +2362,79 @@ TEST_CASE("A menu over a dialog closes first", "[popup][dialog][menu]") {
     CHECK(fixture.top<Dialog>() == &dialog);
 }
 
+TEST_CASE("Successive backdrop presses close the menu and then the dialog", "[popup][dialog][menu][dismiss]") {
+    Popups fixture{};
+    auto &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+
+    SECTION("a menu with a submenu") {
+        auto &trigger = dialog.action("Menu", nullptr, "secondary", false);
+        fixture.layout();
+        auto &menu = fixture.window->openMenu({Menu::item("More", {Menu::item("One", []() {})})}, trigger);
+        fixture.layout();
+        fixture.hover(*menu.rows()[0]);
+        REQUIRE(fixture.popupCount() == 3);
+    }
+
+    SECTION("a select's list") {
+        auto &select = dialog.body().add<Select>(std::vector<std::string>{"One", "Two"});
+        fixture.layout();
+        fixture.click(select);
+        REQUIRE(select.isOpen());
+    }
+
+    int changes = 0;
+    dialog.onMouseButtonChange([&]() { ++changes; });
+    fixture.first.onMouseButtonChange([&]() { ++changes; });
+    const auto [x, y] = Popups::center(fixture.first); // On the backdrop, clear of the panel and menu
+    fixture.press(x, y);
+    CHECK(fixture.top<Menu>() == nullptr);
+    REQUIRE(fixture.top<Dialog>() != nullptr);
+    fixture.release(x, y);
+    CHECK(fixture.popupCount() == 1);
+    CHECK(changes == 0); // Neither press nor release reached the dialog
+
+    fixture.clickAt(x, y);
+    CHECK(fixture.popupCount() == 0);
+    CHECK(changes == 0); // Neither reached the button under the dialog
+    fixture.clickAt(x, y);
+    CHECK(changes == 2);
+    CHECK(fixture.firstClicks == 1);
+}
+
+TEST_CASE("A dialog that stays on a backdrop press protects the popup under it", "[popup][dialog][dismiss]") {
+    Popups fixture{};
+    fixture.window->overlay().open<Dialog>("Under");
+    auto &dialog = fixture.window->overlay().open<Dialog>("Over").dismissible(false);
+    int changes = 0;
+    dialog.onMouseButtonChange([&]() { ++changes; });
+    fixture.layout();
+
+    fixture.clickAt(5, 5);
+    CHECK(fixture.popupCount() == 2);
+    CHECK(changes == 2); // The dialog itself still gets the press and release
+}
+
+TEST_CASE("A right press on the backdrop can open the dialog's context menu", "[popup][dialog][menu][context]") {
+    Popups fixture{};
+    auto &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+    dialog.contextMenu({Menu::item("Backdrop", []() {})});
+    fixture.layout();
+    fixture.window->openMenu({Menu::item("One", []() {})}, dialog.panel());
+    fixture.layout();
+
+    SECTION("on press") { fixture.window->contextMenuOnRelease(false); }
+    SECTION("on release") { fixture.window->contextMenuOnRelease(true); }
+
+    fixture.press(5, 5, MouseButton::RIGHT);
+    REQUIRE(fixture.top<Dialog>() != nullptr);
+    CHECK(fixture.popupCount() == (fixture.window->contextMenuOnRelease() ? 1 : 2));
+    fixture.release(5, 5, MouseButton::RIGHT);
+    REQUIRE(fixture.top<Menu>() != nullptr);
+    REQUIRE(fixture.top<Menu>()->rows().size() == 1);
+    CHECK(fixture.top<Menu>()->rows()[0]->menuItem()->label == "Backdrop");
+    CHECK(fixture.popupCount() == 2);
+}
+
 TEST_CASE("A press on a dialog under an open menu only closes the menu", "[popup][dialog][menu][dismiss]") {
     Popups fixture{};
     int   deleted = 0;
@@ -1696,6 +2468,89 @@ TEST_CASE("A press on an open select in a dialog closes it without reopening it"
     CHECK(fixture.top<Dialog>() == &dialog);
     fixture.click(select);
     CHECK(select.isOpen());
+}
+
+TEST_CASE("A dialog keeps context presses from the window", "[popup][dialog][menu][context]") {
+    const bool onRelease = GENERATE(false, true);
+    CAPTURE(onRelease);
+    Popups fixture{};
+    auto  &window = *fixture.window;
+    window.contextMenuOnRelease(onRelease).contextMenu({Menu::item("Window", [] {})});
+    int overlayRequests = 0;
+    window.overlay().onContextMenuRequest([&] { ++overlayRequests; });
+    auto &dialog = window.overlay().open<Dialog>("Dialog");
+    fixture.layout();
+    const auto rightClick = [&](int x, int y) {
+        fixture.press(x, y, MouseButton::RIGHT);
+        fixture.release(x, y, MouseButton::RIGHT);
+    };
+
+    SECTION("the panel") {
+        const auto [x, y] = Popups::center(dialog.panel());
+        rightClick(x, y);
+        CHECK(fixture.top<Dialog>() == &dialog);
+    }
+    SECTION("Control and the left button") {
+        window.ctrlClickIsRightClick(true);
+        const auto [x, y] = Popups::center(dialog.panel());
+        window.handleMouseButtonChange({.x = static_cast<float>(x), .y = static_cast<float>(y),
+                                        .button = MouseButton::LEFT, .down = true, .modifiers = {.ctrl = true}});
+        fixture.release(x, y);
+    }
+    SECTION("a backdrop press that dismisses the dialog also consumes the release") {
+        rightClick(5, 5);
+        CHECK(fixture.top<Dialog>() == nullptr);
+    }
+    SECTION("a backdrop that stays") {
+        dialog.dismissible(false);
+        rightClick(5, 5);
+        CHECK(fixture.top<Dialog>() == &dialog);
+    }
+    SECTION("a second dialog also keeps the request from the first") {
+        dialog.contextMenu({Menu::item("First", [] {})});
+        auto &second = window.overlay().open<Dialog>("Second");
+        fixture.layout();
+        const auto [x, y] = Popups::center(second.panel());
+        rightClick(x, y);
+        CHECK(fixture.top<Dialog>() == &second);
+    }
+    CHECK(fixture.top<Menu>() == nullptr);
+    CHECK(overlayRequests == 0);
+}
+
+TEST_CASE("A context press can open the dialog's own menu or a child's", "[popup][dialog][menu][context]") {
+    Popups fixture{};
+    auto  &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+    auto  &child  = dialog.body().add<Div>().height(60);
+    dialog.contextMenu({Menu::item("Dialog", [] {})});
+    const bool inner = GENERATE(false, true);
+    if (inner) {
+        child.contextMenu({Menu::item("Child", [] {})});
+    }
+    fixture.layout();
+    const auto [x, y] = Popups::center(child);
+    fixture.press(x, y, MouseButton::RIGHT);
+    REQUIRE(fixture.top<Menu>() != nullptr);
+    CHECK(fixture.top<Menu>()->rows().at(0)->menuItem()->label == (inner ? "Child" : "Dialog"));
+}
+
+TEST_CASE("A long press in a dialog shows the tooltip when it opens no menu", "[popup][dialog][context][touch]") {
+    Popups fixture{};
+    auto  &window = *fixture.window;
+    window.contextMenuOnRelease(true).contextMenu({Menu::item("Window", [] {})});
+    auto &button = window.overlay().open<Dialog>("Dialog").action("Save");
+    button.tooltip("Save changes");
+    fixture.layout();
+    const auto [x, y] = Popups::center(button);
+    window.handleTouchPress(static_cast<float>(x), static_cast<float>(y), 0ms);
+    window.updateGestures(Window::longPressDelay);
+    fixture.layout();
+    CHECK(fixture.top<Menu>() == nullptr);
+    REQUIRE(window.tooltip() != nullptr);
+    CHECK(window.tooltip()->text() == "Save changes");
+    window.handleTouchRelease(static_cast<float>(x), static_cast<float>(y), Window::longPressDelay + 100ms);
+    CHECK(window.tooltip() == nullptr);
+    CHECK(fixture.top<Menu>() == nullptr);
 }
 
 TEST_CASE("A right press on a dialog under an open context menu goes on", "[popup][dialog][menu][context]") {
@@ -1819,6 +2674,82 @@ TEST_CASE("Opening no popup throws and leaves the open ones", "[popup][overlay]"
     fixture.layout();
     CHECK(fixture.popupCount() == 1);
     CHECK(fixture.top<Menu>() == &menu);
+}
+
+TEST_CASE("A null menu item leaves the open menu and its events alone", "[popup][menu]") {
+    Popups fixture{};
+    int opened = 0;
+    int closed = 0;
+    fixture.window->onMenuOpen([&]() { ++opened; });
+    fixture.window->onMenuClose([&]() { ++closed; });
+    const auto item = Menu::item("One", []() {});
+    const Menu &menu = fixture.window->openMenu({Menu::check("Keep", false)}, fixture.first);
+    fixture.layout();
+
+    SECTION("first, at a point") {
+        CHECK_THROWS_AS(fixture.window->openMenu({nullptr, item}, 10, 20), std::invalid_argument);
+    }
+    SECTION("in the middle, at an anchor") {
+        CHECK_THROWS_AS(fixture.window->openMenu({item, nullptr, item}, fixture.second), std::invalid_argument);
+    }
+    SECTION("last, after the icon column has been found") {
+        item->icon = "search";
+        CHECK_THROWS_AS(fixture.window->openContextMenu({item, nullptr}, 10, 20, true), std::invalid_argument);
+    }
+
+    CHECK(fixture.top<Menu>() == &menu);
+    CHECK(fixture.window->focusedDiv() == &menu);
+    CHECK(opened == 1);
+    CHECK(closed == 0);
+    fixture.window->closeMenu();
+    CHECK(closed == 1);
+}
+
+TEST_CASE("A null context menu item leaves the div's menu in place", "[popup][menu]") {
+    Popups fixture{};
+    const MenuItems items{Menu::item("Copy", []() {})};
+    fixture.first.contextMenu(items);
+    CHECK_THROWS_AS(fixture.first.contextMenu({nullptr}), std::invalid_argument);
+    CHECK(fixture.first.contextMenu() == items);
+    fixture.first.contextMenuRequested.emit(MouseEvent{});
+    REQUIRE(fixture.top<Menu>());
+    CHECK(fixture.top<Menu>()->rows().at(0)->menuItem() == items.front().get());
+}
+
+TEST_CASE("A null submenu item is refused on opening without closing its sibling", "[popup][menu]") {
+    Popups fixture{};
+    const auto good = Menu::item("Good", MenuItems{Menu::check("Check", false)});
+    const auto bad = Menu::item("Bad", MenuItems{nullptr});
+    Menu &menu = fixture.window->openMenu({good, bad}, fixture.first);
+    menu.highlight(0, true);
+    const auto *sibling = menu.submenu();
+    REQUIRE(sibling);
+
+    SECTION("on hover") {
+        CHECK_THROWS_AS(menu.highlight(1, true), std::invalid_argument);
+    }
+    SECTION("when chosen") {
+        CHECK_THROWS_AS(menu.choose(1), std::invalid_argument);
+    }
+    CHECK(menu.submenu() == sibling);
+    CHECK(menu.highlighted() == 0);
+    CHECK(fixture.window->focusedDiv() == &menu);
+}
+
+TEST_CASE("A menu bar refuses a null item when opening its menu", "[popup][menu]") {
+    Popups fixture{};
+    auto edit = Menu::item("Edit", MenuItems{Menu::check("Copy", false)});
+    auto &bar = fixture.window->appContainer().add<MenuBar>(MenuItems{Menu::item("File", MenuItems{}), edit});
+    fixture.layout();
+    triggerAt(bar, 0).click();
+    const auto *open = fixture.top<Menu>();
+    REQUIRE(open);
+    // The menu data can change after the bar has built its triggers.
+    edit->items.push_back(nullptr);
+    CHECK_THROWS_AS(triggerAt(bar, 1).click(), std::invalid_argument);
+    CHECK(fixture.top<Menu>() == open);
+    CHECK(triggerAt(bar, 0).selected());
+    CHECK_FALSE(triggerAt(bar, 1).selected());
 }
 
 TEST_CASE("The overlay tracks its popups however they come and go", "[popup][overlay]") {
@@ -2117,14 +3048,10 @@ TEST_CASE("A dialog opened from another gives the ring back to it, then to what 
             REQUIRE(fixture.popupCount() == 2);
             CHECK(Rings::ring(*fixture.top<Dialog>()->initialFocus())); // The keyboard opened it too
             fixture.dismiss(closed);
-            if (closed == With::Mouse) {
-                CHECK(fixture.popupCount() == 0); // The press is outside both
-            } else {
-                REQUIRE(fixture.popupCount() == 1);
-                CHECK(fixture.window->focusedDiv() == &outer->panel());
-                CHECK_FALSE(Rings::ring(outer->panel()));
-                fixture.dismiss(closed);
-            }
+            REQUIRE(fixture.popupCount() == 1);
+            CHECK(fixture.window->focusedDiv() == &outer->panel());
+            CHECK_FALSE(Rings::ring(outer->panel()));
+            fixture.dismiss(closed);
             fixture.checkRing(closed == With::Keyboard);
         }
 
