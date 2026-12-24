@@ -171,12 +171,15 @@ namespace {
      * Declares a rule of its own at run time
      */
     struct RuntimeDiv : Div {
+        int declarations{0};
+
         explicit RuntimeDiv(std::string name) : _name(std::move(name)) {
             addClassName(_name);
         }
 
     protected:
         void createStyles() override {
+            ++declarations;
             styleManager()->style("." + _name).margin(5.0f);
         }
 
@@ -192,7 +195,7 @@ namespace {
         psychic_ui_tests::FakeSystemWindow            system{window};
         Div                                           *probe{nullptr};
         Button                                        *button{nullptr};
-        Div                                           *runtime{nullptr};
+        RuntimeDiv                                    *runtime{nullptr};
 
         SharingWindow(const std::shared_ptr<StyleManager> &manager, const std::string &name) {
             window->setStyleManager(manager);
@@ -341,9 +344,11 @@ TEST_CASE("Two windows: one that opens after a switch has the new look, and leav
     REQUIRE(windows.settle());
 
     const SharingWindow late(manager, "in-a"); // The same runtime rule as the first window's: nothing new
+    REQUIRE(late.runtime->declarations == 1);
     CHECK_FALSE(a.window->needsFrame());
     CHECK_FALSE(b.window->needsFrame());
     REQUIRE(late.frame());
+    CHECK(late.runtime->declarations == 1);
     CHECK(late.probe->computedStyle().backgroundColor() == themes::oneLight.palette.raised);
     CHECK_FALSE(late.window->needsFrame());
     CHECK_FALSE(a.window->needsFrame());
@@ -415,6 +420,9 @@ TEST_CASE("A window given another style manager follows that one only", "[style]
     const auto own = std::make_shared<StyleManager>();
     b.window->setStyleManager(TwoWindows::prepared(own));
     REQUIRE(b.frame());
+    CHECK(b.runtime->computedStyle().margin() == Length{5.0f});
+    CHECK(own->computeStyle(b.runtime).margin() == Length{5.0f});
+    CHECK(b.runtime->declarations == 2);
     CHECK_FALSE(b.window->needsFrame());
     b.system.wakes = 0;
 
@@ -426,6 +434,50 @@ TEST_CASE("A window given another style manager follows that one only", "[style]
     CHECK(b.system.wakes == 1);
     REQUIRE(b.frame());
     CHECK(b.probe->computedStyle().backgroundColor() == themes::oneDark.palette.raised);
+    CHECK(b.runtime->computedStyle().margin() == Length{5.0f});
+    CHECK(b.runtime->declarations == 3);
+}
+
+TEST_CASE("A window joining a shared manager brings its runtime rules to both windows", "[style][theme][windows]") {
+    const auto          manager = std::make_shared<StyleManager>();
+    const SharingWindow a(TwoWindows::prepared(manager), "in-a");
+    const SharingWindow b(TwoWindows::prepared(std::make_shared<StyleManager>()), "in-b");
+    a.probe->addClassName("in-b");
+    REQUIRE(a.frame());
+    REQUIRE(b.frame());
+    REQUIRE_FALSE(a.window->needsFrame());
+
+    b.window->setStyleManager(manager);
+    REQUIRE(b.frame());
+    CHECK(b.runtime->computedStyle().margin() == Length{5.0f});
+    REQUIRE(a.frame());
+    CHECK(a.probe->computedStyle().margin() == Length{5.0f});
+    CHECK(a.runtime->declarations == 1);
+    CHECK_FALSE(a.window->needsFrame());
+    CHECK_FALSE(b.window->needsFrame());
+}
+
+TEST_CASE("Returning to a style manager keeps runtime rules in their original order", "[style][theme][windows]") {
+    const TwoWindows windows{};
+    const auto       &[manager, a, b] = windows;
+    b.runtime->addClassName("later");
+    manager->style(".later").margin(9.0f); // Equal specificity, declared after .in-b
+    REQUIRE(windows.settle());
+    REQUIRE(b.runtime->computedStyle().margin() == Length{9.0f});
+    const auto selectors = manager->matchedSelectors(b.runtime);
+    const auto generation = manager->rulesGeneration();
+
+    b.window->setStyleManager(TwoWindows::prepared(std::make_shared<StyleManager>()));
+    REQUIRE(b.frame());
+    CHECK(b.runtime->computedStyle().margin() == Length{5.0f});
+
+    b.window->setStyleManager(manager);
+    REQUIRE(b.frame());
+    CHECK(manager->matchedSelectors(b.runtime) == selectors);
+    CHECK(manager->rulesGeneration() == generation);
+    CHECK(b.runtime->computedStyle().margin() == Length{9.0f});
+    CHECK_FALSE(a.window->needsFrame());
+    CHECK_FALSE(b.window->needsFrame());
 }
 
 TEST_CASE("A rule declared during a window's style pass reaches the divs already styled, in the next frame", "[style][theme][windows]") {

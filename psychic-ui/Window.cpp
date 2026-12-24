@@ -988,10 +988,13 @@ namespace psychic_ui {
     void Window::styleManagerChanged() {
         // Its generations are its own
         _appliedRules       = std::nullopt;
-        _restoredGeneration = _styleManager ? _styleManager->clearedGeneration() : 0;
         _onRulesInvalidated = _styleManager
                                   ? ScopedSlot{_styleManager->invalidated.subscribe([this] { requestFrame(); })}
                                   : ScopedSlot{};
+        if (_styleManager) {
+            // Restore the divs already here. Those added before the next frame declare their rules on attachment.
+            restoreRuntimeStyles();
+        }
     }
 
     void Window::restoreRuntimeStyles() {
