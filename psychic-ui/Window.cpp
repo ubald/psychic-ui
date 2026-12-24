@@ -38,6 +38,7 @@
 #include "Div.hpp"
 #include "DragAndDrop.hpp"
 #include "DragAndDropManager.hpp"
+#include "Focus.hpp"
 #include "HitPath.hpp"
 #include "Overlay.hpp"
 #include "Popup.hpp"
@@ -1500,8 +1501,7 @@ namespace psychic_ui {
         // trigger disabled meanwhile): when the deepest div that would is one, the path stops at its parent
         const auto reversed = std::views::reverse(path);
         const auto taker    = std::ranges::find_if(reversed, [](const Div *div) { return div->focusEnabled(); });
-        if (taker != reversed.end()
-            && (!(*taker)->enabled() || !(*taker)->visible() || (*taker)->computedStyle().display() == Display::None)) {
+        if (taker != reversed.end() && !detail::allowsFocus(**taker)) {
             path.erase(std::prev(taker.base()), path.end());
         }
         // Nor does anything in a disabled or hidden container: the path stops at the container's parent (asked before
@@ -1840,7 +1840,7 @@ namespace psychic_ui {
     }
 
     void Window::focusables(Div *div, std::vector<Div *> &list) {
-        if (!div->enabled() || !div->visible() || div->computedStyle().display() == Display::None) {
+        if (!detail::allowsFocus(*div)) {
             return;
         }
         div->updateTabStops();

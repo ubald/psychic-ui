@@ -362,6 +362,7 @@ set(SOURCE_FILES
     psychic-ui/DragPayload.hpp
     psychic-ui/DragPreview.cpp
     psychic-ui/DragPreview.hpp
+    psychic-ui/Focus.hpp
     psychic-ui/HitPath.cpp
     psychic-ui/HitPath.hpp
     psychic-ui/Measure.hpp
