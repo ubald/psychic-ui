@@ -12,7 +12,7 @@ namespace psychic_ui {
      * What every search field skin shares, its parts, in a row, all children, which its child list owns: the `.icon`
      * (a search Icon), the `.field` box holding the `.text` part (the view its field drives) and the `.placeholder`
      * part under it, out of the layout, while the field is empty, then the `.clear` button (an `x` Icon) while it
-     * has text. A skin set's search field only paints its chrome, behind them.
+     * is editable and has text. A skin set's search field only paints its chrome, behind them.
      */
     class SearchFieldSkinBase : public SearchFieldSkin {
     public:

@@ -577,7 +577,7 @@ lives in `namespace psychic_ui`.
   that only closed popups that `passesContextPress` (menus): it goes on, so that a right press elsewhere while a context
   menu is open opens the context menu there (or the new target's), as macOS and Windows do. Escape closes the topmost
   popup that `dismissOnEscape` before the focus path sees the key (`Overlay::dismissTop`), unless a div on the focus
-  path has a use for it (`Div::takesEscape()`: a `SearchField` with text clears it, a `NumberStepper` whose typed text
+  path has a use for it (`Div::takesEscape()`: a `SearchField` clears editable text, a `NumberStepper` whose typed text
   isn't its value reverts), as browsers do: then the key goes to the focus path, and the next Escape closes the popup.
   Focus: `trapFocus` keeps Tab within the topmost popup that traps it (`Overlay::focusScope`); a popup notes what had
   the focus when it opened and, closing with the focus inside it, gives it back (`restoreFocus`, the default), with a
@@ -989,8 +989,8 @@ lives in `namespace psychic_ui`.
   (`TextInputSkin::setPlaceholder(text, shown)`); its `"bare"` skin variant (`skin("bare")`, `TextInputSkinBase.bare` in
   rules) has no chrome and no padding, for read-only text one selects and copies. `SearchField` (a `TextField`;
   `placeholder`, "Search" by default): its skin's `.icon`, `.field` (the `.text` view and the `.placeholder` under it)
-  and `.clear` button, shown while it has text (`SearchFieldSkin::setClearable`; a press where the skin's
-  `clearAt(x, y)` says clears it, through `TextField::fieldPress`); Escape clears, Enter emits `onSubmit`/`submitted`
+  and `.clear` button, shown while editable and nonempty (`SearchFieldSkin::setClearable`). A press on the button
+  (`TextField::fieldPress`, `clearAt(x, y)`) or Escape clears the text. Enter emits `onSubmit`/`submitted`
   (`fieldKey`), `onChange` the text as it is edited or cleared; disabled, it refuses input and the focus. `Switch`
   (`checked()`, `.checked` class; parts `.track`, `.thumb`, `.label`): a click, Space or Enter flips it, the thumb drags
   (past `dragThreshold`) and lands on the nearer side; the skin places the thumb by the `grow` of the `.thumb-space` on
