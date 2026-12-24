@@ -5,6 +5,7 @@
 #include "include/core/SkRect.h"
 #include "include/core/SkSurface.h"
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "../backends/fake_system_window.hpp"
 #include <psychic-ui/Div.hpp>
 #include <psychic-ui/style/Color.hpp>
@@ -279,4 +280,160 @@ TEST_CASE("a clipping div out of its parent's box draws, and what it clips doesn
     CHECK(pixmap.getColor(100, 50) != SK_ColorRED);
     CHECK(pixmap.getColor(100, 101) == SK_ColorRED);
     CHECK(pixmap.getColor(100, 199) == SK_ColorRED);
+}
+
+// UB-129: a scroller starts at its content's origin, so what sticks out before it is never scrolled to
+TEST_CASE("content sticking out above or left of a scroller doesn't make it scroll further", "[div][scroll][bounds]") {
+    Scrolling fixture;
+    auto     &viewport = fixture.viewport();
+
+    SECTION("a child partly before the origin, on both axes") {
+        viewport.add<Div>().position(Position::Absolute).left(-60).top(-50).size(300, 400);
+        fixture.sys.layout();
+        CHECK(viewport.contentWidth() == 240);
+        CHECK(viewport.contentHeight() == 350);
+        viewport.scrollBy(-10000, -10000);
+        CHECK(viewport.scrollX() == -40);
+        CHECK(viewport.scrollY() == -150);
+        // The bounds, which painting is culled by, still hold all of it
+        CHECK(viewport.boundsLeft() == -60);
+        CHECK(viewport.boundsTop() == -50);
+    }
+    SECTION("children sticking out at both ends") {
+        viewport.add<Div>().position(Position::Absolute).left(-50).top(-50).size(100, 100);
+        viewport.add<Div>().position(Position::Absolute).left(250).top(300).size(100, 100);
+        fixture.sys.layout();
+        CHECK(viewport.contentWidth() == 350);
+        CHECK(viewport.contentHeight() == 400);
+        viewport.scrollBy(-10000, -10000);
+        CHECK(viewport.scrollX() == -150);
+        CHECK(viewport.scrollY() == -200);
+    }
+    SECTION("a nested div's children sticking out at both ends") {
+        auto &nested = viewport.add<Div>().position(Position::Absolute).left(20).top(20).size(100, 100)
+                               .add<Div>().position(Position::Absolute).left(10).top(10).size(50, 50);
+        nested.add<Div>().position(Position::Absolute).left(-100).top(-100).size(350, 370);
+        fixture.sys.layout();
+        CHECK(viewport.contentWidth() == 280);
+        CHECK(viewport.contentHeight() == 300);
+        CHECK(viewport.boundsLeft() == -70);
+        CHECK(viewport.boundsTop() == -70);
+    }
+    SECTION("with padding and borders") {
+        // Laid out from inside both: 5 + 10 - 50, 300 high, then the end padding
+        viewport.column().border(5).padding(10).add<Div>().marginTop(-50).width(50).height(300).shrink(0);
+        fixture.sys.layout();
+        REQUIRE(viewport.children().front()->y() == -35);
+        CHECK(viewport.contentHeight() == 275);
+        viewport.scrollBy(0, -10000);
+        CHECK(viewport.scrollY() == viewport.getHeight() - 275);
+    }
+    SECTION("content laid out from the right") {
+        // It overflows to the left, where the library doesn't scroll
+        viewport.textDirection(TextDirection::Rtl).row().add<Div>().width(500).height(100).shrink(0);
+        fixture.sys.layout();
+        REQUIRE(viewport.children().front()->x() == -300);
+        CHECK(viewport.contentWidth() == 200);
+        CHECK_FALSE(viewport.scrollBy(-100, 0));
+    }
+    SECTION("a paint transform counts for nothing") {
+        viewport.add<Div>().position(Position::Absolute).left(0).top(-50).size(100, 300).translateX(500).translateY(500).scale(3);
+        fixture.sys.layout();
+        CHECK(viewport.contentWidth() == 200);
+        CHECK(viewport.contentHeight() == 250);
+    }
+}
+
+TEST_CASE("content wholly above or left of a scroller adds nothing to it, however far it goes the other way", "[div][scroll][bounds]") {
+    Scrolling fixture;
+    auto     &viewport = fixture.viewport();
+    // In the scroller itself or in a div it holds, as a Scroller's content
+    const bool nested = GENERATE(false, true);
+    CAPTURE(nested);
+    auto &parent = nested ? viewport.add<Div>().width(200).height(150).shrink(0) : viewport;
+
+    SECTION("above") {
+        parent.add<Div>().position(Position::Absolute).left(0).top(-100).size(900, 60);
+        parent.add<Div>().position(Position::Absolute).left(0).top(-60).size(900, 60); // Up to the edge
+    }
+    SECTION("to the left") {
+        parent.add<Div>().position(Position::Absolute).left(-100).top(0).size(60, 900);
+        parent.add<Div>().position(Position::Absolute).left(-60).top(0).size(60, 900);
+    }
+    fixture.sys.layout();
+    CHECK(viewport.contentWidth() == 200);
+    CHECK(viewport.contentHeight() == 200);
+    CHECK_FALSE(viewport.scrollBy(-100, -100));
+
+    // But what it holds in view does
+    parent.children().front()->add<Div>().position(Position::Absolute).left(150).top(150).size(200, 300);
+    fixture.sys.layout();
+    CHECK(viewport.contentWidth() > 200);
+    CHECK(viewport.contentHeight() > 200);
+}
+
+TEST_CASE("content sticking out before a scroller's origin is painted and hit as before", "[div][scroll][bounds]") {
+    Scrolling fixture;
+    auto     &viewport = fixture.viewport();
+    // 50 to 100 px down the window, its content out of it above and to the left
+    auto     &box      = viewport.add<Div>().position(Position::Absolute).left(50).top(50).size(50, 50);
+    int       clicks   = 0;
+    box.add<Div>().position(Position::Absolute).left(-100).top(-100).size(150, 450)
+       .backgroundColor(Color::fromARGB(0xFFFF0000u))
+       .onClick([&clicks] { ++clicks; });
+    fixture.sys.layout();
+
+    const auto colorAt = [&fixture](int x, int y) {
+        fixture.sys.surface->getCanvas()->clear(SK_ColorBLACK);
+        fixture.sys.layout();
+        SkPixmap pixmap;
+        REQUIRE(fixture.sys.surface->peekPixels(&pixmap));
+        return pixmap.getColor(x, y);
+    };
+    const auto click = [&fixture](float x, float y) {
+        fixture.window->handleMouseButtonChange({.x = x, .y = y, .button = MouseButton::LEFT, .down = true});
+        fixture.window->handleMouseButtonChange({.x = x, .y = y, .button = MouseButton::LEFT, .down = false});
+    };
+    CHECK(colorAt(10, 10) == SK_ColorRED);
+    click(10, 10);
+    CHECK(clicks == 1);
+
+    // It ends 400 px down, at the scroller's end once scrolled there
+    viewport.scrollBy(0, -10000);
+    CHECK(viewport.scrollY() == -200);
+    CHECK(colorAt(10, 199) == SK_ColorRED);
+    click(10, 199);
+    CHECK(clicks == 2);
+}
+
+TEST_CASE("a scroller scrolled past content that moves before its origin comes back to its end", "[div][scroll][bounds]") {
+    Scrolling fixture;
+    auto     &viewport = fixture.viewport();
+    auto     &content  = viewport.add<Div>().position(Position::Absolute).left(0).top(0).size(200, 1000);
+    fixture.sys.layout();
+    viewport.scrollBy(0, -10000);
+    REQUIRE(viewport.scrollY() == -800);
+    content.top(-300);
+    fixture.sys.layout();
+    CHECK(viewport.contentHeight() == 700);
+    viewport.scrollBy(0, 10); // C5: not before the next scroll
+    CHECK(viewport.scrollY() == -500);
+}
+
+TEST_CASE("a scroller's resized signal tells of content that changed size within the same bounds", "[div][scroll][bounds]") {
+    // The scroller moves by as much as its content does the other way: the bounds stay where they are around it
+    Scrolling fixture;
+    auto     &viewport = fixture.viewport();
+    auto     &content  = viewport.add<Div>().position(Position::Absolute).left(0).top(-50).size(200, 400);
+    int       resizes  = 0;
+    viewport.onResize([&resizes] { ++resizes; });
+    fixture.sys.layout();
+    REQUIRE(viewport.contentHeight() == 350);
+    resizes = 0;
+    viewport.top(10);
+    content.top(-60);
+    fixture.sys.layout();
+    REQUIRE(viewport.boundsTop() == -50);
+    CHECK(viewport.contentHeight() == 340);
+    CHECK(resizes == 1);
 }

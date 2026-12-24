@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <typeinfo>
@@ -130,6 +131,37 @@ TEST_CASE("a skin set falls back on its fallback set, never on no skin", "[skins
     CHECK(is<TextInputSkinBase>(manager.skin<TextInputSkin>()));
     CHECK(is<TextAreaSkinBase>(manager.skin<TextAreaSkin>()));
     CHECK(is<MenuButtonSkinBase>(manager.skin<MenuButtonSkin>()));
+}
+
+TEST_CASE("a null skin set leaves the current skins, theme and rules alone", "[skins][switch]") {
+    auto window = std::make_shared<TestWindow>();
+    auto &manager = *window->styleManager();
+    const auto *set = manager.skinSet();
+    const auto skins = manager.skinsGeneration();
+    auto rules = manager.rulesGeneration();
+    auto theme = manager.theme().name;
+
+    SECTION("following the system") {
+        CHECK_THROWS_AS(window->skinSet(nullptr), std::invalid_argument);
+        CHECK(window->followsSystemTheme());
+    }
+    SECTION("given a scheme") {
+        CHECK_THROWS_AS(manager.skinSet(nullptr, ColorScheme::Light), std::invalid_argument);
+    }
+    SECTION("given a theme") {
+        CHECK_THROWS_AS(manager.skinSet(nullptr, themes::oneLight), std::invalid_argument);
+    }
+    SECTION("with a picked theme") {
+        window->theme(themes::oneLight);
+        rules = manager.rulesGeneration();
+        theme = manager.theme().name;
+        CHECK_THROWS_AS(window->skinSet(nullptr), std::invalid_argument);
+        CHECK_FALSE(window->followsSystemTheme());
+    }
+    CHECK(manager.skinSet() == set);
+    CHECK(manager.skinsGeneration() == skins);
+    CHECK(manager.theme().name == theme);
+    CHECK(manager.rulesGeneration() == rules);
 }
 
 TEST_CASE("a skin set's rules load over its fallback's", "[skins][registry]") {

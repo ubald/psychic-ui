@@ -137,7 +137,7 @@ namespace psychic_ui {
     }
 
     MouseEventStatus NumberStepper::handleMouseScroll(const MouseEvent &event) {
-        if (editable() && hasFocus() && event.scrollY != 0 && boundsContains(event.x, event.y)) {
+        if (editable() && hasFocus() && event.scrollY != 0 && boundsContains(event.x, event.y) && !inert()) {
             const auto keepAlive = weak_from_this().lock(); // A handler may remove this stepper from its parent
             commit();
             stepBy(event.scrollY > 0 ? 1 : -1);
@@ -204,6 +204,7 @@ namespace psychic_ui {
                 stepBy(-steps);
                 return true;
             case Key::ENTER:
+            case Key::KP_ENTER:
                 if (text() == valueString()) {
                     return false; // Nothing typed to set
                 }

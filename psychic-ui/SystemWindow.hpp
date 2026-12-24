@@ -23,6 +23,9 @@ namespace psychic_ui {
      */
     class SystemWindow {
     public:
+        /**
+         * @throws std::invalid_argument for no Psychic UI window
+         */
         explicit SystemWindow(std::shared_ptr<Window> window);
         virtual ~SystemWindow();
 
