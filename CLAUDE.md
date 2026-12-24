@@ -627,20 +627,29 @@ lives in `namespace psychic_ui`.
   where it is rather than sliding down over that one.
 - **Drag and drop and zoom**: `div.dragSource(fn)` makes a div a drag source (`fn` gets the press in the div's
   coordinates and gives a `DragPayload`: `type`, `std::any data`, `label`, an optional `preview` div; or nullopt to
-  refuse), `div.dropTarget(accept)` a drop target (`accept(payload)` says whether it takes it). The window owns the
-  session (`Window::dragAndDrop()`, a `DragAndDrop`: idle, armed, dragging; sources and targets held weakly): a left
-  mouse or pen press on a source, or on a descendant that doesn't take presses itself (a control inside a source keeps
-  its press; `takesPresses`, the rule hit slop uses, counts sources), arms it and a move past
-  `DragAndDrop::dragThreshold` (4 px) starts it; a finger starts it by a long press on a source (`touchDragStart`, from
-  `updateGestures`, instead of the context press; a swipe still pans), its moves drive it (`TouchPhase::Dragging`, a
-  second finger ignored), lifting drops, a touch cancel cancels through `touchAbort`. While it lasts the drag takes
-  every move and the release (no hover, no `mouseMoved`, no click from the press); the source has the `dragging` class,
-  every target accepting the payload `drop-target`, the deepest accepting one under the pointer `drag-over` (found on
-  the hit path, so modal popups block); signals `dragStarted`, `dragEntered`, `dragMoved`, `dragExited`, `dropped`,
-  `dragEnded` (`DragEvent`, `accepted` on a drop) with their `on…` subscribers; cursor `Move` or `NotAllowed`. Escape,
-  the window losing the focus, another button's press (which then goes nowhere) or `cancelDrag()` cancel it. A
-  `DragPreview` popup (`Window::dragPreview()`, no mouse input, no focus) shows the payload's `preview` div or a chip of
-  its `label` (`DragPreview .label`), right of and below the pointer (`pointerOffset`) or above a finger
+  refuse), `div.dropTarget(accept)` a drop target (`accept(payload)` says whether it takes it). The window owns a
+  `DragAndDropManager`, which does all of it but the touch gestures, the clicks and the hover (the window's): the window
+  gives it the pointer first (`arm`, `start`, `move`, `release`, `interrupt`) and gives the divs what it leaves. The
+  session itself (`Window::dragAndDrop()`, a `DragAndDrop`: idle, armed, dragging; sources and targets held weakly) only
+  says where the drag is at: a left mouse or pen press on a source, or on a descendant that doesn't take presses itself
+  (a control inside a source keeps its press; `takesPresses` in `HitPath.hpp`, the rule hit slop uses, counts sources),
+  arms it and a move past `DragAndDrop::dragThreshold` (4 px) starts it; a finger starts it by a long press on a source
+  (`touchDragStart`, from `updateGestures`, instead of the context press; a swipe still pans), its moves drive it
+  (`TouchPhase::Dragging`, a second finger ignored), lifting drops, a touch cancel cancels through `touchAbort`. While
+  it lasts the drag takes every move and the release (no hover, no `mouseMoved`, no click from the press); the source
+  has the `dragging` class, every target accepting the payload `drop-target`, the deepest accepting one under the
+  pointer `drag-over` (found on the hit path, so modal popups block; as with hovering, a div that ignores the mouse lets
+  the target behind it take the drop); a source or target must take the mouse (`mouseEnabled`, its ancestors'
+  `mouseChildren`) and, like its ancestors, be enabled, visible and not `exiting()` (`takesDrags` in
+  `DragAndDropManager.cpp`), checked again on every move for targets, while a live drag only loses its source when it
+  leaves; signals `dragStarted`, `dragEntered`, `dragMoved`, `dragExited`, `dropped`, `dragEnded` (`DragEvent`,
+  `accepted` on a drop) with their `on…` subscribers; cursor `Move` or `NotAllowed`. Only the device that pressed it
+  (the mouse, a pen or that finger: `DragAndDrop::heldBy`) moves, drops or releases it: another's moves do nothing, not
+  even hover, and a finger already down when the mouse or a pen starts one does nothing more until it lifts. Escape, the
+  window losing the focus, the press of another button or device (a finger landing too), which then goes nowhere, its
+  release included, or `cancelDrag()` cancel it; one only armed is disarmed by another device's press, an ordinary one.
+  A `DragPreview` popup (`Window::dragPreview()`, no mouse input, no focus) shows the payload's `preview` div or a chip
+  of its `label` (`DragPreview .label`), right of and below the pointer (`pointerOffset`) or above a finger
   (`fingerOffset`), re-placed on every move and closed when the drag ends. Zooms are `ZoomEvent`s (`onZoom`, see the
   events): Ctrl or Cmd and the wheel, a trackpad pinch (SDL 3.4), two fingers; a div applies the `scale` (and `pan`)
   itself. The demo's Drag and Drop page (`example/demo/DragAndDrop.hpp`, `DragAndDropPage`) shows both.
@@ -737,12 +746,12 @@ lives in `namespace psychic_ui`.
   when it made the switch, else in its next frame). The style manager's `density()` (`Density::Pointer` or `Touch`)
   picks the sizes stylesheets read with `manager->sizes()`; switching it replays the stylesheets the same way, which a
   window does when it enters or leaves touch mode, in the first frame (`Window::updateDensity`, from
-  `updateStylesAndLayout`) with no finger down and no button held, so that a gesture ends on the layout it started on
-  (`inputMode()` and `:touch` change at once, so rules under `:touch` shouldn't change sizes: those come from `sizes()`;
-  a new window starts at the pointer density; the manager is shared, so the last window to switch decides). The default
-  skin set's sizes are the same in both densities except the hit slop (0 with a pointer, 10 by touch, so a 24 px control
-  reaches 44 px), so nothing looks different by touch; Desk's differ (see **Desk**). A new style manager starts with
-  Pivotal Dark.
+  `updateStylesAndLayout`) with no finger down, no button held and no drag, so that a gesture ends on the layout it
+  started on (`inputMode()` and `:touch` change at once, so rules under `:touch` shouldn't change sizes: those come from
+  `sizes()`; a new window starts at the pointer density; the manager is shared, so the last window to switch decides).
+  The default skin set's sizes are the same in both densities except the hit slop (0 with a pointer, 10 by touch, so a
+  24 px control reaches 44 px), so nothing looks different by touch; Desk's differ (see **Desk**). A new style manager
+  starts with Pivotal Dark.
 - **Component/Skin split**: `Component<SkinT>` (`Component.hpp`) is a `Div` whose visuals come from a skin child
   implementing `SkinT`, the component's skin interface (`ButtonSkin` in `components/Button.hpp`, `RangeSkin` in
   `Range.hpp`...). The skin is always child 0 and draws the component; the component's own `draw` is a no-op and it

@@ -13,13 +13,13 @@ namespace psychic_ui {
     /**
      * @class DragAndDrop
      *
-     * A window's drag session, driven by the window's pointer input: idle, then armed by a press on a drag source,
+     * A window's drag session, driven by its `DragAndDropManager`: idle, then armed by a press on a drag source,
      * then dragging once the pointer moves past `dragThreshold` from the press (or at once with `start`, as a long
      * press does) and the source gives a payload, then idle again on the release or `cancel`.
      *
      * Holds its source weakly: a source removed before the drag starts starts nothing, and one removed while
-     * dragging ends the drag at the next move. Holds the target under the pointer weakly too, which the window
-     * finds and sets (`Window` dispatches the drag's signals to the source and the targets).
+     * dragging ends the drag at the next move. Holds the target under the pointer weakly too, which the
+     * manager finds and sets (it also gives the source and the targets the drag's signals).
      */
     class DragAndDrop {
     public:
@@ -61,6 +61,13 @@ namespace psychic_ui {
          * What presses and drags: the mouse, a finger or a pen
          */
         [[nodiscard]] InputMode inputMode() const { return _inputMode; }
+
+        /**
+         * Whether that device pressed the armed or live drag: only it moves, drops or releases it
+         */
+        [[nodiscard]] bool heldBy(const InputMode device) const {
+            return _state != State::Idle && _inputMode == device;
+        }
 
         /**
          * The pointer, in window coordinates, as the last press or move left it

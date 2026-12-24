@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <chrono>
@@ -17,8 +19,7 @@
 #include "include/gpu/ganesh/GrDirectContext.h"
 #include "Div.hpp"
 #include "DragAndDrop.hpp"
-#include "DragEvent.hpp"
-#include "DragPayload.hpp"
+#include "DragAndDropManager.hpp"
 #include "Overlay.hpp"
 #include "style/StyleManager.hpp"
 #include "style/Style.hpp"
@@ -323,6 +324,10 @@ namespace psychic_ui {
 
         // endregion
 
+        /**
+         * The cursor the mouse shows now (`cursor` is the style property)
+         */
+        Cursor currentCursor() const { return _cursor; }
         void setCursor(Cursor cursor);
 
         // region Signals
@@ -363,8 +368,8 @@ namespace psychic_ui {
         /**
          * Called by the backends with the device each input event came from: a change restyles the window
          * (`:touch`) and emits `inputModeChanged`, the same mode again does nothing. The style manager's density
-         * follows with the next frame that has no finger down and no button held, so that a gesture ends on the
-         * layout it started on.
+         * follows with the next frame that has no finger down, no button held and no drag, so that a gesture ends on
+         * the layout it started on.
          */
         virtual void handleInputModeChange(InputMode mode);
 
@@ -446,25 +451,26 @@ namespace psychic_ui {
          * The drag session: a left press on a div with a `dragSource` (or on a descendant that doesn't take presses
          * itself) arms it, a move past `DragAndDrop::dragThreshold` starts the drag; a finger starts it by a long
          * press instead (`longPressDelay`), and drops where it lifts (a touch cancel cancels; a second finger is
-         * ignored). A `DragPreview` shows the payload
-         * at the pointer while it lasts (`dragPreview`). While it lasts, the session takes every move and the
-         * release before the divs do (no hover changes, no `mouseMoved`, no click from the press): the deepest div
-         * under the pointer whose `dropTarget` accepts the payload gets `dragEntered`, `dragMoved` and `dragExited`,
-         * and `dropped` on the release, then the source gets `dragEnded`. Escape and the window losing the focus
-         * cancel it, and so does another button's press, which goes nowhere.
+         * ignored). Only the device that started it (the mouse, a pen or that finger) moves, drops or releases it. A
+         * `DragPreview` shows the payload at the pointer while it lasts (`dragPreview`). While it lasts, the session
+         * takes every move and the release before the divs do (no hover changes, no `mouseMoved`, no click from the
+         * press): the deepest div under the pointer whose `dropTarget` accepts the payload gets `dragEntered`,
+         * `dragMoved` and `dragExited`, and `dropped` on the release, then the source gets `dragEnded`. Escape and the
+         * window losing the focus cancel it, and so does the press of another button or device, which goes nowhere.
+         * `DragAndDropManager` does all this, and says which divs can be a source or a target.
          */
-        const DragAndDrop &dragAndDrop() const { return _dragAndDrop; }
+        const DragAndDrop &dragAndDrop() const { return _drags.session(); }
 
         /**
          * What the live drag shows under the pointer (in the overlay), or nullptr
          */
-        DragPreview *dragPreview() const { return _dragPreview.get(); }
+        DragPreview *dragPreview() const { return _drags.preview(); }
 
         /**
          * Ends the drag without a drop (the target under the pointer gets `dragExited`, the source `dragEnded`), or
          * disarms the press
          */
-        void cancelDrag();
+        void cancelDrag() { _drags.cancel(); }
 
         // endregion
 
@@ -643,8 +649,8 @@ namespace psychic_ui {
 
         /**
          * A press first closes the popups it is outside of (`Overlay::pressOutside`); one that closed a modal popup
-         * goes no further, and neither does its release. During a drag, a press of another button than the left one
-         * cancels the drag and goes no further either, nor does its release.
+         * goes no further, and neither does its release. During a drag, a press of another button than the left one,
+         * or from another device than the drag's, cancels the drag and goes no further either, nor does its release.
          * A press on nothing that takes presses goes to the nearest div whose `hitSlop` reaches it, as if it
          * landed on its edge, and so does its release while still within that slop
          */
@@ -790,8 +796,6 @@ namespace psychic_ui {
         #else
         bool                        _contextMenuOnRelease{false};
         #endif
-        bool                        _pressSwallowed{false};    // A press closed a modal popup: its release goes nowhere
-        MouseButton                 _swallowedButton{MouseButton::LEFT};
 
         void showTooltip(Div &target);
         void hideTooltip(bool warm);
@@ -910,6 +914,12 @@ namespace psychic_ui {
         GestureTime                                        _lastTap{}; // On the touch clock
 
         /**
+         * The buttons held whose press closed a modal popup or cancelled a drag: their release goes nowhere either. By
+         * device (input mode), since another's release may come in between.
+         */
+        std::array<unsigned, 3> _swallowed{};
+
+        /**
          * The window's touch gestures as mouse events, from a finger at x, y
          */
         MouseEvent touchEvent(float x, float y, MouseButton button = MouseButton::NONE, bool down = false) const;
@@ -1004,49 +1014,13 @@ namespace psychic_ui {
 
         // region Drag and drop
 
-        DragAndDrop                       _dragAndDrop{};
-        std::shared_ptr<const DragPayload> _dragPayload{};  // The live drag's, kept alive through its signals
-        std::vector<std::weak_ptr<Div>>   _dropTargets{};   // With the `drop-target` class
-        Cursor                            _cursorBeforeDrag{Cursor::Arrow};
-        bool                              _dragClickCancelled{false}; // The left press started a drag: no click
-        std::shared_ptr<DragPreview>      _dragPreview{};   // Open while a drag lasts
+        DragAndDropManager _drags{*this};
 
         /**
-         * Arms the session for a left press on the deepest drag source under it
+         * Gives the drag a move of the mouse or a pen; when it starts one, the tooltip and a finger's gesture end
+         * @return Whether a drag takes the move, so that the divs don't
          */
-        void dragArm(const MouseEvent &press);
-
-        /**
-         * Moves an armed or live drag
-         * @return whether the move is the drag's, which the divs then don't get
-         */
-        bool dragMove(float x, float y);
-
-        /**
-         * Ends the left press: drops a live drag where it is released
-         * @return whether the press started a drag, so that it doesn't click
-         */
-        bool dragRelease(float x, float y);
-
-        /**
-         * The drag just started: marks the source and the targets, then tells the source
-         */
-        void dragBegin();
-
-        /**
-         * Finds the target under the pointer, and tells the one left and the one reached
-         */
-        void dragOver(float x, float y);
-
-        /**
-         * Ends the live drag, with a drop on the target under the pointer or cancelled
-         */
-        void dragEnd(bool drop);
-
-        /**
-         * The drag at the pointer, in `div`'s content coordinates
-         */
-        DragEvent dragEvent(const Div &div, const DragPayload &payload, bool accepted = false) const;
+        bool dragMove(float x, float y, InputMode device);
 
         // endregion
 
