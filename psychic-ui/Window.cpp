@@ -1144,11 +1144,9 @@ namespace psychic_ui {
 
     void Window::handleTouchPress(const float x, const float y, const GestureTime time, const std::uint64_t finger) {
         handleInputModeChange(InputMode::Touch);
-        // As another button's, a finger's press cancels the mouse's or a pen's drag and does nothing else
-        const bool cancels = dragAndDrop().active() && !dragAndDrop().heldBy(InputMode::Touch);
-        if (cancels) {
-            cancelDrag();
-        }
+        // As any other device's press, a finger landing cancels the mouse's or a pen's drag and does nothing else, or
+        // disarms one only armed and stays an ordinary touch
+        const bool cancels = _drags.interrupt(touchEvent(x, y, MouseButton::LEFT, true));
         switch (_touchPhase) {
             case TouchPhase::None:
                 break;
