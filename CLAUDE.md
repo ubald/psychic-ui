@@ -1014,7 +1014,9 @@ lives in `namespace psychic_ui`.
   `ColorSwatches.hpp`; their base skins in `skins/base/`, which the default set registers as they are), Pivotal's, each
   taking the focus with a `:focus-visible` ring (the fields an accent border instead) and hit slop by touch.
   `TextInput::placeholder("…")` shows the skin's `.placeholder` part while empty
-  (`TextInputSkin::setPlaceholder(text, shown)`); its `"bare"` skin variant (`skin("bare")`, `TextInputSkinBase.bare` in
+  (`TextInputSkin::setPlaceholder(text, shown)`; in the base skins a `Placeholder`, `skins/base/Placeholder.hpp`, a
+  `Label` out of the layout, so it never sizes the field, and as wide as the text view, so `textAlign` puts it where the
+  text will be); its `"bare"` skin variant (`skin("bare")`, `TextInputSkinBase.bare` in
   rules) has no chrome and no padding, for read-only text one selects and copies. `SearchField` (a `TextField`;
   `placeholder`, "Search" by default): its skin's `.icon`, `.field` (the `.text` view and the `.placeholder` under it)
   and `.clear` button, shown while it has text (`SearchFieldSkin::setClearable`; a press where the skin's

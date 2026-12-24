@@ -285,6 +285,8 @@ set(SOURCE_FILES
     psychic-ui/skins/base/CheckBoxSkinBase.hpp
     psychic-ui/skins/base/MenuButtonSkinBase.cpp
     psychic-ui/skins/base/MenuButtonSkinBase.hpp
+    psychic-ui/skins/base/Placeholder.cpp
+    psychic-ui/skins/base/Placeholder.hpp
     psychic-ui/skins/base/RangeSkinBase.cpp
     psychic-ui/skins/base/RangeSkinBase.hpp
     psychic-ui/skins/base/ScrollBarSkinBase.cpp
