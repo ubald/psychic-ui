@@ -182,7 +182,8 @@ posted tasks with `runPosted()` themselves (`tests/backends/post_tests.cpp`); a 
 `updateAnimations` starts at its time (`tests/animation/animation_tests.cpp`). The shared `TestWindow`
 (`tests/backends/fake_system_window.hpp`) reduces motion, so tests that don't care about motion see end values after a
 style pass; tests of motion turn it back off. It also asks for context menus on the right button's press on every
-platform (`contextMenuOnRelease(false)`, which Windows defaults to true); tests of the release turn it on.
+platform (`contextMenuOnRelease(false)`, which Windows defaults to true); tests of the release turn it on. Destroyed, it
+puts the shared style manager back to the pointer density, which constructing a window doesn't.
 
 ```sh
 ctest --preset debug                                       # all tests, through CTest
@@ -791,7 +792,10 @@ lives in `namespace psychic_ui`.
   window does when it enters or leaves touch mode, in the first frame (`Window::updateDensity`, from
   `updateStylesAndLayout`) with no finger down, no button held and no drag, so that a gesture ends on the layout it
   started on (`inputMode()` and `:touch` change at once, so rules under `:touch` shouldn't change sizes: those come from
-  `sizes()`; a new window starts at the pointer density; the manager is shared, so the last window to switch decides).
+  `sizes()`; a new style manager starts at the pointer density; the manager is shared, so the last window to switch
+  decides; constructing a window never changes it: one given a manager at another density than its input mode's, as when
+  it opens beside a window in touch mode, leaves it so until its first input, which the density follows even if the mode
+  stays the same: `Window::_densityInherited`).
   The default skin set's sizes are the same in both densities except the hit slop (0 with a pointer, 10 by touch, so a
   24 px control reaches 44 px), so nothing looks different by touch; Desk's differ (see **Desk**). A new style manager
   starts with Pivotal Dark.
