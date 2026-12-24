@@ -26,6 +26,14 @@ namespace psychic_ui {
         _running  = false;
     }
 
+    void Tween::shift(const Channels &by) {
+        for (std::size_t i = 0; i < _count; ++i) {
+            _from.at(i) += by.at(i);
+            _target.at(i) += by.at(i);
+            _value.at(i) += by.at(i);
+        }
+    }
+
     void Tween::retarget(const Channels &target, const Timing &timing, const std::optional<std::chrono::nanoseconds> start) {
         if (timing.instant()) {
             jump(target);
