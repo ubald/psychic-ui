@@ -1064,6 +1064,38 @@ TEST_CASE("The deepest div with a context menu opens its own", "[popup][menu][co
     CHECK(fixture.menu()->rows()[0]->menuItem()->label == "Rename");
 }
 
+TEST_CASE("A disabled div with a context menu opens neither its menu nor its parent's", "[popup][menu][context][disabled]") {
+    ContextMenus fixture{};
+    fixture.inner.contextMenu({Menu::item("Rename", [] {})});
+    fixture.window->requestFocus(&fixture.inner, true);
+    fixture.inner.enabled(false);
+    fixture.layout();
+    REQUIRE(fixture.inner.hasFocus()); // Disabled after it took the focus
+    const auto [x, y] = Popups::center(fixture.inner);
+
+    SECTION("right press") {
+        fixture.press(x, y, MouseButton::RIGHT);
+    }
+    SECTION("right release") {
+        fixture.window->contextMenuOnRelease(true);
+        fixture.press(x, y, MouseButton::RIGHT);
+        fixture.release(x, y, MouseButton::RIGHT);
+    }
+    SECTION("long press") {
+        fixture.window->handleTouchPress(x, y, 0ms);
+        fixture.window->updateGestures(Window::longPressDelay);
+        fixture.layout();
+        fixture.window->handleTouchRelease(x, y, Window::longPressDelay + 100ms);
+    }
+    SECTION("Menu key") {
+        fixture.key(Key::MENU);
+    }
+    SECTION("Shift+F10") {
+        fixture.key(Key::F10, Mod{.shift = true});
+    }
+    CHECK(fixture.menu() == nullptr);
+}
+
 TEST_CASE("A right press elsewhere while a context menu is open opens it there", "[popup][menu][context]") {
     ContextMenus fixture{};
     fixture.inner.contextMenu({Menu::item("Rename", []() {})});

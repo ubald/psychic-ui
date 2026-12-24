@@ -1791,6 +1791,9 @@ namespace psychic_ui {
             if (!div->mouseEnabled() || !div->contextMenuRequested.hasSubscriptions()) {
                 continue;
             }
+            if (!div->enabled() || div->inert()) {
+                return true; // As for a right press, its menu takes the request without opening.
+            }
             int originX = 0;
             int originY = 0;
             div->localToGlobal(originX, originY);

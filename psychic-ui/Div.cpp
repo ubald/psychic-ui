@@ -1682,8 +1682,8 @@ namespace psychic_ui {
             }
         }
 
-        if (_mouseEnabled && ret != MouseEventStatus::Handled && mouseButtonChanged.hasSubscriptions()) {
-            if (!inert()) {
+        if (_mouseEnabled && ret != MouseEventStatus::Handled && (!_enabled || mouseButtonChanged.hasSubscriptions())) {
+            if (_enabled && !inert()) {
                 mouseButtonChanged.emit(local);
             }
             ret = MouseEventStatus::Handled;
@@ -1698,9 +1698,8 @@ namespace psychic_ui {
             return MouseEventStatus::Out;
         }
 
-        // In a disabled container we aren't pressed, so not clicked either, and hear nothing; we still keep the presses
-        // we take from what is around it
-        if (!inert()) {
+        // Disabled here or above, we take no new press. A release is still due for an earlier one.
+        if (_enabled && !inert()) {
             setMouseDown(true);
         }
 
@@ -1726,8 +1725,8 @@ namespace psychic_ui {
             window()->requestFocus(this);
         }
 
-        if (_mouseEnabled && ret != MouseEventStatus::Handled && mousePressed.hasSubscriptions()) {
-            if (!inert()) {
+        if (_mouseEnabled && ret != MouseEventStatus::Handled && (!_enabled || mousePressed.hasSubscriptions())) {
+            if (_enabled && !inert()) {
                 mousePressed.emit(local);
             }
             ret = MouseEventStatus::Handled;
@@ -1775,12 +1774,12 @@ namespace psychic_ui {
 
         // A press that started here ends here, wherever it is released (a drag stops even outside): mouseReleased
         // once, and mouseReleasedOutside first when released outside. A release over us without a press here is ours
-        // unless a child handled it, or we are in a disabled or hidden container.
+        // unless a child handled it, we are disabled or a container around us is disabled or hidden.
         const bool hadSubscriptions = mouseReleased.hasSubscriptions();
         if (wasDown && !isOver) {
             mouseReleasedOutside.emit(local);
         }
-        if (wasDown || (isOver && ret != MouseEventStatus::Handled && !inert())) {
+        if (wasDown || (isOver && ret != MouseEventStatus::Handled && _enabled && !inert())) {
             mouseReleased.emit(local);
             if (isOver && hadSubscriptions) {
                 ret = MouseEventStatus::Handled;
@@ -1802,7 +1801,7 @@ namespace psychic_ui {
             if (child->_parent != this || !child->_mouseDown) {
                 continue;
             }
-            if (shut) {
+            if (shut || !child->_enabled) {
                 child->handleMouseRelease(local);
             } else {
                 child->releaseInert(local);
@@ -1817,8 +1816,8 @@ namespace psychic_ui {
         }
 
         // Only the left button clicks: a right click (or a touch long press, which is one) is for mousePressed
-        // Nor when what is around us was disabled since the press
-        if (!_mouseDown || event.button != MouseButton::LEFT || inert()) {
+        // A disabled div still blocks the click below, even though it didn't take the press.
+        if ((_enabled && !_mouseDown) || event.button != MouseButton::LEFT || inert()) {
             return MouseEventStatus::Over;
         }
 
@@ -1856,7 +1855,7 @@ namespace psychic_ui {
             return MouseEventStatus::Out;
         }
 
-        if (!_mouseDown || inert()) {
+        if ((_enabled && !_mouseDown) || inert()) {
             return MouseEventStatus::Over;
         }
 
@@ -1913,7 +1912,7 @@ namespace psychic_ui {
 
         // The deepest div that asks for it gets it, once
         if (_mouseEnabled && ret != MouseEventStatus::Handled && contextMenuRequested.hasSubscriptions()) {
-            if (!inert()) {
+            if (_enabled && !inert()) {
                 contextMenuRequested.emit(local);
             }
             ret = MouseEventStatus::Handled;
@@ -2113,8 +2112,8 @@ namespace psychic_ui {
             }
         }
 
-        // In a disabled container the wheel changes nothing, so it is left to scroll the content, disabled or not
-        if (_mouseEnabled && ret != MouseEventStatus::Handled && mouseScrolled.hasSubscriptions() && !inert()) {
+        // Disabled here or above, leave the wheel to scroll the content.
+        if (_mouseEnabled && ret != MouseEventStatus::Handled && mouseScrolled.hasSubscriptions() && _enabled && !inert()) {
             mouseScrolled.emit(local);
             ret = MouseEventStatus::Handled;
         }
@@ -2154,7 +2153,7 @@ namespace psychic_ui {
         }
 
         if (_mouseEnabled && ret != MouseEventStatus::Handled && zoomed.hasSubscriptions()) {
-            if (!inert()) {
+            if (_enabled && !inert()) {
                 zoomed.emit(local);
             }
             ret = MouseEventStatus::Handled;

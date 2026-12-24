@@ -26,7 +26,7 @@ namespace psychic_ui {
 
         mouseReleased.subscribe(
             [this] {
-                if (_enabled && !_toggle) {
+                if (!_toggle) {
                     updateSelected(false);
                 }
             }
