@@ -5,7 +5,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <psychic-ui/DragPayload.hpp>
 #include <psychic-ui/Overlay.hpp>
+#include <psychic-ui/Popup.hpp>
 #include <psychic-ui/components/Button.hpp>
+#include <psychic-ui/components/Label.hpp>
 #include <psychic-ui/components/Menu.hpp>
 #include <psychic-ui/components/Range.hpp>
 #include <psychic-ui/components/TextInput.hpp>
@@ -180,6 +182,196 @@ TEST_CASE("a pass-through div in a disabled container stays disabled under a men
     p.click(50, 30);
     CHECK(p.clicks == 0);
 }
+
+// region Behind a click-through container (UB-163)
+
+namespace {
+    /**
+     * The panel ignores the mouse itself, only its children take it, and `outer`, around it, counts what reaches it
+     */
+    struct ClickThrough : Shut {
+        int outerPresses{0};
+        int outerChanges{0};
+        int outerClicks{0};
+        int outerDoubleClicks{0};
+        int outerMenus{0};
+
+        ClickThrough() {
+            panel.mouseEnabled(false);
+            outer.onMousePress([this] { ++outerPresses; })
+                 .onMouseButtonChange([this] { ++outerChanges; })
+                 .onClick([this] { ++outerClicks; })
+                 .onDoubleClick([this] { ++outerDoubleClicks; })
+                 .onContextMenuRequest([this] { ++outerMenus; });
+        }
+
+        void doubleClick(float x, float y) {
+            for (const unsigned count: {1u, 2u}) {
+                window->handleMouseButtonChange({.x = x, .y = y, .button = MouseButton::LEFT, .down = true, .clickCount = count});
+                window->handleMouseButtonChange({.x = x, .y = y, .button = MouseButton::LEFT, .down = false, .clickCount = count});
+            }
+        }
+    };
+}
+
+TEST_CASE("a click in a disabled container that ignores the mouse doesn't reach what is behind it", "[div][inert][mouse]") {
+    ClickThrough p;
+    int          doubleClicks = 0;
+    Div         *target       = &p.button;
+
+    SECTION("on a control in a group") {}
+    SECTION("on a child of the container") {
+        auto &child = p.panel.add<Div>();
+        Shut::place(child, 10, 10, 100, 40);
+        child.onClick([&] { ++p.clicks; });
+        target = &child;
+    }
+    SECTION("in nested containers that ignore the mouse") {
+        p.group.mouseEnabled(false);
+    }
+    SECTION("on a control disabled itself too") {
+        p.button.enabled(false);
+    }
+    target->onDoubleClick([&] { ++doubleClicks; });
+    p.panel.enabled(false);
+    p.sys.layout();
+    p.doubleClick(50, 30);
+    CHECK(p.clicks == 0);
+    CHECK(doubleClicks == 0);
+    CHECK(p.outerClicks == 0);
+    CHECK(p.outerDoubleClicks == 0);
+    CHECK(p.outerPresses == 0);
+
+    // Enabled again, it is clicked, and what is behind still isn't
+    target->enabled(true);
+    p.panel.enabled(true);
+    p.sys.layout();
+    p.doubleClick(50, 30);
+    CHECK(p.clicks == 2);
+    CHECK(doubleClicks == 1);
+    CHECK(p.outerClicks == 0);
+    CHECK(p.outerDoubleClicks == 0);
+}
+
+TEST_CASE("a tap in a disabled container that ignores the mouse doesn't reach what is behind it", "[div][inert][touch]") {
+    ClickThrough p;
+    p.panel.enabled(false);
+    p.sys.layout();
+    p.window->handleTouchPress(50, 30, 1s);
+    p.window->handleTouchRelease(50, 30, 1050ms);
+    CHECK(p.clicks == 0);
+    CHECK(p.outerClicks == 0);
+}
+
+TEST_CASE("a container that ignores the mouse disabled mid-press: nothing is clicked", "[div][inert][mouse]") {
+    ClickThrough p;
+    p.sys.layout();
+    p.press(50, 30);
+    p.panel.enabled(false);
+    p.sys.layout();
+    p.release(50, 30);
+    CHECK(p.clicks == 0);
+    CHECK(p.outerClicks == 0);
+}
+
+TEST_CASE("presses and context menus in a disabled container that ignores the mouse stay there", "[div][inert][mouse]") {
+    ClickThrough p;
+    int          menus = 0;
+    p.button.onMousePress([] {}).onMouseButtonChange([] {}).onContextMenuRequest([&] { ++menus; });
+    p.panel.enabled(false);
+    p.sys.layout();
+    for (const auto button: {MouseButton::LEFT, MouseButton::RIGHT}) {
+        p.press(50, 30, button);
+        p.release(50, 30, button);
+    }
+    CHECK(menus == 0);
+    CHECK(p.outerPresses == 0);
+    CHECK(p.outerChanges == 0);
+    CHECK(p.outerMenus == 0);
+    CHECK(p.outerClicks == 0);
+}
+
+TEST_CASE("what takes no click in a disabled container that ignores the mouse lets it through", "[div][inert][mouse]") {
+    ClickThrough p;
+    p.panel.enabled(false);
+
+    SECTION("the container and a div with no subscriber") {}
+    SECTION("a label") {
+        Shut::place(p.group.add<Label>("Label"), 200, 200, 100, 40);
+    }
+    SECTION("a control that ignores the mouse") {
+        auto &ignored = p.group.add<Div>();
+        Shut::place(ignored, 200, 200, 100, 40);
+        ignored.onClick([&] { ++p.clicks; }).mouseEnabled(false);
+    }
+    SECTION("a control hidden itself") {
+        auto &hidden = p.group.add<Div>();
+        Shut::place(hidden, 200, 200, 100, 40);
+        hidden.onClick([&] { ++p.clicks; }).visible(false);
+    }
+    p.sys.layout();
+    p.doubleClick(220, 220);
+    CHECK(p.clicks == 0);
+    CHECK(p.outerClicks == 2);
+    CHECK(p.outerDoubleClicks == 1);
+}
+
+TEST_CASE("a hidden container lets clicks through to what is behind it", "[div][inert][mouse]") {
+    for (const auto shut: {hide, undisplay}) {
+        ClickThrough p;
+        shut(p.panel);
+        p.sys.layout();
+        p.click(50, 30);
+        CHECK(p.clicks == 0);
+        CHECK(p.outerClicks == 1);
+    }
+}
+
+TEST_CASE("the wheel over a control in a disabled container that ignores the mouse scrolls what is around it", "[div][inert][scroll]") {
+    ClickThrough p;
+    int          wheels = 0;
+    p.button.onMouseScroll([&] { ++wheels; });
+    p.outer.overflow(Overflow::Scroll).add<Div>().size(800, 1000).shrink(0);
+    p.panel.enabled(false).shrink(0);
+    p.sys.layout();
+    p.window->handleMouseScroll({.x = 50, .y = 30, .scrollY = -1});
+    CHECK(wheels == 0);
+    CHECK(p.outer.scrollY() < 0);
+}
+
+TEST_CASE("a click in a disabled container of a popup doesn't reach what is behind it", "[div][inert][popup]") {
+    Shut p;
+    int  popupClicks  = 0;
+    int  windowClicks = 0;
+    int  outerClicks  = 0;
+    p.window->onClick([&] { ++windowClicks; });
+    p.outer.onClick([&] { ++outerClicks; });
+    auto &popup = p.window->overlay().open<Popup>();
+    Shut::place(popup, 400, 300, 300, 200);
+    auto &panel   = popup.add<Div>().size(300, 200).mouseEnabled(false).enabled(false);
+    auto &control = panel.add<Div>();
+    Shut::place(control, 10, 10, 100, 40);
+    control.onClick([&] { ++p.clicks; });
+
+    SECTION("behind it, the popup") {
+        popup.onClick([&] { ++popupClicks; });
+        p.sys.layout();
+        p.click(450, 330);
+        CHECK(popupClicks == 0);
+        p.click(650, 450); // The panel's empty part
+        CHECK(popupClicks == 1);
+    }
+    SECTION("behind it, the window: the popup ignores the mouse too") {
+        popup.mouseEnabled(false).dismissOnOutsidePress(false); // A press on it counts as outside
+        p.sys.layout();
+        p.click(450, 330);
+    }
+    CHECK(p.clicks == 0);
+    CHECK(windowClicks == 0);
+    CHECK(outerClicks == 0);
+}
+
+// endregion
 
 // region Drag and drop
 

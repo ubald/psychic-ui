@@ -1817,8 +1817,10 @@ namespace psychic_ui {
         }
 
         // Only the left button clicks: a right click (or a touch long press, which is one) is for mousePressed
-        // Nor when what is around us was disabled since the press
-        if (!_mouseDown || event.button != MouseButton::LEFT || inert()) {
+        // In a disabled container we were never pressed, but still take the clicks we would if it were enabled, without
+        // telling anyone: the container may ignore the mouse itself, and let them through to what is behind it
+        const bool shut = inert();
+        if ((!_mouseDown && !shut) || event.button != MouseButton::LEFT) {
             return MouseEventStatus::Over;
         }
 
@@ -1841,7 +1843,7 @@ namespace psychic_ui {
 
         // Disabled, we take the click without telling anyone: it is not for what is underneath either
         if (_mouseEnabled && ret != MouseEventStatus::Handled && (!_enabled || clicked.hasSubscriptions())) {
-            if (_enabled) {
+            if (_enabled && !shut) {
                 clicked.emit(local);
             }
             ret = MouseEventStatus::Handled;
@@ -1856,7 +1858,8 @@ namespace psychic_ui {
             return MouseEventStatus::Out;
         }
 
-        if (!_mouseDown || inert()) {
+        const bool shut = inert(); // As in handleClick
+        if (!_mouseDown && !shut) {
             return MouseEventStatus::Over;
         }
 
@@ -1879,7 +1882,7 @@ namespace psychic_ui {
 
         // Disabled, as in handleClick
         if (_mouseEnabled && ret != MouseEventStatus::Handled && (!_enabled || doubleClicked.hasSubscriptions())) {
-            if (_enabled) {
+            if (_enabled && !shut) {
                 doubleClicked.emit(local);
             }
             ret = MouseEventStatus::Handled;
