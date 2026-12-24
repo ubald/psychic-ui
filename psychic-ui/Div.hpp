@@ -158,10 +158,9 @@ namespace psychic_ui {
         template<class T, class... Args>
         requires (std::derived_from<T, Div> && std::constructible_from<T, Args...>)
         T &add(Args &&... args) {
-            auto child = std::make_shared<T>(std::forward<Args>(args)...);
-            T    &ref  = *child;
-            insertChild(childCount(), std::move(child));
-            return ref;
+            const auto child = std::make_shared<T>(std::forward<Args>(args)...);
+            insertChild(childCount(), child);
+            return *child;
         }
 
         /**
@@ -169,26 +168,25 @@ namespace psychic_ui {
          * std::invalid_argument for no child. A child that has a parent leaves it first (this one too: the index is
          * then among the other children), as the DOM moves a node. What leaves along with it (a SidebarItem's nested
          * items) isn't among them: past the end of what stays, the child goes back where it was before the throw.
-         * @return The child
+         * @return The child, valid while this div or the caller holds it: a handler that adding it calls (of the
+         * selection, for a row already selected) may have removed it, so keep a shared_ptr to use it then
          */
         template<class T>
         requires std::derived_from<T, Div>
         T &add(unsigned int index, std::shared_ptr<T> child) {
-            T *const added = child.get(); // Null until insertChild checks it
-            insertChild(index, std::move(child));
-            return *added;
+            insertChild(index, child); // Throws for no child
+            return *child;
         }
 
         /**
          * Add an existing child last (moved there if it is one already), std::invalid_argument for no child
-         * @return The child
+         * @return The child, valid while this div or the caller holds it, as for `add(index, child)`
          */
         template<class T>
         requires std::derived_from<T, Div>
         T &add(std::shared_ptr<T> child) {
-            T *const added = child.get(); // Null until insertChild checks it
-            insertChild(std::nullopt, std::move(child));
-            return *added;
+            insertChild(std::nullopt, child); // Throws for no child
+            return *child;
         }
 
         /**
@@ -932,6 +930,13 @@ namespace psychic_ui {
 
         virtual void added();
         virtual void removed();
+
+        /**
+         * It is all the way in its parent: its `added()` and the parent's `childAdded` ran, and it has its first
+         * style. Adding it does nothing more after this, so what may call the app goes here rather than in
+         * `added()`: a handler is free to remove it, move it, or free its parent.
+         */
+        virtual void joined();
 
         /**
          * A child joined this div, by any path (`add`, or moved here from another parent): it is in the children,

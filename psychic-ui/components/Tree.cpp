@@ -201,6 +201,13 @@ namespace psychic_ui {
         }
     }
 
+    void TreeNode::joined() {
+        Div::joined();
+        if (Tree *t = tree()) {
+            t->selectAdopted(*this);
+        }
+    }
+
     void TreeNode::updateLevel(const float indent) {
         if (const TreeNode *parentNode = this->parentNode()) {
             _level = parentNode->_level + 1;
@@ -284,6 +291,16 @@ namespace psychic_ui {
         if (!_tabStop || !_selection) {
             updateTabStop(); // The first visible row, which may have changed
         }
+    }
+
+    void Tree::selectAdopted(TreeNode &node) {
+        std::vector<TreeNode *> subtree{};
+        allNodes(node, subtree);
+        std::vector<SelectableRow *> joined{};
+        for (const TreeNode *n: subtree) {
+            joined.push_back(n->_row);
+        }
+        selectJoined(joined);
     }
 
     void Tree::collapsed(TreeNode &node) {

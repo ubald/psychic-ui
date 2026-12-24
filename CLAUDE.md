@@ -545,32 +545,35 @@ lives in `namespace psychic_ui`.
   `childRemoved` after its `removed()`, from `add`, `remove`, `removeAll` or a move to another parent), and `Overlay`
   and `ToastStack` track and untrack there (`Div::trackChild`, `untrackChild`), the overlay also setting and clearing
   each popup's `_overlay` (which `isOpen()` reads); so a popup or toast added with a plain `add` is tracked, and a
-  subclass overriding `removed()` owes nothing. `overlay.open<T>(args...)` (or `open(shared_ptr)`) adds one on top and
-  calls its `opened()` (where it takes the focus), and its `laidOut()` after the next layout (when what was added after
-  `open` is there), `popup.close()` closes it (the popups it owns first, `owner(popup)`: a submenu) and emits `closed`.
-  **Entering and leaving**: a popup has the `entering` starting class (`Div::startingClass`), and once placed its side
-  as a class (`side-bottom`, `side-top`, `side-right`, `side-left`) and its transform origin at its anchor (the anchor's
-  middle on its facing edge, Base UI's `--transform-origin`), so a menu scales from its trigger and a context menu from
-  the pointer. `close()` is an `exit("exiting")`: the popup is closed at once for everything (`isOpen()` false,
-  `modal()` false, no mouse, out of `focusScope`, `popups()`, `top<T>()`, `pressOutside`, `dismissTop`, `closeAll`; the
-  focus goes back now; `closed` is emitted now, so `Window::menuClosed`, a select's `open` class and `isOpen()` follow
-  at once) but stays in the overlay, where it was placed, until its and its descendants' transitions end, then is
-  removed (its `removed()`); without exit rules, never painted, or with reduced motion it is removed at once. Opening it
-  again while it leaves (`overlay.open(popup)`) cancels the exit and raises it without re-adding it: its transitions
-  head back from where they are; a menu does this for the submenu of the row it is hovered back onto, the window for the
-  tooltip of the same div. A popup is placed beside an anchor, a div (`anchor(div)`, held weakly: it closes when the div
-  leaves the window) or a point in window coordinates (`anchor(x, y)`), on a `side` (`Side::Bottom`, `Top`, `Right`,
-  `Left`) with an `alignment` (`PopupAlign::Start`, `Center`, `End`), `sideOffset` and `alignOffset`, by `placePopup` (a
-  pure function: it flips to the opposite side when it doesn't fit and that side fits or has more room, then shifts
-  along the side to stay inside the window less `collisionPadding`, 12); `updateStylesAndLayout` places the anchored
-  popups after the layout (`Overlay::place`) and lays out again when one moved, every frame, so a popup follows its
-  anchor; `placedSide()` and `anchorRect()` say where it went (a tooltip's arrow). Unanchored, a popup sits where its
-  style puts it (a dialog fills the overlay, the toasts' stack is in a corner). Mouse input: the overlay only takes it
-  where a popup does (`Overlay::dispatch`, topmost first; a popup with neither `mouseEnabled` nor `mouseChildren` lets
-  it through, a tooltip), and everywhere under a `modal` popup, which keeps it from the content and the popups under it
-  except its `passThrough(div)` divs (a menu bar, so that hovering another trigger switches menus); the window's hit
-  path (`hitPath`, used by hit slop, touch panning and tooltips) follows the same rule, and `isDragArea` is false under
-  a modal popup or on a popup. Dismissal: before a press is dispatched, `Window::handleMouseButtonChange` calls
+  subclass overriding `removed()` owes nothing. A child's own last hook is `joined()`, once it is all the way in (after
+  `childAdded` and its first style): what may call the app as a div is added goes there, not in `added()`, since a
+  handler may remove the div or free its parent; so the div `add` returns may have left, or be freed when nothing else
+  holds it. `overlay.open<T>(args...)` (or `open(shared_ptr)`) adds one on top and calls its `opened()` (where it takes
+  the focus), and its `laidOut()` after the next layout (when what was added after `open` is there), `popup.close()`
+  closes it (the popups it owns first, `owner(popup)`: a submenu) and emits `closed`. **Entering and leaving**: a popup
+  has the `entering` starting class (`Div::startingClass`), and once placed its side as a class (`side-bottom`,
+  `side-top`, `side-right`, `side-left`) and its transform origin at its anchor (the anchor's middle on its facing edge,
+  Base UI's `--transform-origin`), so a menu scales from its trigger and a context menu from the pointer. `close()` is
+  an `exit("exiting")`: the popup is closed at once for everything (`isOpen()` false, `modal()` false, no mouse, out of
+  `focusScope`, `popups()`, `top<T>()`, `pressOutside`, `dismissTop`, `closeAll`; the focus goes back now; `closed` is
+  emitted now, so `Window::menuClosed`, a select's `open` class and `isOpen()` follow at once) but stays in the overlay,
+  where it was placed, until its and its descendants' transitions end, then is removed (its `removed()`); without exit
+  rules, never painted, or with reduced motion it is removed at once. Opening it again while it leaves
+  (`overlay.open(popup)`) cancels the exit and raises it without re-adding it: its transitions head back from where they
+  are; a menu does this for the submenu of the row it is hovered back onto, the window for the tooltip of the same div.
+  A popup is placed beside an anchor, a div (`anchor(div)`, held weakly: it closes when the div leaves the window) or a
+  point in window coordinates (`anchor(x, y)`), on a `side` (`Side::Bottom`, `Top`, `Right`, `Left`) with an `alignment`
+  (`PopupAlign::Start`, `Center`, `End`), `sideOffset` and `alignOffset`, by `placePopup` (a pure function: it flips to
+  the opposite side when it doesn't fit and that side fits or has more room, then shifts along the side to stay inside
+  the window less `collisionPadding`, 12); `updateStylesAndLayout` places the anchored popups after the layout
+  (`Overlay::place`) and lays out again when one moved, every frame, so a popup follows its anchor; `placedSide()` and
+  `anchorRect()` say where it went (a tooltip's arrow). Unanchored, a popup sits where its style puts it (a dialog fills
+  the overlay, the toasts' stack is in a corner). Mouse input: the overlay only takes it where a popup does
+  (`Overlay::dispatch`, topmost first; a popup with neither `mouseEnabled` nor `mouseChildren` lets it through, a
+  tooltip), and everywhere under a `modal` popup, which keeps it from the content and the popups under it except its
+  `passThrough(div)` divs (a menu bar, so that hovering another trigger switches menus); the window's hit path
+  (`hitPath`, used by hit slop, touch panning and tooltips) follows the same rule, and `isDragArea` is false under a
+  modal popup or on a popup. Dismissal: before a press is dispatched, `Window::handleMouseButtonChange` calls
   `Overlay::pressOutside`, which closes, topmost first, the popups the press is outside of (outside their `surface()`, a
   dialog's panel) that `dismissOnOutsidePress` (the default), stopping at one it is inside of, a pass-through div, or a
   modal popup that stays; when that closed a modal popup, the press and its release go no further, except a right press
@@ -946,10 +949,11 @@ lives in `namespace psychic_ui`.
   `Range RangeSkinBase .track`), which binds them to those skins. Widgets are in `psychic-ui/components/`.
 - **Lists** (`components/Rows.hpp`, `List.hpp`, `DataGrid.hpp`, `Tree.hpp`): `List`, `DataGrid` and `Tree` are
   `RowGroup`s, with a single selection among their `SelectableRow` descendants (the `selected` class; `select(row)` or
-  `select(index)`, `selection()`, `selectedIndex()`; a click selects) and the keyboard: one row is in the Tab order (the
-  selection, else the first; picked again each time Tab looks for its next stop, `Div::updateTabStops`), the keyboard
-  only going to rows that are enabled, visible and displayed, as what holds them in the group is (`RowGroup::reaches`);
-  Up, Down, Home and End move the focus and the selection and scroll the row into view in its nearest scrolling ancestor
+  `select(index)`, `selection()`, `selectedIndex()`; a click selects; a row already selected as it is added becomes the
+  selection once it has joined, `RowGroup::selectJoined`) and the keyboard: one row is in the Tab order (the selection,
+  else the first; picked again each time Tab looks for its next stop, `Div::updateTabStops`), the keyboard only going to
+  rows that are enabled, visible and displayed, as what holds them in the group is (`RowGroup::reaches`); Up, Down, Home
+  and End move the focus and the selection and scroll the row into view in its nearest scrolling ancestor
   (`Div::scrollIntoView`), Space selects the focused row (a group whose `selectionFollowsFocus()` is false, the sidebar,
   only moves the focus, and Enter or Space is its own); keys reach the group because the window gives them to the
   deepest subscriber on the focus path. Their event is `onSelectionChange`/`selectionChanged` (typed: `ListRow *`,

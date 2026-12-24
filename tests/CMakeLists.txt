@@ -86,6 +86,7 @@ if (PSYCHIC_UI_BUILD_TESTS)
         components/window_controls_tests.cpp
         components/button_state_tests.cpp
         components/list_tests.cpp
+        components/row_join_tests.cpp
         components/input_tests.cpp
         components/range_tests.cpp
         components/scroll_bar_tests.cpp

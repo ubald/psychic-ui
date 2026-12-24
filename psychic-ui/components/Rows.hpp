@@ -50,6 +50,7 @@ namespace psychic_ui {
 
         void updateSelected(bool selected);
         void added() override;
+        void joined() override;
 
         /**
          * Whether this click selects it (true): a row that acts instead (a sidebar item opening a menu, or the
@@ -163,9 +164,17 @@ namespace psychic_ui {
 
         /**
          * A row joined the group: the first one is the Tab stop until there is a selection. A subclass that adds
-         * rows inside containers already built calls it for them (they joined nothing when they were added).
+         * rows inside containers already built calls it for them (they joined nothing when they were added), then
+         * `selectJoined`.
          */
         void rowAdded(SelectableRow *row);
+
+        /**
+         * Among rows that just joined, the one selected before that (the last of several) becomes the group's
+         * selection. From `joined()`, once they are all the way in, and last: the selection's handler may remove,
+         * and so free, them or us.
+         */
+        void selectJoined(const std::vector<SelectableRow *> &joined);
 
         /**
          * Put a single row in the Tab order: this one, else `restingTabStop()`, else the first row, these two only
