@@ -2047,7 +2047,7 @@ namespace psychic_ui {
         const auto lost   = _focusLost.lock();
         const Div *origin = lost && lost->parent() == focusedDiv() ? lost.get() : focusedDiv();
         std::vector<Div *> list{};
-        // Within the topmost popup that traps the focus (a menu, a dialog), otherwise the app
+        // Within the popup that traps the focus (a menu, a dialog), otherwise the app
         if (Popup *scope = _overlay->focusScope()) {
             focusables(scope, list);
         } else {

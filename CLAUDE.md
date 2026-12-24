@@ -387,8 +387,8 @@ lives in `namespace psychic_ui`.
   is around the container (even one that ignores the mouse itself, `mouseEnabled(false)`); what
   was pressed in it is released, without a click, on the next move or release, which ends its drag. A disabled container
   still scrolls (the wheel, a finger), over its controls too, which don't get the wheel. Tab and Shift+Tab
-  (`Window::focusNext`) move the focus through the divs that take it (focusEnabled, enabled, visible; the topmost
-  popup's that traps the focus, a menu or a dialog, else the app's), in document order, wrapping around, going on from
+  (`Window::focusNext`) move the focus through the divs that take it (focusEnabled, enabled, visible) in the popup
+  chosen by `Overlay::focusScope`, else in the app, in document order, wrapping around, going on from
   the focused div's place whether or not it takes the focus (a label pressed, a control hidden since), or from that of
   the disabled or hidden div the focus path stopped at the parent of (`_focusLost`); a removed div's place is its
   parent's; focus moved by the keyboard sets `Window::focusVisible()`, which `:focus-visible` also requires (like CSS's:
@@ -609,7 +609,9 @@ lives in `namespace psychic_ui`.
   popup that `dismissOnEscape` before the focus path sees the key (`Overlay::dismissTop`), unless a div on the focus
   path has a use for it (`Div::takesEscape()`: a `SearchField` clears editable text, a `NumberStepper` whose typed text
   isn't its value reverts), as browsers do: then the key goes to the focus path, and the next Escape closes the popup.
-  Focus: `trapFocus` keeps Tab within the topmost popup that traps it (`Overlay::focusScope`); a popup notes what had
+  `Overlay::focusScope` keeps Tab and Shift+Tab in the topmost open popup with `trapFocus`, except when a non-modal
+  popup leaves the focus in its owner. Then Tab stays with the focused owner, even through several levels of submenus.
+  A modal popup that traps the focus always stops the search. A popup notes what had
   the focus when it opened and, closing with the focus inside it, gives it back (`restoreFocus`, the default), with a
   ring only while the keyboard moves the focus (`focusVisible()` as it closes): not for Escape alone in a popup opened
   with the mouse, nor after a press, which `pressOutside` makes the focus not visible for. `Window::updatePopups(now)`
