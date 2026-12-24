@@ -531,9 +531,11 @@ lives in `namespace psychic_ui`.
   fling (`touchAbort`, the one place that does), then both pinch (a touch drag ignores it instead, and goes on)
   (`TouchPhase::Pinching`): their moves are recorded and the next `updateGestures` emits one `ZoomEvent` (`source`
   `Touch`) for them, around their center, `scale` their distance's change and `pan` their center's move (a finger
-  lifting emits its last moves at once). Lifting either ends the pinch, and the other finger does nothing until it
-  lifts; a third finger is ignored. A pen is a mouse in pen mode (tip left, barrel buttons right and middle). GLFW has
-  no touch input: its adapter never changes the mode. A focused text field that can be typed into (enabled, not
+  lifting emits its last moves at once). Lifting either ends the pinch; a third finger is ignored. The window keeps the
+  ids of all the fingers down (`_fingers`): once a gesture is over (a pinch, a touch drag, or one that another device's
+  drag aborted), those still down and any landing beside them do nothing until all have lifted (`TouchPhase::Ignored`),
+  and only then may the density change. A pen is a mouse in pen mode (tip left, barrel buttons right and middle). GLFW
+  has no touch input: its adapter never changes the mode. A focused text field that can be typed into (enabled, not
   read-only) tells the system window its caret's line in every input mode, so the on-screen keyboard avoids it and an
   input method places its candidates by it. `TextFieldBase::updateTextInputArea` reports it when text input starts and
   when the caret moves, waiting for layout if needed. The window checks again after layout, scrolling or a resize,
@@ -688,12 +690,12 @@ lives in `namespace psychic_ui`.
   has the `dragging` class, every target accepting the payload `drop-target`, the deepest accepting one under the
   pointer `drag-over` (found on the hit path, so modal popups block; as with hovering, a div that ignores the mouse lets
   the target behind it take the drop); a source or target must take the mouse (`mouseEnabled`, its ancestors'
-  `mouseChildren`) and, like its ancestors, be enabled, visible and not `exiting()` (`takesDrags` in
+  `mouseChildren`) and, like its ancestors, be enabled, visible, displayed and not `exiting()` (`takesDrags` in
   `DragAndDropManager.cpp`), checked again on every move for targets, while a live drag only loses its source when it
   leaves; signals `dragStarted`, `dragEntered`, `dragMoved`, `dragExited`, `dropped`, `dragEnded` (`DragEvent`,
   `accepted` on a drop) with their `on…` subscribers; cursor `Move` or `NotAllowed`. Only the device that pressed it
   (the mouse, a pen or that finger: `DragAndDrop::heldBy`) moves, drops or releases it: another's moves do nothing, not
-  even hover, and a finger already down when the mouse or a pen starts one does nothing more until it lifts. Escape, the
+  even hover, and fingers already down when the mouse or a pen starts one do nothing more until all lift. Escape, the
   window losing the focus, the press of another button or device (a finger landing too), which then goes nowhere, its
   release included, or `cancelDrag()` cancel it; one only armed is disarmed by another device's press, an ordinary one.
   A `DragPreview` popup (`Window::dragPreview()`, no mouse input, no focus) shows the payload's `preview` div or a chip

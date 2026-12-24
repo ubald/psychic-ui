@@ -302,7 +302,8 @@ namespace psychic_ui {
         if (_windowVisible != value) {
             _windowVisible = value;
             if (_windowVisible && _touchPhase != TouchPhase::None) {
-                touchAbort(); // The finger may have lifted unseen while the window was hidden
+                _fingers.clear(); // They may have lifted unseen while the window was hidden
+                touchAbort();
             }
             if (_systemWindow) {
                 _systemWindow->setVisible(_windowVisible);
@@ -905,8 +906,7 @@ namespace psychic_ui {
             // It just started
             hideTooltip(false);
             if (_touchPhase != TouchPhase::None) {
-                touchAbort(); // A finger already down beside the mouse or the pen does nothing more until it lifts
-                _touchPhase = TouchPhase::Ignored;
+                touchAbort(); // Fingers already down beside the mouse or the pen do nothing more until they lift
             }
         }
         return taken;
@@ -1151,6 +1151,9 @@ namespace psychic_ui {
         // As any other device's press, a finger landing cancels the mouse's or a pen's drag and does nothing else, or
         // disarms one only armed and stays an ordinary touch
         const bool cancels = _drags.interrupt(touchEvent(x, y, MouseButton::LEFT, true));
+        if (std::ranges::find(_fingers, finger) == _fingers.end()) {
+            _fingers.push_back(finger);
+        }
         switch (_touchPhase) {
             case TouchPhase::None:
                 break;
@@ -1167,7 +1170,7 @@ namespace psychic_ui {
                 return;
 
             default:
-                return; // A third finger, or one beside a finger that does nothing
+                return; // A third finger, or one beside fingers that do nothing
         }
         _touchFinger = finger;
         _touchStartX = _touchX = x;
@@ -1285,15 +1288,13 @@ namespace psychic_ui {
         handleZoom(zoom);
     }
 
-    void Window::pinchEnd(const std::uint64_t finger) {
+    void Window::pinchEnd() {
         pinchZoom();
-        if (finger == _touchFinger) {
-            // The second finger is the one left
-            _touchFinger = _pinchFinger;
-            _touchX      = _pinchX;
-            _touchY      = _pinchY;
-        }
-        _touchPhase = TouchPhase::Ignored;
+        _touchPhase = phaseAfterGesture();
+    }
+
+    Window::TouchPhase Window::phaseAfterGesture() const {
+        return _fingers.empty() ? TouchPhase::None : TouchPhase::Ignored;
     }
 
     void Window::touchEnd() {
@@ -1301,7 +1302,7 @@ namespace psychic_ui {
         if (!dragAndDrop().active()) {
             handleMouseExit(touchEvent(_touchX, _touchY));
         }
-        _touchPhase = TouchPhase::None;
+        _touchPhase = phaseAfterGesture();
         if (_touchTooltip) {
             hideTooltip(false);
             _tooltipTarget.reset();
@@ -1381,7 +1382,7 @@ namespace psychic_ui {
 
             case TouchPhase::Dragging:
                 if (!_drags.move(x, y, InputMode::Touch)) {
-                    _touchPhase = TouchPhase::Ignored; // Cancelled meanwhile: nothing more until it lifts
+                    _touchPhase = phaseAfterGesture(); // Cancelled meanwhile
                 }
                 break;
 
@@ -1402,10 +1403,17 @@ namespace psychic_ui {
     }
 
     void Window::handleTouchRelease(const float x, const float y, const GestureTime time, const std::uint64_t finger) {
+        std::erase(_fingers, finger);
         if (_touchPhase == TouchPhase::Pinching) {
             if (finger == _touchFinger || finger == _pinchFinger) {
                 handleTouchMove(x, y, time, finger); // Where it lifted
-                pinchEnd(finger);
+                pinchEnd();
+            }
+            return;
+        }
+        if (_touchPhase == TouchPhase::Ignored) {
+            if (_fingers.empty()) {
+                touchEnd(); // The last one
             }
             return;
         }
@@ -1447,9 +1455,16 @@ namespace psychic_ui {
     }
 
     void Window::handleTouchCancel(const GestureTime /*time*/, const std::uint64_t finger) {
+        std::erase(_fingers, finger);
         if (_touchPhase == TouchPhase::Pinching) {
             if (finger == _touchFinger || finger == _pinchFinger) {
-                pinchEnd(finger);
+                pinchEnd();
+            }
+            return;
+        }
+        if (_touchPhase == TouchPhase::Ignored) {
+            if (_fingers.empty()) {
+                touchEnd(); // The last one
             }
             return;
         }

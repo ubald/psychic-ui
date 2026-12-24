@@ -424,7 +424,8 @@ namespace psychic_ui {
          * A second finger ends the first one's gesture without a click, a tap or a fling (except a drag, which
          * ignores it), and both pinch: the next `updateGestures` after they moved emits a `ZoomEvent` around their
          * center (`scale` their distance's change, `pan` their center's move), one for all the moves in between.
-         * Lifting either ends the pinch, and the other does nothing until it lifts. Other fingers are ignored.
+         * Lifting either ends the pinch. Other fingers are ignored. Once a gesture is over, the fingers still down, and
+         * those landing beside them, do nothing until all have lifted.
          */
         void handleTouchPress(float x, float y, GestureTime time, std::uint64_t finger = 0);
         void handleTouchMove(float x, float y, GestureTime time, std::uint64_t finger = 0);
@@ -963,10 +964,11 @@ namespace psychic_ui {
             Panning,  // Scrolling _panTarget
             Pinching, // Two fingers down: zooming
             Dragging, // Dragging from a drag source, since a long press on it
-            Ignored   // Stopped kinetic scrolling, or left of a pinch: nothing more until it lifts
+            Ignored   // The gesture is over, or was none (it stopped kinetic scrolling): nothing until all have lifted
         };
 
         TouchPhase                _touchPhase{TouchPhase::None};
+        std::vector<std::uint64_t> _fingers{};       // The ids of all the fingers down, followed or not
         std::uint64_t             _touchFinger{0};   // The first finger's id
         std::uint64_t             _pinchFinger{0};   // The second finger's id, while pinching
         float                     _pinchX{0};        // And where it is
@@ -993,13 +995,18 @@ namespace psychic_ui {
         void touchEnd();
 
         /**
+         * What a gesture leaves: fingers still down do nothing until they have all lifted
+         */
+        [[nodiscard]] TouchPhase phaseAfterGesture() const;
+
+        /**
          * A long press: starts a drag from the drag source where the finger landed
          * @return whether a drag started, which then takes the finger's moves and its lifting
          */
         bool touchDragStart();
 
         /**
-         * End the first finger's gesture without a click, a tap or a fling, the finger still down: a press is
+         * End the first finger's gesture without a click, a tap or a fling, whether or not it is still down: a press is
          * released without clicking, a pan stops, a pending tap or long press is dropped
          */
         void touchAbort();
@@ -1017,7 +1024,7 @@ namespace psychic_ui {
         /**
          * A pinch's finger lifted: its last moves zoom, and the other finger does nothing more until it lifts
          */
-        void pinchEnd(std::uint64_t finger);
+        void pinchEnd();
 
         /**
          * Scroll the pan target, keeping the fractions for the next move
