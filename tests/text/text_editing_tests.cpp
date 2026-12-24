@@ -439,6 +439,37 @@ TEST_CASE("TextEditing revised keeps the caret where one types", "[text][editing
     CHECK(revised("abc", 2, "") == 0);
     CHECK(revised("abc", 1, grinning) == 0);   // Not inside a grapheme
 
+    SECTION("UB-157: the same suffix can change length with case") {
+        CHECK(revised("1\u00DF", 1, "SS") == 0);
+        CHECK(revised("1\u0149", 1, "\u02BCN") == 0);
+        CHECK(revised("a1\uFB01", 2, "AFI") == 1);
+        CHECK(revised("A12\u0130", 3, "ai\u0307") == 1);
+        CHECK(revised("a1SS", 2, "A\u00DF") == 1);
+        CHECK(revised("1FI", 1, "\uFB01") == 0); // Shorter than the original suffix
+        CHECK(revised("\u00DF\uFB01", 1, "SSFI") == 2); // Both sides grow
+        CHECK(revised("SS\uFB01", 2, "\u00DFFI") == 1); // Same total length
+        CHECK(revised("\u00DF", 0, "SS") == 0);
+        CHECK(revised("\u00DF", 1, "SS") == 2);
+    }
+
+    SECTION("UB-157: match the entire suffix at the end, in whole code points") {
+        CHECK(revised("1\u00DF", 1, "SSSS") == 2);
+        CHECK(revised("12s", 2, "X\u00DF") == 2); // No split inside a folded sharp s
+        CHECK(revised("1\u00DFx", 1, "SSY") == 1);
+        CHECK(revised("1abc", 1, "BC") == 1);
+        CHECK(revised("1\u00DF" + grinning, 1, "SS" + grinning) == 0);
+        CHECK(revised("1\u00DF", 1, family + "SS") == 8);
+        CHECK(revised("\n\u0301\u00DF", 1, "a\u0301SS") == 0); // The accent now joins the prefix
+        CHECK(revised("1\u00DF", 1, grinning + "SS") == 2);
+        CHECK(revised("1x", 1, eAcute) == 0);
+
+        std::string suffix;
+        for (int i = 0; i < 4096; ++i) {
+            suffix += "\u00DF";
+        }
+        CHECK(revised("1" + suffix, 1, std::string(8192, 'S')) == 0);
+    }
+
     SECTION("the text it has changes nothing") {
         Model model{"Hello"};
         model.editing.select(4, 1);

@@ -31,6 +31,10 @@ namespace psychic_ui {
 
     class Window;
 
+    namespace paint {
+        struct Box;
+    }
+
     namespace detail {
         class StyleTransitions;
     }
@@ -500,6 +504,9 @@ namespace psychic_ui {
          */
         const std::vector<std::shared_ptr<MenuItem>> &contextMenu() const { return _contextMenu; }
 
+        /**
+         * Set the context menu, std::invalid_argument for a null item
+         */
         template<class Self>
         Self &contextMenu(this Self &self, std::vector<std::shared_ptr<MenuItem>> items) {
             static_cast<Div &>(self).updateContextMenu(std::move(items));
@@ -581,12 +588,16 @@ namespace psychic_ui {
             return _boundsBottom;
         }
 
+        /**
+         * How far the content goes from our top left corner, our own size at least: what there is to scroll through.
+         * What sticks out above or left of that corner is in the bounds but not in here, as scrolling never shows it.
+         */
         int contentWidth() const {
-            return _boundsRight - _boundsLeft;
+            return _contentWidth;
         }
 
         int contentHeight() const {
-            return _boundsBottom - _boundsTop;
+            return _contentHeight;
         }
 
         // endregion
@@ -657,14 +668,14 @@ namespace psychic_ui {
         // region Style
 
         /**
-         * Get the current style manager
-         * In order of importance, the local override, the parent's (until window) or the singleton
-         * @return StyleManager *
+         * The local style manager or the one inherited from the parent, nullptr if neither exists.
+         * A window starts with the shared style manager.
          */
         StyleManager *styleManager() const;
 
         /**
-         * Set the local style manager override
+         * Set the local style manager. Passing nullptr clears the override on a div and throws
+         * std::invalid_argument on a window.
          */
         void setStyleManager(std::shared_ptr<StyleManager> styleManager);
 
@@ -911,6 +922,9 @@ namespace psychic_ui {
         int  _boundsTop{0};
         int  _boundsRight{0};
         int  _boundsBottom{0};
+        // From our top left corner to the content's end
+        int  _contentWidth{0};
+        int  _contentHeight{0};
 
         // region Focus
 
@@ -1004,8 +1018,9 @@ namespace psychic_ui {
         /**
          * Release, without a click, what is still pressed in a div disabled or hidden since: its drag ends
          * @param event In the parent's content coordinates
+         * @param ancestorShut Whether a div around this one is disabled, hidden or undisplayed
          */
-        void releaseInert(const MouseEvent &event);
+        virtual void releaseInert(const MouseEvent &event, bool ancestorShut = false);
 
         /**
          * Invalidate the style of the first and last children, whose :first-child/:last-child state
@@ -1209,6 +1224,7 @@ namespace psychic_ui {
         void finishExit();
 
         friend class Window;
+        friend class Overlay;
 
         /**
          * Start, retarget or drop transitions for a new computed style, and put their current values in it
@@ -1350,6 +1366,9 @@ namespace psychic_ui {
         void clip(SkCanvas *canvas);
         virtual void draw(SkCanvas *canvas);
 
+        // Fill a skin part's whole box and paint its border in the part's local coordinates.
+        static void drawSkinBox(SkCanvas *canvas, const Div &part, const paint::Box &box);
+
         /**
          * The `shadow*` and `outline*` styles, around the border box: every div paints them, whatever its `draw`
          */
@@ -1400,8 +1419,9 @@ namespace psychic_ui {
          */
         bool _mouseChildren{true};
 
-        bool _mouseOver{false};
-        bool _mouseDown{false};
+        bool     _mouseOver{false};
+        bool     _mouseDown{false};
+        unsigned _mouseDownButtons{0}; // MouseButton bits pressed on this div
 
 
 

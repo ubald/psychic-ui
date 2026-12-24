@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "include/core/SkCanvas.h"
@@ -108,6 +109,29 @@ TEST_CASE("The caret is painted in caretColor, else in the text's color", "[text
     text.caretColor(rgb(0xFF0000));
     s.render();
     CHECK(s.at(text, 0, middle) == SkColorSetRGB(0xFF, 0x00, 0x00));
+}
+
+TEST_CASE("UB-128: an empty text's caret is painted where its alignment starts the text", "[text][style]") {
+    Scene s;
+    auto &text = s.window->appContainer().add<Text>("");
+    text.caretVisible(true)
+        .color(rgb(0xFF0000))
+        .position(Position::Absolute)
+        .left(20)
+        .top(20)
+        .width(100);
+    // A 2 px bar centered on the caret's place, so a pixel past the box at either edge, as with text there
+    const std::vector<std::pair<TextAlign, int>> places{{TextAlign::Start, 0}, {TextAlign::Center, 50}, {TextAlign::End, 100}};
+    for (const auto &[align, place]: places) {
+        CAPTURE(static_cast<int>(align));
+        text.textAlign(align);
+        s.render();
+        const int middle = text.getHeight() / 2;
+        for (int x = -4; x < 104; ++x) {
+            CAPTURE(x);
+            CHECK((s.at(text, x, middle) == SK_ColorRED) == (x == place - 1 || x == place));
+        }
+    }
 }
 
 TEST_CASE("A hovered button's label blends its color without building a paragraph", "[text][style][animation]") {

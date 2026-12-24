@@ -40,6 +40,33 @@ namespace psychic_ui {
             iterator->setText(text);
             return *iterator;
         }
+
+        unsigned int revisedCaret(const icu::UnicodeString &original, unsigned int caret, const icu::UnicodeString &revision) {
+            auto suffix = original.tempSubString(static_cast<int32_t>(caret));
+            // Usually the suffix keeps its UTF-16 length, even when its case changes.
+            const int32_t before = revision.length() - suffix.length();
+            if (before >= 0 && revision.caseCompare(before, suffix.length(), suffix, U_FOLD_CASE_DEFAULT) == 0) {
+                return static_cast<unsigned int>(before);
+            }
+
+            // Folding is context independent. Match from the end, consuming whole code points of the
+            // revision until the entire folded suffix is accounted for. Never split an expansion.
+            suffix.foldCase();
+            int32_t start = revision.length();
+            while (!suffix.isEmpty()) {
+                if (start == 0) {
+                    return caret;
+                }
+                start = revision.moveIndex32(start, -1);
+                icu::UnicodeString character{revision.char32At(start)};
+                character.foldCase();
+                if (!suffix.endsWith(character)) {
+                    return caret;
+                }
+                suffix.truncate(suffix.length() - character.length());
+            }
+            return static_cast<unsigned int>(start);
+        }
     }
 
     icu::BreakIterator &TextEditing::graphemes() const {
@@ -74,10 +101,7 @@ namespace psychic_ui {
         if (_text == text) {
             return Edit::None;
         }
-        const int32_t following = _text.length() - static_cast<int32_t>(_caret);
-        const int32_t before    = text.length() - following;
-        const bool    kept      = before >= 0 && text.caseCompare(before, following, _text, static_cast<int32_t>(_caret), following, U_FOLD_CASE_DEFAULT) == 0;
-        unsigned int  caret     = kept ? static_cast<unsigned int>(before) : _caret;
+        unsigned int caret = revisedCaret(_text, _caret, text);
 
         _text = text;
         _goalX.reset();
@@ -351,6 +375,7 @@ namespace psychic_ui {
                 return erase(direction, character, geometry);
 
             case Key::ENTER:
+            case Key::KP_ENTER:
                 return _multiline ? insert(icu::UnicodeString(u'\n')) : Edit::None;
 
             default:
@@ -394,6 +419,7 @@ namespace psychic_ui {
                 return !_readOnly;
 
             case Key::ENTER:
+            case Key::KP_ENTER:
                 return _multiline && !_readOnly;
 
             default:
