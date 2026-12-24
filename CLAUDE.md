@@ -382,7 +382,8 @@ lives in `namespace psychic_ui`.
   disabled or hidden container takes no input either, whatever its own state (`Div::inert()`: a div around it is
   disabled, hidden or `display: none`; `:disabled` and how it looks stay its own): the focus path stops at the
   container's parent, and a container disabled or hidden while something in it has the focus loses it at the next frame
-  or key (`Window::settleFocus`; a div only disabled itself keeps it); nothing in it is pressed, clicked, dragged,
+  or key (`Window::settleFocus`; so does a focused div hidden itself, while one only disabled itself keeps it); nothing
+  in it is pressed, clicked, dragged,
   dropped on, zoomed or asked for a context menu, though it still keeps the presses and clicks it would take from what
   is around the container (even one that ignores the mouse itself, `mouseEnabled(false)`); what
   was pressed in it is released, without a click, on the next move or release, which ends its drag. A disabled container

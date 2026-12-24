@@ -54,6 +54,8 @@
 #include "psychic-ui.hpp"
 #include "skins/SkinSet.hpp"
 #include "style/Length.hpp"
+#include "style/Properties.hpp"
+#include "style/Style.hpp"
 #include "style/StyleManager.hpp"
 #include "style/Values.hpp"
 #include "themes/Theme.hpp"
@@ -1506,6 +1508,17 @@ namespace psychic_ui {
 
     namespace {
         /**
+         * Whether a div is hidden or not displayed itself. Its inline style, which wins over any rule, counts before
+         * the next style pass.
+         */
+        bool hidden(const Div &div) {
+            const Style  &style   = div.style();
+            const bool    visible = style.has(Property::visible) ? style.visible() : div.visible();
+            const Display display = style.has(Property::display) ? style.display() : div.computedStyle().display();
+            return !visible || display == Display::None;
+        }
+
+        /**
          * Whether nothing inside a div takes the focus. Hidden with a style that is due, it may be about to show (a
          * page just switched to): the next frame says.
          */
@@ -1516,12 +1529,17 @@ namespace psychic_ui {
     }
 
     void Window::settleFocus() {
-        const Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
+        Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
         if (!holder) {
             holder = focusedDiv();
         }
         for (const Div *div: _focusPath) {
             if (div == holder) {
+                if (hidden(*holder)) {
+                    const auto lost = holder->weak_from_this();
+                    requestFocus(holder->parent(), _focusVisible); // Not itself: its computed style may not say so yet
+                    _focusLost = lost; // Tab goes on from its place
+                }
                 return;
             }
             if (shut(*div)) {
@@ -2101,7 +2119,7 @@ namespace psychic_ui {
     bool Window::handleKeyPress(Key key, Mod mod) {
         hideTooltip(false);
         _tooltipSuppressed = true;
-        settleFocus(); // A container disabled since the last frame doesn't get the key
+        settleFocus(); // What was hidden, or a container disabled, since the last frame doesn't get the key
         // Escape cancels a drag before anything else
         if (key == Key::ESCAPE && dragAndDrop().active()) {
             cancelDrag();

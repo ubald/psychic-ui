@@ -1119,7 +1119,8 @@ namespace psychic_ui {
         std::optional<std::array<int, 5>> _sentTextInputArea{};
 
         /**
-         * Take the focus out of a container disabled or hidden since. A div disabled itself keeps it.
+         * Take the focus from a div hidden since, or out of a container disabled or hidden since. A div only
+         * disabled itself keeps it.
          */
         void settleFocus();
 
