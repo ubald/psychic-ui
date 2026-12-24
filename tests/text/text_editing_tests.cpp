@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <unicode/unistr.h>
 #include "include/core/SkRect.h"
 #include <psychic-ui/psychic-ui.hpp>
@@ -315,6 +316,15 @@ TEST_CASE("TextEditing keeps one line on one line", "[text][editing-model]") {
         lines.key(Key::ENTER);
         CHECK(lines.text() == "a\nb\n");
     }
+}
+
+TEST_CASE("UB-143: TextEditing ignores Enter with Ctrl, Alt or Super even on several lines", "[text][editing-model]") {
+    Model     model{"draft", true};
+    const Key enter = GENERATE(Key::ENTER, Key::KP_ENTER);
+    CHECK(model.key(enter, ctrl) == Edit::None);
+    CHECK(model.key(enter, Mod{.alt = true}) == Edit::None);
+    CHECK(model.key(enter, Mod{.super = true}) == Edit::None);
+    CHECK(model.text() == "draft");
 }
 
 TEST_CASE("TextEditing copies and cuts the selection", "[text][editing-model]") {

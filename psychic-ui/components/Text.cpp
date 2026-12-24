@@ -90,7 +90,8 @@ namespace psychic_ui {
 
     float Text::clampedOffset(const float offset) {
         // Within the text, and its caret's bar at the end: none when the line fits
-        return std::clamp(offset, 0.0f, std::max(0.0f, std::ceil(_textLayout.maxContentWidth()) + 1.0f - _paddedRect.width()));
+        const float furthest = std::max(0.0f, std::ceil(_textLayout.maxContentWidth()) + 1.0f - _paddedRect.width());
+        return _textLayout.direction() == TextDirection::Rtl ? std::clamp(offset, -furthest, 0.0f) : std::clamp(offset, 0.0f, furthest);
     }
 
     std::pair<unsigned int, unsigned int> Text::selection() const {
@@ -136,7 +137,9 @@ namespace psychic_ui {
 
     Size Text::measure(Constraint width, Constraint height) {
         // Pure: the layout caches measures and calls this with various constraints,
-        // so the layout used for painting (at the box's width) is left as it is.
+        // so the layout used for painting (at the box's width) is left as it is. The direction, which the layout
+        // resolves before measuring, is the same in every call: it changes how the runs are split, so shaped.
+        _textLayout.setDirection(resolvedTextDirection());
         const float contentWidth = width.apply(std::ceil(_textLayout.maxContentWidth()));
         auto  lines        = std::max<size_t>(1, _textLayout.lineCountAt(contentWidth));
         return Size{.width = contentWidth, .height = height.apply(static_cast<float>(lines) * _textLayout.style().lineHeight)};
@@ -144,6 +147,7 @@ namespace psychic_ui {
 
     void Text::layoutUpdated() {
         Div::layoutUpdated();
+        _textLayout.setDirection(resolvedTextDirection());
         _textLayout.layout(_paddedRect.width());
         // A scroll is kept only as far as the line still overflows at the new width: once it fits, the line shows
         // where its alignment puts it
@@ -167,8 +171,13 @@ namespace psychic_ui {
             canvas->save();
             // Only horizontally: glyphs can reach above and below the line
             const float lineHeight = _textLayout.style().lineHeight;
-            const float right      = scrolled ? _paddedRect.fRight + 1.0f : _paddedRect.fLeft + _visibleWidth;
-            canvas->clipRect(SkRect::MakeLTRB(_paddedRect.fLeft - (scrolled ? 1.0f : 0.0f), _paddedRect.fTop - lineHeight, right, _paddedRect.fBottom + lineHeight));
+            SkRect      clip       = _paddedRect.makeOutset(scrolled ? 1.0f : 0.0f, lineHeight);
+            if (cut && _textLayout.direction() == TextDirection::Rtl) {
+                clip.fLeft = clip.fRight - _visibleWidth;
+            } else if (cut) {
+                clip.fRight = clip.fLeft + _visibleWidth;
+            }
+            canvas->clipRect(clip);
         }
         if (!_text.isEmpty()) {
             _textLayout.paint(canvas, left, _paddedRect.fTop, _computedStyle.color().argb());

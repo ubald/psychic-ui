@@ -950,16 +950,20 @@ namespace psychic_ui {
         unsigned                                           _buttons{0};
         std::chrono::time_point<std::chrono::steady_clock> _lastPress{};
         MouseButton                                        _lastPressButton{MouseButton::NONE};
+        InputMode                                          _lastPressSource{InputMode::Pointer};
         float                                              _lastPressX{0};
         float                                              _lastPressY{0};
         unsigned                                           _clickCount{0};
         GestureTime                                        _lastTap{}; // On the touch clock
 
         /**
-         * The buttons held whose press closed a modal popup or cancelled a drag: their release goes nowhere either. By
-         * device (input mode), since another's release may come in between.
+         * The buttons whose press closed a modal popup, cancelled a drag or was cancelled by the window: their
+         * release goes nowhere. By device (input mode), since another's release may come in between.
          */
         std::array<unsigned, 3> _swallowed{};
+
+        // End input whose release the window may never see, without a click or a drop.
+        void cancelPresses();
 
         /**
          * The window's touch gestures as mouse events, from a finger at x, y
@@ -1116,7 +1120,8 @@ namespace psychic_ui {
         std::optional<std::array<int, 5>> _sentTextInputArea{};
 
         /**
-         * Take the focus out of a container disabled or hidden since. A div disabled itself keeps it.
+         * Take the focus from a div hidden since, or out of a container disabled or hidden since. A div only
+         * disabled itself keeps it.
          */
         void settleFocus();
 

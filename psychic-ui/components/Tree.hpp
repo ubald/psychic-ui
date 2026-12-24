@@ -164,6 +164,7 @@ namespace psychic_ui {
          * Take its level from its parent node, then its children theirs, and join the tree with its rows
          */
         void added() override;
+        void joined() override;
         void updateLevel(float indent);
     };
 
@@ -241,6 +242,12 @@ namespace psychic_ui {
          * A node joined the tree: its rows join the group
          */
         void adopt(TreeNode &node);
+
+        /**
+         * A node is all the way in: its row or a descendant's that was selected becomes the selection. Last, as
+         * `selectJoined`.
+         */
+        void selectAdopted(TreeNode &node);
 
         /**
          * A node collapsed: the selection, and the focus, can't stay hidden in it

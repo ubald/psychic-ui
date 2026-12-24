@@ -252,8 +252,10 @@ namespace psychic_ui {
         bool                      _checkColumn{false};
         bool                      _takeFocus{true}; // A submenu opened by hovering leaves the focus where it is
 
+        enum class SubmenuAction { Hover, Choose, Keyboard };
+
         void opened() override;
-        void openSubmenu(int index, bool focus);
+        void openSubmenu(int index, SubmenuAction action);
         void closeSubmenu();
         void move(int step);
         bool handleKey(Key key);

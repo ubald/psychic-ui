@@ -131,7 +131,7 @@ namespace psychic_ui {
             return;
         }
         if (_highlighted >= 0 && dynamic_cast<const SubMenuItem *>(_rows[index]->menuItem())) {
-            this->openSubmenu(index, false);
+            this->openSubmenu(index, SubmenuAction::Hover);
         } else {
             closeSubmenu();
         }
@@ -156,7 +156,7 @@ namespace psychic_ui {
         }
     }
 
-    void Menu::openSubmenu(const int index, const bool focus) {
+    void Menu::openSubmenu(const int index, const SubmenuAction action) {
         auto *row = _rows[index];
         const auto *sub = dynamic_cast<const SubMenuItem *>(row->menuItem());
         if (!sub || !row->enabled()) {
@@ -167,13 +167,19 @@ namespace psychic_ui {
             return;
         }
 
+        const bool focus = action != SubmenuAction::Hover;
+        const auto enter = [w, action](Menu &menu) {
+            // Right and Enter move the focus even when a click opened the parent menu.
+            w->requestFocus(&menu, action == SubmenuAction::Keyboard || w->focusVisible());
+            if (menu._highlighted < 0) {
+                menu.move(1);
+            }
+        };
+
         auto open = _submenu.lock();
         if (open && open->isOpen() && _submenuRow == index) {
             if (focus) {
-                w->requestFocus(open.get(), true);
-                if (open->_highlighted < 0) {
-                    open->move(1);
-                }
+                enter(*open);
             }
             return;
         }
@@ -193,10 +199,7 @@ namespace psychic_ui {
             highlight(index);
             w->overlay().open(closed);
             if (focus) {
-                w->requestFocus(closed.get(), w->focusVisible());
-                if (closed->_highlighted < 0) {
-                    closed->move(1);
-                }
+                enter(*closed);
             }
             return;
         }
@@ -220,11 +223,7 @@ namespace psychic_ui {
         highlight(index);
         w->overlay().open(menu);
         if (focus) {
-            // Moved into from the keyboard (or a click): at its first row
-            w->requestFocus(menu.get(), w->focusVisible());
-            if (menu->_highlighted < 0) {
-                menu->move(1);
-            }
+            enter(*menu);
         }
     }
 
@@ -255,7 +254,7 @@ namespace psychic_ui {
         if (auto *simple = dynamic_cast<SimpleMenuItem *>(item)) {
             finish(simple->callback);
         } else if (dynamic_cast<SubMenuItem *>(item)) {
-            openSubmenu(index, true);
+            openSubmenu(index, SubmenuAction::Choose);
         } else if (auto *check = dynamic_cast<CheckMenuItem *>(item)) {
             check->checked = !check->checked;
             highlight(index);
@@ -304,9 +303,14 @@ namespace psychic_ui {
                 move(-1);
                 return true;
             case Key::RIGHT:
+            case Key::ENTER:
+            case Key::KP_ENTER:
+            case Key::SPACE:
                 if (_highlighted >= 0 && _rows[_highlighted]->enabled() &&
                     dynamic_cast<const SubMenuItem *>(_rows[_highlighted]->menuItem())) {
-                    openSubmenu(_highlighted, true);
+                    openSubmenu(_highlighted, SubmenuAction::Keyboard);
+                } else if (key != Key::RIGHT) {
+                    choose(_highlighted);
                 } else if (const Menu *top = root(); top->navigatedOut) {
                     auto out = top->navigatedOut;
                     out(1);
@@ -318,13 +322,6 @@ namespace psychic_ui {
                 } else if (navigatedOut) {
                     auto out = navigatedOut;
                     out(-1);
-                }
-                return true;
-            case Key::ENTER:
-            case Key::KP_ENTER:
-            case Key::SPACE:
-                if (_highlighted >= 0) {
-                    choose(_highlighted);
                 }
                 return true;
             case Key::ESCAPE:

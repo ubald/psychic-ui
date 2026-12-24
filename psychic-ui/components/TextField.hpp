@@ -81,6 +81,7 @@ namespace psychic_ui {
         bool        _revealCaret{false}; // Until the next layout: an edit changed the text, the view isn't laid out yet
         bool        _textInput{false};   // Whether we started the window's text input and haven't stopped it yet
         bool        _telling{false};     // While `textEdited` runs: a text set then revises the edit
+        TextDirection _direction{TextDirection::Ltr}; // The view's, as of the last layout
         ScopedSlot  _onMouseMove{};      // On the window, only while selecting with the mouse
 
         /**

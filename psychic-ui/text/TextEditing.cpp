@@ -376,7 +376,7 @@ namespace psychic_ui {
 
             case Key::ENTER:
             case Key::KP_ENTER:
-                return _multiline ? insert(icu::UnicodeString(u'\n')) : Edit::None;
+                return _multiline && !mod.shortcut() ? insert(icu::UnicodeString(u'\n')) : Edit::None;
 
             default:
                 return Edit::None;
@@ -420,7 +420,7 @@ namespace psychic_ui {
 
             case Key::ENTER:
             case Key::KP_ENTER:
-                return _multiline && !_readOnly;
+                return !command && _multiline && !_readOnly;
 
             default:
                 return !command && !_readOnly && types(key);

@@ -70,6 +70,17 @@ namespace {
             key(Key::TAB);
             return window->focusedDiv();
         }
+
+        void hideAfterTab(SelectableRow &first, SelectableRow &row) {
+            first.enabled(false); // Tab to the second row without selecting it, then let Up reach the first
+            sys.layout();
+            REQUIRE(tabFromBefore() == &row);
+            first.enabled(true);
+            SECTION("Display::None") { row.display(Display::None); }
+            SECTION("not visible") { row.visible(false); }
+            sys.layout();
+            REQUIRE_FALSE(row.hasFocus());
+        }
     };
 
     struct ThreeRows : Keyboard {
@@ -112,6 +123,68 @@ TEST_CASE("List: the row the keyboard is on can be hidden", "[components][list][
     SECTION("Home goes to the first row that shows") { t.key(Key::HOME); }
     CHECK(t.list.selection() == &t.second);
     CHECK(t.window->focusedDiv() == &t.second);
+}
+
+TEST_CASE("UB-119: a hidden focused row loses the focus, the arrows go on from its place", "[components][list][focus]") {
+    const bool displayed = GENERATE(false, true);
+    CAPTURE(displayed);
+    ThreeRows t;
+    t.first.enabled(false); // Tab to the second row, which doesn't select it
+    t.sys.layout();
+    REQUIRE(t.tabFromBefore() == &t.second);
+    t.first.enabled(true);
+    if (displayed) {
+        t.second.visible(false);
+    } else {
+        t.second.display(Display::None);
+    }
+    t.sys.layout();
+    CHECK_FALSE(t.second.hasFocus());
+    CHECK(t.window->focusedDiv() == &t.list);
+
+    SECTION("Down") {
+        t.key(Key::DOWN);
+        CHECK(t.window->focusedDiv() == &t.third);
+        CHECK(t.list.selection() == &t.third);
+    }
+    SECTION("Up") {
+        t.key(Key::UP);
+        CHECK(t.window->focusedDiv() == &t.first);
+        CHECK(t.list.selection() == &t.first);
+    }
+    SECTION("Space selects nothing") {
+        t.key(Key::SPACE);
+        CHECK(t.list.selection() == nullptr);
+    }
+    SECTION("Tab goes to a row that shows") { CHECK(t.tabFromBefore() == &t.first); }
+}
+
+TEST_CASE("UB-119: a hidden focused sidebar item loses the focus, the arrows go on from its place", "[components][sidebar][focus]") {
+    Keyboard k;
+    auto     &section = k.window->appContainer().add<Sidebar>().section("Section");
+    auto     &first   = section.item("First");
+    auto     &second  = section.item("Second");
+    auto     &third   = section.item("Third");
+    int      clicks   = 0;
+    second.onClick([&] { ++clicks; });
+    k.sys.layout();
+    REQUIRE(k.tabFromBefore() == &first);
+    k.key(Key::DOWN); // Moves the focus only
+    REQUIRE(second.hasFocus());
+    second.display(Display::None);
+    k.sys.layout();
+    CHECK_FALSE(second.hasFocus());
+
+    SECTION("Down") {
+        k.key(Key::DOWN);
+        CHECK(k.window->focusedDiv() == &third);
+    }
+    SECTION("Up") {
+        k.key(Key::UP);
+        CHECK(k.window->focusedDiv() == &first);
+    }
+    SECTION("Enter clicks nothing") { k.key(Key::ENTER); }
+    CHECK(clicks == 0);
 }
 
 TEST_CASE("List: hiding the Tab stop gives it to a row that shows", "[components][list][focus]") {
@@ -251,6 +324,30 @@ TEST_CASE("Tree: the keyboard skips nodes that aren't displayed", "[components][
     CHECK(k.tabFromBefore() == &last.row());
 }
 
+TEST_CASE("Tree: keys leave a hidden focused row alone", "[components][tree][focus]") {
+    const Key  key      = GENERATE(Key::ENTER, Key::KP_ENTER, Key::SPACE, Key::RIGHT, Key::LEFT);
+    const bool expanded = GENERATE(false, true);
+    CAPTURE(key, expanded);
+    Keyboard k;
+    auto     &tree   = k.window->appContainer().add<Tree>();
+    auto     &first  = tree.node("First");
+    auto     &parent = tree.node("Parent").expanded(expanded);
+    parent.node("Child");
+    auto &last = tree.node("Last");
+    k.hideAfterTab(first.row(), parent.row());
+
+    parent.row().onClick([]() { FAIL_CHECK("Clicked the hidden row"); });
+    k.key(key);
+    CHECK(tree.selectedNode() == nullptr);
+    CHECK(parent.expanded() == expanded);
+    CHECK_FALSE(parent.row().hasFocus());
+
+    k.key(expanded ? Key::UP : Key::DOWN);
+    auto &next = expanded ? first : last;
+    CHECK(k.window->focusedDiv() == &next.row());
+    CHECK(tree.selectedNode() == &next);
+}
+
 TEST_CASE("Tree: a child is reached in the frame its parent expands", "[components][tree][focus]") {
     Keyboard k;
     auto     &tree   = k.window->appContainer().add<Tree>();
@@ -286,6 +383,31 @@ TEST_CASE("Sidebar: the keyboard skips a section that isn't displayed", "[compon
     middle.display(Display::Flex);
     k.sys.layout();
     CHECK(k.tabFromBefore() == &cues);
+}
+
+TEST_CASE("Sidebar: keys leave a hidden focused row alone", "[components][sidebar][focus]") {
+    const Key  key      = GENERATE(Key::ENTER, Key::KP_ENTER, Key::SPACE, Key::RIGHT, Key::LEFT);
+    const bool expanded = GENERATE(false, true);
+    CAPTURE(key, expanded);
+    Keyboard k;
+    auto     &sidebar = k.window->appContainer().add<Sidebar>();
+    auto     &section = sidebar.section("Section");
+    auto     &first   = section.item("First");
+    auto     &parent  = section.item("Parent").expanded(expanded);
+    parent.item("Child");
+    auto &last = section.item("Last");
+    k.hideAfterTab(first, parent);
+
+    parent.onClick([]() { FAIL_CHECK("Clicked the hidden item"); });
+    sidebar.onChange([](SidebarItem *) { FAIL_CHECK("Changed the current item"); });
+    k.key(key);
+    CHECK(sidebar.current() == nullptr);
+    CHECK(parent.expanded() == expanded);
+    CHECK_FALSE(parent.hasFocus());
+
+    k.key(expanded ? Key::UP : Key::DOWN);
+    CHECK(k.window->focusedDiv() == (expanded ? &first : &last));
+    CHECK(sidebar.current() == nullptr);
 }
 
 // M8: removed() fires only on the root of a removed subtree, so a TreeNode's row never tells its tree it left
