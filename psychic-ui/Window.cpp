@@ -824,7 +824,7 @@ namespace psychic_ui {
     Menu &Window::openMenu(const MenuItems &items, const int x, const int y) {
         auto menu = std::make_shared<Menu>(items);
         menu->anchor(x, y);
-        return openMenu(menu);
+        return openOwnMenu(menu);
     }
 
     Menu &Window::openMenu(const MenuItems &items, Div &anchor, const Side side, const PopupAlign align) {
@@ -833,22 +833,41 @@ namespace psychic_ui {
             .side(side)
             .alignment(align)
             .sideOffset(6);
-        return openMenu(menu);
+        return openOwnMenu(menu);
+    }
+
+    Menu &Window::openOwnMenu(const std::shared_ptr<Menu> &menu) {
+        openMenu(menu);
+        if (!menu->isOpen()) {
+            post([menu]() {}); // Closed by a handler as it opened: the caller still gets a reference to it
+        }
+        return *menu;
     }
 
     Menu &Window::openMenu(const std::shared_ptr<Menu> &menu) {
         if (!menu) { // Before the open one closes
             throw std::invalid_argument("Window: opening no menu");
         }
+        // Handlers run at each step below (`closed`, menuClosed, the focus moving) and may open or close this menu
+        // themselves: what they did last stands. It has a slot from its menuOpened to its menuClosed.
+        const auto openHere = [this, &menu]() { return menu->isOpen() && menu->parent() == _overlay; };
         closeMenu();
         std::erase_if(_menuSlots, [](const auto &entry) { return !entry.second.connected(); }); // Menus destroyed open
-        if (!menu->isOpen()) {
+        if (!openHere()) {
             handleMenuClosed(menu.get()); // Opened again by a handler of its `closed` that ran before ours
+        }
+        if (menu->isOpen() && !openHere()) {
+            menu->close(); // In another window
+        }
+        if (menu->isOpen() && (!openHere() || _menuSlots.contains(menu.get()))) {
+            return *menu; // Opened again by a handler: closing it once more could go on forever
         }
         hideTooltip(false);
         _overlay->open(menu);
-        _menuSlots[menu.get()] = menu->closed.subscribe([this, closed = menu.get()]() { handleMenuClosed(closed); });
-        menuOpened.emit();
+        if (openHere() && !_menuSlots.contains(menu.get())) {
+            _menuSlots[menu.get()] = menu->closed.subscribe([this, closed = menu.get()]() { handleMenuClosed(closed); });
+            menuOpened.emit();
+        }
         return *menu;
     }
 
@@ -862,7 +881,7 @@ namespace psychic_ui {
     Menu &Window::openContextMenu(const MenuItems &items, const float x, const float y, const bool fromKeyboard) {
         Menu &menu = openMenu(items, static_cast<int>(x), static_cast<int>(y));
         menu.addClassName("context");
-        if (fromKeyboard) {
+        if (fromKeyboard && menu.isOpen()) {
             // As from the keyboard: the focus ring on the menu, at its first item that can be chosen
             requestFocus(&menu, true);
             const auto &rows = menu.rows();
@@ -1520,12 +1539,11 @@ namespace psychic_ui {
         }
 
         /**
-         * Whether nothing inside a div takes the focus. Hidden with a style that is due, it may be about to show (a
-         * page just switched to): the next frame says.
+         * Whether a div (and anything inside it) cannot take the focus: disabled, hidden or not displayed, what its
+         * inline style says counting before the next style pass (a container just shown or hidden)
          */
         bool shut(const Div &div) {
-            return !div.enabled()
-                   || (!div.styleDirty() && (!div.visible() || div.computedStyle().display() == Display::None));
+            return !detail::allowsFocus(div);
         }
     }
 
@@ -1580,15 +1598,8 @@ namespace psychic_ui {
             return;
         }
 
-        // A disabled or hidden div doesn't take the focus (a press on a disabled field, a popup giving it back to a
-        // trigger disabled meanwhile): when the deepest div that would is one, the path stops at its parent
-        const auto reversed = std::views::reverse(path);
-        const auto taker    = std::ranges::find_if(reversed, [](const Div *div) { return div->focusEnabled(); });
-        if (taker != reversed.end() && !detail::allowsFocus(**taker)) {
-            path.erase(std::prev(taker.base()), path.end());
-        }
-        // Nor does anything in a disabled or hidden container: the path stops at the container's parent (asked before
-        // the focus moves, which makes styles due)
+        // Neither a disabled or hidden div nor anything inside one takes the focus (a press on a disabled field, a
+        // popup giving it back to a trigger disabled or hidden meanwhile): the path stops at its parent
         path.erase(std::ranges::find_if(path, [](const Div *div) { return shut(*div); }), path.end());
 
         // Tab goes on from the first div the path leaves out, if any
@@ -2027,7 +2038,7 @@ namespace psychic_ui {
     }
 
     void Window::focusables(Div *div, std::vector<Div *> &list) {
-        if (!detail::allowsFocus(*div)) {
+        if (shut(*div)) {
             return;
         }
         div->updateTabStops();

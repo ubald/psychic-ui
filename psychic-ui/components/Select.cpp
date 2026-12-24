@@ -135,7 +135,7 @@ namespace psychic_ui {
         if (_selected >= 0) {
             menu->highlight(_selected);
         }
-        updateClassName("open", true);
+        updateClassName("open", isOpen()); // A handler may have closed it as it opened
     }
 
     void Select::close() {

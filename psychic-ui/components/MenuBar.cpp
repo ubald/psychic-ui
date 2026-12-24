@@ -77,6 +77,13 @@ namespace psychic_ui {
         const auto keepAlive = shared_from_this(); // A menuOpened handler can remove the bar
         Window    *w = window();
         Menu      &menu = w->openMenu(sub->items, *menuItemButton, Side::Bottom, PopupAlign::Start);
+        if (!menu.isOpen()) {
+            // Closed by a handler as it opened, before we count it as open. The bar may have opened another since.
+            if (currentMenuItem != sub) {
+                menuItemButton->selected(false);
+            }
+            return;
+        }
         if (window() != w) {
             menuItemButton->selected(false);
             menu.close();
