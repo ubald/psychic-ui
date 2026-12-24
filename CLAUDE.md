@@ -520,9 +520,11 @@ lives in `namespace psychic_ui`.
   lifting emits its last moves at once). Lifting either ends the pinch, and the other finger does nothing until it
   lifts; a third finger is ignored. A pen is a mouse in pen mode (tip left, barrel buttons right and middle). GLFW has
   no touch input: its adapter never changes the mode. A focused text field that can be typed into (enabled, not
-  read-only) tells the system window its caret's line in every input mode, whenever the caret moves or the field is laid
-  out after an edit (`TextField::revealCaret`, `Window::setTextInputArea`, `SDL_SetTextInputArea` in SDL3), so the
-  on-screen keyboard avoids it and an input method places its candidates by it.
+  read-only) tells the system window its caret's line in every input mode, so the on-screen keyboard avoids it and an
+  input method places its candidates by it. `TextFieldBase::updateTextInputArea` reports it when text input starts and
+  when the caret moves, waiting for layout if needed. The window checks again after layout, scrolling or a resize,
+  without scrolling back to the caret. `Window::setTextInputArea` skips unchanged coordinates until the next start or
+  resize. A resize can mean a new display scale even at the same logical size, so SDL3 converts the area again.
 - **Light and dark**: a window follows the system's color scheme until a theme is picked (`followsSystemTheme()`): the
   skin set's `lightTheme()` while the system is light, its `darkTheme()` while it is dark, its `defaultTheme()` while it
   doesn't say (`SkinSet::theme(scheme)`; light and dark default to the default theme, Pivotal Dark for the default set,

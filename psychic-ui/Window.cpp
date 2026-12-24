@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <cstring>
@@ -46,6 +47,7 @@
 #include "animation/Animation.hpp"
 #include "components/Menu.hpp"
 #include "components/MenuButton.hpp"
+#include "components/TextField.hpp"
 #include "components/Toast.hpp"
 #include "components/Tooltip.hpp"
 #include "psychic-ui.hpp"
@@ -111,6 +113,7 @@ namespace psychic_ui {
     // region Lifecycle
 
     void Window::open(SystemWindow *systemWindow) {
+        _sentTextInputArea.reset();
         // Skia's GPU objects belong to the previous system window's GL context
         releaseSkia();
         {
@@ -504,6 +507,15 @@ namespace psychic_ui {
             slideLayout();
             // What started or stopped sliding has its `sliding` class styled for this paint (paint only)
             styles();
+        }
+
+        // Even a layout above the field can move its view. Report the settled position without scrolling it back.
+        if (layouts > 0 || _textInputAreaDirty) {
+            _textInputAreaDirty = false;
+            Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
+            if (auto *field = dynamic_cast<TextFieldBase *>(holder)) {
+                field->updateTextInputArea();
+            }
         }
     }
 
@@ -1822,19 +1834,23 @@ namespace psychic_ui {
     // region Keyboard Events
 
     void Window::startTextInput() {
+        _sentTextInputArea.reset();
         if (_systemWindow) {
             _systemWindow->startTextInput();
         }
     }
 
     void Window::stopTextInput() {
+        _sentTextInputArea.reset();
         if (_systemWindow) {
             _systemWindow->stopTextInput();
         }
     }
 
     void Window::setTextInputArea(const int x, const int y, const int width, const int height, const int cursor) {
-        if (_systemWindow) {
+        const std::array area{x, y, width, height, cursor};
+        if (_systemWindow && area != _sentTextInputArea) {
+            _sentTextInputArea = area;
             _systemWindow->setTextInputArea(x, y, width, height, cursor);
         }
     }
@@ -1970,6 +1986,10 @@ namespace psychic_ui {
     }
 
     void Window::windowResized(const int width, const int height) {
+        // The adapter may have a new display scale even if all the logical coordinates stay the same.
+        _sentTextInputArea.reset();
+        _textInputAreaDirty = true;
+
         // The system window already holds the new size, the next frame lays out the root at it
         _windowWidth  = width;
         _windowHeight = height;

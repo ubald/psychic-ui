@@ -718,8 +718,7 @@ namespace psychic_ui {
         void stopTextInput();
 
         /**
-         * Where text is being typed, for the system window (`SystemWindow::setTextInputArea`): text fields
-         * tell it in touch mode, so that the on-screen keyboard leaves their caret visible
+         * Where text is being typed, for the on-screen keyboard and an input method's candidates
          */
         void setTextInputArea(int x, int y, int width, int height, int cursor);
 
@@ -1041,6 +1040,10 @@ namespace psychic_ui {
         // region Focus
 
         std::vector<Div *> _focusPath{};
+
+        // A scroll or a display scale change can move the caret without a layout.
+        bool                              _textInputAreaDirty{false};
+        std::optional<std::array<int, 5>> _sentTextInputArea{};
 
         /**
          * Take the focus out of a container disabled or hidden since. A div disabled itself keeps it.

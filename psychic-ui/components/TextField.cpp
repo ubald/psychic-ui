@@ -81,7 +81,8 @@ namespace psychic_ui {
             [this] {
                 // Focused again while it is on (a press on the field), ask again: the on-screen keyboard may have been
                 // dismissed
-                _textInput = false;
+                _textInput   = false;
+                _revealCaret = true; // Send the area after revealing it below, once the view is laid out
                 updateTextInput();
                 show();
                 revealCaret();
@@ -201,6 +202,10 @@ namespace psychic_ui {
     }
 
     void TextFieldBase::revealCaret() {
+        if (!layoutReady || !isValid()) {
+            _revealCaret = true;
+            return;
+        }
         _revealCaret = false;
         Text *view = this->view();
         if (!view) {
@@ -208,18 +213,26 @@ namespace psychic_ui {
         }
         // One line scrolls itself; several lines scroll the view's viewport (the skin's, the nearest scrolling ancestor)
         view->reveal(_editing.caret());
-        const SkRect caret = view->caretRect(_editing.caret());
         if (_editing.multiline()) {
+            const SkRect caret = view->caretRect(_editing.caret());
             view->scrollIntoView(caret);
         }
+        updateTextInputArea();
+    }
 
+    void TextFieldBase::updateTextInputArea() {
         // Where the caret's line is, across the view, in window coordinates
-        Window *window = this->window();
-        if (!window || !_focused || !editable()) {
+        if (!_textInput || _revealCaret || !layoutReady || !isValid()) {
             return;
         }
-        int x = 0;
-        int y = 0;
+        const Text *view   = this->view();
+        Window     *window = this->window();
+        if (!window || !view) {
+            return;
+        }
+        const SkRect caret = view->caretRect(_editing.caret());
+        int          x     = 0;
+        int          y     = 0;
         view->localToGlobal(x, y, 0, static_cast<int>(caret.fTop));
         window->setTextInputArea(
             x, y,
@@ -236,8 +249,11 @@ namespace psychic_ui {
             return;
         }
         _textInput = on;
-        if (window) {
-            on ? window->startTextInput() : window->stopTextInput();
+        if (on) {
+            window->startTextInput();
+            updateTextInputArea();
+        } else if (window) {
+            window->stopTextInput();
         }
     }
 
