@@ -300,11 +300,9 @@ namespace psychic_ui {
 
     void Window::setWindowVisible(bool value) {
         if (_windowVisible != value) {
+            const auto keepAlive = weak_from_this().lock(); // A release handler may close the window
             _windowVisible = value;
-            if (_windowVisible && _touchPhase != TouchPhase::None) {
-                _fingers.clear(); // They may have lifted unseen while the window was hidden
-                touchAbort();
-            }
+            cancelPresses(); // Also on showing: input may have arrived while hidden
             if (_systemWindow) {
                 _systemWindow->setVisible(_windowVisible);
             }
@@ -1246,11 +1244,12 @@ namespace psychic_ui {
     }
 
     void Window::touchAbort() {
+        const auto phase = std::exchange(_touchPhase, TouchPhase::None); // A handler may hide the window
         // A finger's drag ends with its gesture, without a drop
         if (dragAndDrop().heldBy(InputMode::Touch)) {
             cancelDrag();
         }
-        if (_touchPhase == TouchPhase::Pressing) {
+        if (phase == TouchPhase::Pressing && (_buttons & static_cast<unsigned>(_touchButton)) != 0) {
             // Released, without a click
             _buttons &= ~static_cast<unsigned>(_touchButton);
             Div::handleMouseRelease(touchEvent(_touchX, _touchY, _touchButton, false));
@@ -1821,14 +1820,15 @@ namespace psychic_ui {
 
         // Control and the left button is the right one, from its press to its release (macOS)
         if (changed.button == MouseButton::LEFT) {
-            const Mod &mod = changed.modifiers;
-            if (changed.down && _ctrlClickIsRightClick && changed.source != InputMode::Touch && mod.ctrl && !mod.shift && !mod.alt
-                && !mod.super) {
+            if (changed.down) {
+                // A previous Control-click's release may never have arrived.
+                const Mod &mod = changed.modifiers;
+                _ctrlClickHeld = _ctrlClickIsRightClick && changed.source != InputMode::Touch
+                                 && mod.ctrl && !mod.shift && !mod.alt && !mod.super;
+            }
+            if (_ctrlClickHeld) {
                 changed.button = MouseButton::RIGHT;
-                _ctrlClickHeld = true;
-            } else if (!changed.down && _ctrlClickHeld) {
-                changed.button = MouseButton::RIGHT;
-                _ctrlClickHeld = false;
+                _ctrlClickHeld = changed.down;
             }
         }
 
@@ -1890,6 +1890,7 @@ namespace psychic_ui {
                 _clickCount = changed.clickCount;
             }
             _lastPressButton   = changed.button;
+            _lastPressSource   = changed.source;
             _lastPressX        = event.x;
             _lastPressY        = event.y;
             changed.clickCount = _clickCount;
@@ -2170,9 +2171,41 @@ namespace psychic_ui {
         // std::cout << "Activated" << std::endl;
     }
 
-    void Window::windowDeactivated() {
-        // The pointer's release may never come back to this window
+    void Window::cancelPresses() {
+        _fingers.clear(); // They may lift unseen
+        if (_touchPhase != TouchPhase::None) {
+            touchAbort();
+        }
         cancelDrag();
+        if (_buttons == 0) {
+            return;
+        }
+
+        // Clear the whole press before calling out: a release handler may hide the window again.
+        unsigned   held = std::exchange(_buttons, 0u);
+        const auto last = std::exchange(_lastPressButton, MouseButton::NONE);
+        _slopTarget.reset();
+        MouseEvent release{.x = _lastPressX, .y = _lastPressY, .windowX = _lastPressX, .windowY = _lastPressY,
+                           .source = _lastPressSource};
+        // GLFW sends synthetic releases after focus loss. SDL may still deliver a release too.
+        _swallowed[static_cast<std::size_t>(release.source)] |= held;
+        requestFrame();
+        // Divs share one pressed state. End left drags first, even if another button went down later.
+        for (const auto button: {MouseButton::LEFT, MouseButton::MIDDLE, MouseButton::RIGHT}) {
+            const auto bit = static_cast<unsigned>(button);
+            if ((held & bit) != 0) {
+                held &= ~bit;
+                release.button     = button;
+                release.buttons    = held;
+                release.clickCount = button == last ? _clickCount : 1;
+                Div::handleMouseRelease(release);
+            }
+        }
+    }
+
+    void Window::windowDeactivated() {
+        const auto keepAlive = weak_from_this().lock();
+        cancelPresses();
     }
 
     void Window::windowMinimized() {
