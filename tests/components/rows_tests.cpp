@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <psychic-ui/components/Button.hpp>
 #include <psychic-ui/components/DataGrid.hpp>
 #include <psychic-ui/components/List.hpp>
@@ -68,6 +69,17 @@ namespace {
             window->requestFocus(&before, true);
             key(Key::TAB);
             return window->focusedDiv();
+        }
+
+        void hideAfterTab(SelectableRow &first, SelectableRow &row) {
+            first.enabled(false); // Tab to the second row without selecting it, then let Up reach the first
+            sys.layout();
+            REQUIRE(tabFromBefore() == &row);
+            first.enabled(true);
+            SECTION("Display::None") { row.display(Display::None); }
+            SECTION("not visible") { row.visible(false); }
+            sys.layout();
+            REQUIRE(row.hasFocus());
         }
     };
 
@@ -190,6 +202,30 @@ TEST_CASE("Tree: the keyboard skips nodes that aren't displayed", "[components][
     CHECK(k.tabFromBefore() == &last.row());
 }
 
+TEST_CASE("Tree: keys leave a hidden focused row alone", "[components][tree][focus]") {
+    const Key  key      = GENERATE(Key::ENTER, Key::KP_ENTER, Key::SPACE, Key::RIGHT, Key::LEFT);
+    const bool expanded = GENERATE(false, true);
+    CAPTURE(key, expanded);
+    Keyboard k;
+    auto     &tree   = k.window->appContainer().add<Tree>();
+    auto     &first  = tree.node("First");
+    auto     &parent = tree.node("Parent").expanded(expanded);
+    parent.node("Child");
+    auto &last = tree.node("Last");
+    k.hideAfterTab(first.row(), parent.row());
+
+    parent.row().onClick([]() { FAIL_CHECK("Clicked the hidden row"); });
+    k.key(key);
+    CHECK(tree.selectedNode() == nullptr);
+    CHECK(parent.expanded() == expanded);
+    CHECK(parent.row().hasFocus());
+
+    k.key(expanded ? Key::UP : Key::DOWN);
+    auto &next = expanded ? first : last;
+    CHECK(k.window->focusedDiv() == &next.row());
+    CHECK(tree.selectedNode() == &next);
+}
+
 TEST_CASE("Tree: a child is reached in the frame its parent expands", "[components][tree][focus]") {
     Keyboard k;
     auto     &tree   = k.window->appContainer().add<Tree>();
@@ -225,6 +261,31 @@ TEST_CASE("Sidebar: the keyboard skips a section that isn't displayed", "[compon
     middle.display(Display::Flex);
     k.sys.layout();
     CHECK(k.tabFromBefore() == &cues);
+}
+
+TEST_CASE("Sidebar: keys leave a hidden focused row alone", "[components][sidebar][focus]") {
+    const Key  key      = GENERATE(Key::ENTER, Key::KP_ENTER, Key::SPACE, Key::RIGHT, Key::LEFT);
+    const bool expanded = GENERATE(false, true);
+    CAPTURE(key, expanded);
+    Keyboard k;
+    auto     &sidebar = k.window->appContainer().add<Sidebar>();
+    auto     &section = sidebar.section("Section");
+    auto     &first   = section.item("First");
+    auto     &parent  = section.item("Parent").expanded(expanded);
+    parent.item("Child");
+    auto &last = section.item("Last");
+    k.hideAfterTab(first, parent);
+
+    parent.onClick([]() { FAIL_CHECK("Clicked the hidden item"); });
+    sidebar.onChange([](SidebarItem *) { FAIL_CHECK("Changed the current item"); });
+    k.key(key);
+    CHECK(sidebar.current() == nullptr);
+    CHECK(parent.expanded() == expanded);
+    CHECK(parent.hasFocus());
+
+    k.key(expanded ? Key::UP : Key::DOWN);
+    CHECK(k.window->focusedDiv() == (expanded ? &first : &last));
+    CHECK(sidebar.current() == nullptr);
 }
 
 // M8: removed() fires only on the root of a removed subtree, so a TreeNode's row never tells its tree it left

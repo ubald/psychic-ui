@@ -368,16 +368,16 @@ namespace psychic_ui {
     }
 
     bool Sidebar::handleRowKey(SelectableRow *row, const Key key, const Mod mod) {
-        auto *item = dynamic_cast<SidebarItem *>(row);
+        auto *item = row && reaches(*row) ? dynamic_cast<SidebarItem *>(row) : nullptr;
         switch (key) {
             case Key::ENTER:
             case Key::KP_ENTER:
             case Key::SPACE:
                 // Clicks the focused item, at its center
-                if (row && row->enabled() && row->hasFocus()) {
-                    MouseEvent click = row->mouseEventAtCenter();
+                if (item && item->hasFocus()) {
+                    MouseEvent click = item->mouseEventAtCenter();
                     click.button     = MouseButton::LEFT;
-                    row->clicked.emit(click);
+                    item->clicked.emit(click);
                 }
                 return true;
             case Key::RIGHT:
