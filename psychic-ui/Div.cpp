@@ -207,8 +207,8 @@ namespace psychic_ui {
                 removedFromRenderRecursive();
                 removed();
                 _parent->childRemoved(*this);
-                if (_focused) {
-                    window()->requestFocus(_parent);
+                if (Window *w = window()) {
+                    w->releaseFocus(*this);
                 }
             }
             _parent = parent;
