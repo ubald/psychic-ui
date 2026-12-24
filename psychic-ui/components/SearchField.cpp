@@ -37,6 +37,7 @@ namespace psychic_ui {
                 clear();
                 return true;
             case Key::ENTER:
+            case Key::KP_ENTER:
                 submitted.emit(text());
                 return true;
             default:
@@ -45,7 +46,8 @@ namespace psychic_ui {
     }
 
     bool SearchField::fieldPress(const MouseEvent &event) {
-        if (!_skin) {
+        if (!_skin || !editable()) {
+            // The skin may still see the button until the next style pass.
             return false;
         }
         int x = 0;
@@ -62,12 +64,22 @@ namespace psychic_ui {
         if (_skin) {
             const bool empty = _editing.text().isEmpty();
             _skin->setPlaceholder(_placeholder, empty && !_placeholder.empty());
-            _skin->setClearable(!empty);
+            _skin->setClearable(!empty && editable());
         }
     }
 
     void SearchField::textEdited() {
         changed.emit(text());
+    }
+
+    void SearchField::enabledChanged() {
+        TextField::enabledChanged();
+        textChanged();
+    }
+
+    void SearchField::readOnlyChanged() {
+        TextField::readOnlyChanged();
+        textChanged();
     }
 
     bool SearchField::takesEscape() const {

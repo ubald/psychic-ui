@@ -20,7 +20,7 @@ namespace psychic_ui {
 
         keyPressed.subscribe(
             [this](const Key key, const Mod modifiers) {
-                if (!_enabled || modifiers.shortcut() || (key != Key::SPACE && key != Key::ENTER)) {
+                if (!_enabled || modifiers.shortcut() || (key != Key::SPACE && key != Key::ENTER && key != Key::KP_ENTER)) {
                     return false;
                 }
                 updateChecked(!_checked);

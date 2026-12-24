@@ -7,7 +7,6 @@
 #include "psychic-ui/components/StatusDot.hpp"
 #include "psychic-ui/components/Tone.hpp"
 #include "psychic-ui/paint/Box.hpp"
-#include "psychic-ui/style/Style.hpp"
 #include "psychic-ui/style/Values.hpp"
 
 namespace psychic_ui {
@@ -40,10 +39,6 @@ namespace psychic_ui {
     }
 
     void AvatarSkinBase::drawChrome(SkCanvas *canvas, const paint::Box &box, SkinState /*state*/) {
-        const Style &style = computedStyle();
-        paint::fill(canvas, box.outer, style.backgroundColor(), style.antiAlias());
-        if (box.border > 0) {
-            paint::stroke(canvas, box.strokeLine(), style.borderColor(), box.border, style.antiAlias());
-        }
+        drawSkinBox(canvas, *this, box);
     }
 }

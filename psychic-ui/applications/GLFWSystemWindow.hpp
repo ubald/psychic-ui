@@ -48,6 +48,9 @@ namespace psychic_ui {
      */
     class GLFWSystemWindow : public SystemWindow {
     public:
+        /**
+         * @throws std::invalid_argument for no Psychic UI window, no GLFW window or one already adapted
+         */
         GLFWSystemWindow(std::shared_ptr<Window> window, GLFWwindow *glfwWindow);
         ~GLFWSystemWindow() override;
         GLFWSystemWindow(const GLFWSystemWindow &) = delete;

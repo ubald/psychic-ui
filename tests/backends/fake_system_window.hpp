@@ -5,6 +5,8 @@
 #include <psychic-ui/SystemWindow.hpp>
 #include <psychic-ui/Window.hpp>
 #include <psychic-ui/skins/pivotal/PivotalSkins.hpp>
+#include <psychic-ui/style/StyleManager.hpp>
+#include <psychic-ui/themes/Theme.hpp>
 
 namespace psychic_ui_tests {
     using namespace psychic_ui;
@@ -22,6 +24,16 @@ namespace psychic_ui_tests {
             // Context menus on the right button's press on every platform (Windows defaults to its release): tests of the
             // release turn it back on
             contextMenuOnRelease(false);
+        }
+
+        TestWindow(const TestWindow &) = delete;
+        TestWindow &operator=(const TestWindow &) = delete;
+        TestWindow(TestWindow &&) = delete;
+        TestWindow &operator=(TestWindow &&) = delete;
+
+        ~TestWindow() override {
+            // The next test's windows share this style manager and take its density as it is: a touch test leaves none
+            StyleManager::getInstance()->density(Density::Pointer);
         }
 
         bool dropEvent(const std::vector<std::string> &filenames) override {
