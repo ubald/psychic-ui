@@ -285,6 +285,8 @@ set(SOURCE_FILES
     psychic-ui/skins/base/CheckBoxSkinBase.hpp
     psychic-ui/skins/base/MenuButtonSkinBase.cpp
     psychic-ui/skins/base/MenuButtonSkinBase.hpp
+    psychic-ui/skins/base/Placeholder.cpp
+    psychic-ui/skins/base/Placeholder.hpp
     psychic-ui/skins/base/RangeSkinBase.cpp
     psychic-ui/skins/base/RangeSkinBase.hpp
     psychic-ui/skins/base/ScrollBarSkinBase.cpp
@@ -362,6 +364,7 @@ set(SOURCE_FILES
     psychic-ui/DragPayload.hpp
     psychic-ui/DragPreview.cpp
     psychic-ui/DragPreview.hpp
+    psychic-ui/Focus.hpp
     psychic-ui/HitPath.cpp
     psychic-ui/HitPath.hpp
     psychic-ui/Measure.hpp

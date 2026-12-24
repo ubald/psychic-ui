@@ -51,6 +51,9 @@ namespace psychic_ui {
     }
 
     SDL3SystemWindow &SDL3Application::open(std::shared_ptr<Window> window) {
+        if (!window) {
+            throw std::invalid_argument("SDL3Application: opening no window");
+        }
         // Hidden until it has its size in pixels where window units are pixels (see below)
         SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
         const bool visible = window->windowVisible();

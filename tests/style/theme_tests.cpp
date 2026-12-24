@@ -505,4 +505,144 @@ TEST_CASE("A rule declared during a window's style pass reaches the divs already
     CHECK_FALSE(a.window->needsFrame());
 }
 
+TEST_CASE("Two windows: constructing one leaves the shared style manager as it is", "[style][theme][windows][density]") {
+    // The first one uses the shared style manager, which `TestWindow` puts back
+    const auto                         a = std::make_shared<psychic_ui_tests::TestWindow>();
+    psychic_ui_tests::FakeSystemWindow system(a);
+    const auto                         manager = StyleManager::getInstance();
+    REQUIRE(a->styleManager() == manager.get());
+    const auto &button = a->appContainer().add<Button>("Button");
+    a->handleInputModeChange(InputMode::Touch);
+    system.layout();
+    REQUIRE(manager->density() == Density::Touch);
+    const float touchSlop = manager->sizes().hitSlop;
+    REQUIRE(touchSlop > 0.0f);
+    REQUIRE(button.computedStyle().hitSlop() == touchSlop);
+    REQUIRE_FALSE(a->needsFrame());
+    const auto rules   = manager->rulesGeneration();
+    const auto cleared = manager->clearedGeneration();
+    system.wakes       = 0;
+
+    // A plain window: a `TestWindow` installs its skin set
+    const auto b = std::make_shared<Window>("Second");
+    SECTION("sharing it") {
+        b->updateStylesAndLayout();
+    }
+    SECTION("with its own") {
+        const auto own = std::make_shared<StyleManager>();
+        b->setStyleManager(own);
+        b->updateStylesAndLayout();
+        CHECK(own->density() == Density::Pointer);
+    }
+
+    CHECK(manager->density() == Density::Touch);
+    CHECK(manager->rulesGeneration() == rules);
+    CHECK(manager->clearedGeneration() == cleared);
+    CHECK(system.wakes == 0);
+    CHECK_FALSE(a->needsFrame());
+    a->updateStylesAndLayout();
+    CHECK(button.computedStyle().hitSlop() == touchSlop);
+}
+
+TEST_CASE("Two windows: the first input of one that opens in the other's density decides", "[style][theme][windows][density]") {
+    const TwoWindows windows{};
+    const auto       &[manager, a, b] = windows;
+    a.window->handleInputModeChange(InputMode::Touch);
+    REQUIRE(windows.settle());
+    const float touchSlop = manager->theme().metrics.touch.hitSlop;
+
+    // It opens in the density it finds, whatever its own input mode
+    const SharingWindow late(manager, "in-a");
+    REQUIRE(late.frame());
+    CHECK(late.window->inputMode() == InputMode::Pointer);
+    CHECK(manager->density() == Density::Touch);
+    CHECK(late.probe->computedStyle().hitSlop() == touchSlop);
+    CHECK_FALSE(late.window->needsFrame());
+    CHECK_FALSE(a.window->needsFrame());
+
+    SECTION("a mouse or a pen takes it to the pointer density") {
+        SECTION("a mouse") {
+            late.window->handleInputModeChange(InputMode::Pointer);
+        }
+        SECTION("a pen") {
+            late.window->handleInputModeChange(InputMode::Pen);
+        }
+        REQUIRE(late.frame());
+        CHECK(manager->density() == Density::Pointer);
+        CHECK(late.probe->computedStyle().hitSlop() == 0.0f);
+        CHECK(windows.settle());
+        CHECK(a.probe->computedStyle().hitSlop() == 0.0f);
+        late.frame(); // The others declared their runtime rules again
+        CHECK_FALSE(late.window->needsFrame());
+
+        // From then on the last to switch decides
+        b.window->handleInputModeChange(InputMode::Touch);
+        CHECK(windows.settle());
+        CHECK(manager->density() == Density::Touch);
+        late.frame();
+        late.window->handleInputModeChange(InputMode::Pointer);
+        late.frame();
+        CHECK(manager->density() == Density::Touch);
+        late.window->handleInputModeChange(InputMode::Touch);
+        late.frame();
+        late.window->handleInputModeChange(InputMode::Pointer);
+        late.frame();
+        CHECK(manager->density() == Density::Pointer);
+        a.window->handleInputModeChange(InputMode::Pointer);
+        a.window->handleInputModeChange(InputMode::Touch);
+        CHECK(windows.settle());
+        CHECK(manager->density() == Density::Touch);
+    }
+
+    SECTION("a finger keeps it, without loading the rules again") {
+        const auto cleared = manager->clearedGeneration();
+        late.window->handleInputModeChange(InputMode::Touch);
+        REQUIRE(late.frame());
+        CHECK(manager->density() == Density::Touch);
+        CHECK(manager->clearedGeneration() == cleared);
+        CHECK(late.probe->computedStyle().hitSlop() == touchSlop);
+    }
+
+    SECTION("a mouse press waits for its release") {
+        late.window->handleInputModeChange(InputMode::Pointer);
+        late.window->handleMouseButtonChange({.x = 5, .y = 5, .button = MouseButton::LEFT, .down = true});
+        late.window->updateStylesAndLayout();
+        CHECK(manager->density() == Density::Touch);
+        CHECK_FALSE(late.window->needsFrame());
+        late.window->handleMouseButtonChange({.x = 5, .y = 5, .button = MouseButton::LEFT, .down = false});
+        REQUIRE(late.frame());
+        CHECK(manager->density() == Density::Pointer);
+    }
+}
+
+TEST_CASE("A window that opens after one in touch mode is gone goes to the pointer density with the mouse", "[style][theme][windows][density]") {
+    const auto manager = std::make_shared<StyleManager>();
+    {
+        const SharingWindow gone(TwoWindows::prepared(manager), "in-a");
+        CHECK(manager->density() == Density::Pointer); // The first one of a new style manager
+        gone.window->handleInputModeChange(InputMode::Touch);
+        REQUIRE(gone.frame());
+    }
+    REQUIRE(manager->density() == Density::Touch);
+
+    const SharingWindow next(manager, "in-a");
+    REQUIRE(next.frame());
+    CHECK(manager->density() == Density::Touch);
+    next.window->handleInputModeChange(InputMode::Pointer);
+    REQUIRE(next.frame());
+    CHECK(manager->density() == Density::Pointer);
+    CHECK(next.probe->computedStyle().hitSlop() == 0.0f);
+}
+
+TEST_CASE("A density the app sets stays while its window's input mode does", "[style][theme][windows][density]") {
+    const auto          manager = std::make_shared<StyleManager>();
+    const SharingWindow a(TwoWindows::prepared(manager), "in-a");
+    REQUIRE(a.frame());
+
+    manager->density(Density::Touch);
+    a.window->handleInputModeChange(InputMode::Pointer);
+    REQUIRE(a.frame());
+    CHECK(manager->density() == Density::Touch);
+}
+
 // endregion
