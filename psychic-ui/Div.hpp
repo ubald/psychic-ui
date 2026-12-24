@@ -174,13 +174,13 @@ namespace psychic_ui {
         template<class T>
         requires std::derived_from<T, Div>
         T &add(unsigned int index, std::shared_ptr<T> child) {
-            T &ref = *child;
+            T *const added = child.get(); // Null until insertChild checks it
             insertChild(index, std::move(child));
-            return ref;
+            return *added;
         }
 
         /**
-         * Add an existing child last (moved there if it is one already)
+         * Add an existing child last (moved there if it is one already), std::invalid_argument for no child
          * @return The child
          */
         template<class T>

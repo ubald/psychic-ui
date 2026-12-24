@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <stdexcept>
 #include <vector>
 #include "include/core/SkRect.h"
 #include "yoga/YGNode.h"
@@ -112,6 +113,9 @@ namespace psychic_ui {
     }
 
     Popup &Overlay::open(const std::shared_ptr<Popup> &popup) {
+        if (!popup) {
+            throw std::invalid_argument("Overlay: opening no popup");
+        }
         if (popup->_parent == this && popup->exiting()) {
             // Back before it left: it stays, on top, and its transitions head back from where they are
             popup->cancelExit();

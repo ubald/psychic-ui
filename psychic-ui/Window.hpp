@@ -271,7 +271,7 @@ namespace psychic_ui {
         Menu &openMenu(const MenuItems &items, Div &anchor, Side side = Side::Bottom, PopupAlign align = PopupAlign::Start);
 
         /**
-         * Open a menu made by hand (closing the open one)
+         * Open a menu made by hand (closing the open one), std::invalid_argument for no menu
          */
         Menu &openMenu(const std::shared_ptr<Menu> &menu);
 

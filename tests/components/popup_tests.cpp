@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1652,6 +1653,24 @@ namespace {
     bool tracked(const Overlay &overlay, const Popup &popup) {
         return std::ranges::any_of(overlay.allPopups(), [&popup](const auto &other) { return other.get() == &popup; });
     }
+}
+
+TEST_CASE("Opening no popup throws and leaves the open ones", "[popup][overlay]") {
+    Popups      fixture{};
+    const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, fixture.first);
+    fixture.layout();
+
+    SECTION("in the overlay") {
+        CHECK_THROWS_AS(fixture.window->overlay().open(std::shared_ptr<Popup>{}), std::invalid_argument);
+    }
+
+    SECTION("as the window's menu") {
+        CHECK_THROWS_AS(fixture.window->openMenu(std::shared_ptr<Menu>{}), std::invalid_argument);
+    }
+
+    fixture.layout();
+    CHECK(fixture.popupCount() == 1);
+    CHECK(fixture.top<Menu>() == &menu);
 }
 
 TEST_CASE("The overlay tracks its popups however they come and go", "[popup][overlay]") {
