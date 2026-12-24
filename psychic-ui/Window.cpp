@@ -1539,12 +1539,11 @@ namespace psychic_ui {
         }
 
         /**
-         * Whether nothing inside a div takes the focus. Hidden with a style that is due, it may be about to show (a
-         * page just switched to): the next frame says.
+         * Whether a div (and anything inside it) cannot take the focus: disabled, hidden or not displayed, what its
+         * inline style says counting before the next style pass (a container just shown or hidden)
          */
         bool shut(const Div &div) {
-            return !div.enabled()
-                   || (!div.styleDirty() && (!div.visible() || div.computedStyle().display() == Display::None));
+            return !detail::allowsFocus(div);
         }
     }
 
@@ -1599,15 +1598,8 @@ namespace psychic_ui {
             return;
         }
 
-        // A disabled or hidden div doesn't take the focus (a press on a disabled field, a popup giving it back to a
-        // trigger disabled meanwhile): when the deepest div that would is one, the path stops at its parent
-        const auto reversed = std::views::reverse(path);
-        const auto taker    = std::ranges::find_if(reversed, [](const Div *div) { return div->focusEnabled(); });
-        if (taker != reversed.end() && !detail::allowsFocus(**taker)) {
-            path.erase(std::prev(taker.base()), path.end());
-        }
-        // Nor does anything in a disabled or hidden container: the path stops at the container's parent (asked before
-        // the focus moves, which makes styles due)
+        // Neither a disabled or hidden div nor anything inside one takes the focus (a press on a disabled field, a
+        // popup giving it back to a trigger disabled or hidden meanwhile): the path stops at its parent
         path.erase(std::ranges::find_if(path, [](const Div *div) { return shut(*div); }), path.end());
 
         // Tab goes on from the first div the path leaves out, if any
@@ -2046,7 +2038,7 @@ namespace psychic_ui {
     }
 
     void Window::focusables(Div *div, std::vector<Div *> &list) {
-        if (!detail::allowsFocus(*div)) {
+        if (shut(*div)) {
             return;
         }
         div->updateTabStops();

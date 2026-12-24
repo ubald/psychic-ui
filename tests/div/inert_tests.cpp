@@ -18,6 +18,7 @@
 #include <psychic-ui/components/Switch.hpp>
 #include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/psychic-ui.hpp>
+#include <psychic-ui/style/StyleManager.hpp>
 #include <psychic-ui/style/Values.hpp>
 #include "../backends/fake_system_window.hpp"
 
@@ -798,6 +799,133 @@ TEST_CASE("a field in a container just shown takes the focus at once", "[div][in
     p.sys.layout();
     CHECK(field.hasFocus());
     CHECK(field.text() == "x");
+}
+
+TEST_CASE("an unrelated style change on a hidden container doesn't let focus or keys back in", "[div][inert][focus]") {
+    for (const auto shut: {hide, undisplay}) {
+        Shut p;
+        auto &field = p.group.add<TextInput>("text");
+        p.sys.layout();
+
+        // Direct requestFocus after an unrelated class change on the hidden container or its child
+        shut(p.panel);
+        p.sys.layout();
+        p.panel.addClassName("x");
+        REQUIRE(p.panel.styleDirty());
+        p.window->requestFocus(&field, true);
+        CHECK_FALSE(field.hasFocus());
+        CHECK(p.window->focusedDiv() == &p.outer);
+        p.window->handleKeyPress(Key::TAB, {});
+        CHECK_FALSE(p.button.hasFocus());
+        CHECK_FALSE(field.hasFocus());
+        p.window->handleType("y");
+        CHECK(field.text() == "text");
+
+        // Popup focus restore when an unrelated style change dirtied the hidden container
+        p.panel.visible(true).display(Display::Flex);
+        p.sys.layout();
+        p.window->requestFocus(&p.button, true);
+        p.window->openMenu({Menu::item("One", [] {})}, p.button);
+        p.sys.layout();
+        shut(p.panel);
+        p.sys.layout();
+        p.group.addClassName("dirty-child"); // Marks ancestor _descendantStyleDirty too
+        REQUIRE(p.panel.styleDirty());
+        p.window->handleKeyPress(Key::ESCAPE, {});
+        CHECK_FALSE(p.button.hasFocus());
+        CHECK(p.window->focusedDiv() == &p.outer);
+        p.window->handleKeyPress(Key::ENTER, {});
+        CHECK(p.clicks == 0);
+    }
+
+    // Stylesheet-hidden container with an unrelated style change
+    Shut p;
+    auto styles = std::make_shared<StyleManager>();
+    styles->style(".hidden-panel").visible(false);
+    p.window->setStyleManager(styles);
+    p.panel.addClassName("hidden-panel");
+    p.sys.layout();
+    p.panel.addClassName("x");
+    REQUIRE(p.panel.styleDirty());
+    p.window->requestFocus(&p.button, true);
+    CHECK_FALSE(p.button.hasFocus());
+    CHECK(p.window->focusedDiv() == &p.outer);
+}
+
+TEST_CASE("keys right after a container is hidden don't reach what had the focus in it", "[div][inert][focus]") {
+    for (const auto shut: {hide, undisplay}) {
+        SECTION("button Enter before the next frame") {
+            Shut p;
+            int   keys = 0;
+            p.outer.onKeyPress([&](Key, Mod) { ++keys; });
+            p.window->requestFocus(&p.button, true);
+            shut(p.panel);
+            p.window->handleKeyPress(Key::ENTER, {}); // Before the next frame
+            CHECK(p.clicks == 0);
+            CHECK(keys == 1);
+            CHECK_FALSE(p.button.hasFocus());
+            CHECK(p.window->focusedDiv() == &p.outer);
+        }
+
+        SECTION("field typing before the next frame") {
+            Shut p;
+            auto &field = p.group.add<TextInput>("text");
+            p.sys.layout();
+            p.window->requestFocus(&field, true);
+            shut(p.panel);
+            p.window->handleType("x"); // Before the next frame
+            CHECK(field.text() == "text");
+            CHECK_FALSE(field.hasFocus());
+            CHECK(p.window->focusedDiv() == &p.outer);
+        }
+
+        SECTION("Tab skips the container before the next frame") {
+            Shut p;
+            auto &after = p.outer.add<Button>("After");
+            p.sys.layout();
+            shut(p.panel);
+            p.window->handleKeyPress(Key::TAB, {});
+            CHECK_FALSE(p.button.hasFocus());
+            CHECK(after.hasFocus());
+        }
+    }
+}
+
+TEST_CASE("newly created divs before their first layout follow inline visibility for focus", "[div][inert][focus]") {
+    auto             window = std::make_shared<TestWindow>();
+    FakeSystemWindow sys{window, 800, 600};
+    auto            &outer  = window->appContainer().add<Div>().size(800, 600);
+
+    // Visible newly created container and field (even with dirty style before any layout pass)
+    auto &shownPanel = outer.add<Div>();
+    auto &shownField = shownPanel.add<TextInput>("");
+    shownPanel.addClassName("fresh");
+    window->requestFocus(&shownField, true);
+    CHECK(shownField.hasFocus());
+    window->handleType("a");
+    CHECK(shownField.text() == "a");
+
+    // Newly created hidden container refuses focus before first layout
+    auto &hiddenPanel = outer.add<Div>().visible(false);
+    auto &hiddenBtn   = hiddenPanel.add<Button>("Hidden");
+    window->requestFocus(&hiddenBtn, true);
+    CHECK_FALSE(hiddenBtn.hasFocus());
+    CHECK(window->focusedDiv() == &outer);
+
+    auto &nonePanel = outer.add<Div>().display(Display::None);
+    auto &noneBtn   = nonePanel.add<Button>("None");
+    window->requestFocus(&noneBtn, true);
+    CHECK_FALSE(noneBtn.hasFocus());
+    CHECK(window->focusedDiv() == &outer);
+
+    // A focusable control itself just shown or hidden before the next style pass
+    sys.layout();
+    shownField.visible(false);
+    window->requestFocus(&shownField, true);
+    CHECK_FALSE(shownField.hasFocus());
+    shownField.visible(true);
+    window->requestFocus(&shownField, true);
+    CHECK(shownField.hasFocus());
 }
 
 // endregion
