@@ -51,6 +51,8 @@
 #include "psychic-ui.hpp"
 #include "skins/SkinSet.hpp"
 #include "style/Length.hpp"
+#include "style/Properties.hpp"
+#include "style/Style.hpp"
 #include "style/StyleManager.hpp"
 #include "style/Values.hpp"
 #include "themes/Theme.hpp"
@@ -1464,12 +1466,14 @@ namespace psychic_ui {
 
     namespace {
         /**
-         * Whether nothing inside a div takes the focus. Hidden with a style that is due, it may be about to show (a
-         * page just switched to): the next frame says.
+         * Whether a div (and anything inside it) cannot take the focus: disabled, hidden or not displayed. Inline
+         * `visible` and `display` win over stylesheets, so read them over the computed style when set (a container
+         * just shown or hidden before the next style pass).
          */
         bool shut(const Div &div) {
-            return !div.enabled()
-                   || (!div.styleDirty() && (!div.visible() || div.computedStyle().display() == Display::None));
+            const bool    visible = div.style().has(Property::visible) ? div.style().visible() : div.visible();
+            const Display display = div.style().has(Property::display) ? div.style().display() : div.computedStyle().display();
+            return !div.enabled() || !visible || display == Display::None;
         }
     }
 
@@ -1496,16 +1500,8 @@ namespace psychic_ui {
             path.insert(path.begin(), ancestor);
         }
 
-        // A disabled or hidden div doesn't take the focus (a press on a disabled field, a popup giving it back to a
-        // trigger disabled meanwhile): when the deepest div that would is one, the path stops at its parent
-        const auto reversed = std::views::reverse(path);
-        const auto taker    = std::ranges::find_if(reversed, [](const Div *div) { return div->focusEnabled(); });
-        if (taker != reversed.end()
-            && (!(*taker)->enabled() || !(*taker)->visible() || (*taker)->computedStyle().display() == Display::None)) {
-            path.erase(std::prev(taker.base()), path.end());
-        }
-        // Nor does anything in a disabled or hidden container: the path stops at the container's parent (asked before
-        // the focus moves, which makes styles due)
+        // Neither a disabled or hidden div nor anything inside one takes the focus (a press on a disabled field, a
+        // popup giving it back to a trigger disabled or hidden meanwhile): the path stops at its parent
         path.erase(std::ranges::find_if(path, [](const Div *div) { return shut(*div); }), path.end());
 
         if (visible != _focusVisible) {
@@ -1840,7 +1836,7 @@ namespace psychic_ui {
     }
 
     void Window::focusables(Div *div, std::vector<Div *> &list) {
-        if (!div->enabled() || !div->visible() || div->computedStyle().display() == Display::None) {
+        if (shut(*div)) {
             return;
         }
         div->updateTabStops();
