@@ -21,6 +21,7 @@
 #include <psychic-ui/components/MenuBar.hpp>
 #include <psychic-ui/components/MenuButton.hpp>
 #include <psychic-ui/components/Select.hpp>
+#include <psychic-ui/components/Splitter.hpp>
 #include <psychic-ui/components/Tabs.hpp>
 #include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/components/Toast.hpp>
@@ -202,6 +203,121 @@ TEST_CASE("A menu opens under its anchor, and above it at the window's bottom", 
     CHECK(menu.placedSide() == Side::Top);
     const auto [firstX, firstY] = Popups::origin(fixture.first);
     CHECK(Popups::origin(menu).second == firstY - 6 - menu.getHeight());
+}
+
+namespace {
+    /**
+     * Counts its layouts
+     */
+    struct CountingWindow : TestWindow {
+        int layouts{0};
+
+    protected:
+        void layoutUpdated() override {
+            ++layouts;
+            TestWindow::layoutUpdated();
+        }
+    };
+
+    /**
+     * Never satisfied with its layout: asks for another after each
+     */
+    struct Restless : Div {
+        float wanted{10};
+
+    protected:
+        void layoutUpdated() override {
+            Div::layoutUpdated();
+            wanted = wanted == 10.0f ? 20.0f : 10.0f;
+            width(wanted);
+        }
+    };
+
+    /**
+     * A splitter 600 wide with a button in its second pane, at least 150 wide, and a window that counts its layouts.
+     * Frames are single here: what a frame leaves behind shows.
+     */
+    struct SplitPopups {
+        std::shared_ptr<CountingWindow> window{std::make_shared<CountingWindow>()};
+        FakeSystemWindow                systemWindow{window, 800, 600};
+        Splitter                        &splitter{window->appContainer().add<Splitter>()};
+
+        SplitPopups() {
+            window->appContainer().alignItems(Align::Start);
+            splitter.width(600).height(400).shrink(0).position(400).minimum(SplitterPane::Second, 150);
+        }
+
+        void settle() {
+            systemWindow.layout();
+            REQUIRE_FALSE(window->needsFrame());
+        }
+
+        void frame() {
+            window->layouts = 0;
+            window->updateStylesAndLayout();
+        }
+
+        /**
+         * How far a div is from the splitter's start
+         */
+        [[nodiscard]] int along(const Div &div) const { return Popups::origin(div).first - Popups::origin(splitter).first; }
+
+        void checkUnder(const Popup &popup, const Div &anchor) const {
+            CHECK(Popups::origin(popup).first == Popups::origin(anchor).first);
+            CHECK(Popups::origin(popup).second == Popups::origin(anchor).second + anchor.getHeight() + 6);
+        }
+    };
+}
+
+TEST_CASE("A menu follows its anchor when a splitter corrects its panes", "[popup][menu][splitter]") {
+    SplitPopups fixture{};
+    Button &button = fixture.splitter.second().add<Button>("Menu");
+    const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, button);
+    fixture.settle();
+    REQUIRE(fixture.along(button) == 400);
+    fixture.checkUnder(menu, button);
+
+    // The second pane's minimum applies: the splitter lays its panes out again, 180 px to the left
+    fixture.splitter.width(370);
+    fixture.frame();
+    CHECK(fixture.along(button) == 220);
+    fixture.checkUnder(menu, button);
+
+    // Nothing is left for another frame, and one more lays nothing out
+    CHECK_FALSE(fixture.window->needsFrame());
+    fixture.frame();
+    CHECK(fixture.window->layouts == 0);
+    CHECK_FALSE(fixture.window->needsFrame());
+}
+
+TEST_CASE("A menu follows its anchor in nested splitters, in one frame", "[popup][menu][splitter]") {
+    SplitPopups fixture{};
+    fixture.splitter.minimum(SplitterPane::Second, 0).position(100);
+    Splitter &inner = fixture.splitter.second().add<Splitter>();
+    inner.grow(1).position(350).minimum(SplitterPane::Second, 100);
+    Button &button = inner.second().add<Button>("Menu");
+    const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, button);
+    fixture.settle();
+    REQUIRE(fixture.along(button) == 450);
+
+    fixture.splitter.minimum(SplitterPane::Second, 250);
+    fixture.splitter.width(320);
+    fixture.frame();
+    CHECK(fixture.splitter.first().getWidth() == 70);
+    CHECK(fixture.along(button) == 220);
+    fixture.checkUnder(menu, button);
+    CHECK_FALSE(fixture.window->needsFrame());
+}
+
+TEST_CASE("Layouts that never settle are bounded in a frame, and go on in the next", "[popup][layout]") {
+    SplitPopups fixture{};
+    Button &button = fixture.splitter.second().add<Button>("Menu");
+    fixture.window->appContainer().add<Restless>();
+    const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, button);
+    fixture.frame();
+    CHECK(fixture.window->layouts <= Window::maxLayoutPasses + 1);
+    fixture.checkUnder(menu, button);
+    CHECK(fixture.window->needsFrame());
 }
 
 TEST_CASE("A popup whose anchor leaves the window closes", "[popup]") {

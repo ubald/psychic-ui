@@ -137,6 +137,12 @@ namespace psychic_ui {
          */
         static constexpr int maxStylePasses = 4;
 
+        /**
+         * How many layouts a frame may run for what a layout or the popups' placement changes; one more lays out what
+         * the last left, the rest waits for the next frame
+         */
+        static constexpr int maxLayoutPasses = 4;
+
         // region Frames
 
         /**

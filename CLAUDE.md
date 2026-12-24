@@ -315,31 +315,34 @@ lives in `namespace psychic_ui`.
   otherwise `updateDirtyStyles`, which follows the `_descendantStyleDirty` flags that `invalidateStyle` sets up the
   parent chain, visible or not; repeated up to `maxStylePasses` times while `styleUpdated` callbacks invalidate more),
   then layout if the Yoga root is dirty or the window size changed (`YGNodeCalculateLayout` at
-  `windowWidth()`/`windowHeight()`, which the root, with no size of its own, fills; then `layoutUpdated()`), then the
-  popups' placement (`Overlay::place`) and the styles again (their new places, sides and origins), then the starting
-  classes let go (`Div::startingClass`) and the styles again (their transitions start), then the exits that are over
-  leave (`Div::exit`), then the layout again if anything changed it, then, when a layout ran, the layout transitions
-  (`slideLayout`), then `render()` on the Skia canvas, which only paints: per Div, its shadows (`shadow*`, a blurred
-  copy of its border box outside it, grown or shrunk by `shadowSpread`, like CSS `box-shadow`; `shadow2*` is a second
-  layer under the first, for two-layer elevations), `draw()`, its children (clipped by `overflow`), then its `outline*`
-  (a line `outlineOffset` outside the border box, over the children), so any Div gets a shadow or a focus ring whatever
-  its `draw`; neither is inherited, so a skin doesn't repeat its component's (a Div with `opacity` below 1 draws itself
-  and its children into a `saveLayerAlpha` layer, so the subtree fades as one group like CSS opacity; at 0 it draws
-  nothing). Around all of that comes its paint transform, CSS's `translate`, `scale` and `transform-origin`:
-  `translateX`/`translateY` (a percent is of its border box), `scale` times `scaleX`/`scaleY` about
-  `transformOriginX`/`transformOriginY` (from its border box's corner, a percent of its size, the center by default);
-  paint-only and animatable, never laid out and never hit tested (a press finds a div where its layout puts it, whatever
-  it looks like meanwhile: transforms are for motion, popups entering and leaving, and layout transitions, whose offset
-  adds to the translation). Borders on some sides only (`borderTop`...), or of unequal widths, are drawn on the div's
-  own edges, each side in its own color (`borderTopColor`, else `borderVerticalColor`, else `borderColor`; none of them
-  set, the side isn't drawn); on a rounded div as CSS's, the band between the rounded border box and the padding box
-  (whose corners' radii are the border box's less the sides' widths), so a side thins out along a corner and none is
-  drawn where there's no width; equal sides of one color are one stroke at the layout's width, whether `border` or the
-  sides set it (black when nothing sets a color), and those of their own colors are drawn as that band, on a square div
-  too. `dotGrid*` paints a canvas's dot grid over a div's background, under its children (`dotGridColor`, none while
-  transparent; `dotGridSpacing` apart, the first half a step in from the corner; discs of `dotGridRadius`), clipped to
-  its border box, only the visible dots in one `drawPoints`: a style property rather than a paint primitive, so a skin
-  set's rules can give any div a canvas (Float's `AppShell`) without a skin or a subclass.
+  `windowWidth()`/`windowHeight()`, which the root, with no size of its own, fills; then `layoutUpdated()` and the
+  styles again, repeated while a `layoutUpdated` asks for another layout, as a splitter fitting its panes does), then
+  the popups' placement (`Overlay::place`) and the styles again (their new places, sides and origins), laid out and
+  placed again until nothing moves, then the starting classes let go (`Div::startingClass`) and the styles again (their
+  transitions start), then the exits that are over leave (`Div::exit`), then the layout and the popups' placement again
+  if anything changed it (at most `maxLayoutPasses` layouts a frame, and one for what the last left; the rest waits for
+  the next frame), then, once, when a layout ran, the layout transitions (`slideLayout`), then `render()` on the Skia
+  canvas, which only paints: per Div, its shadows (`shadow*`, a blurred copy of its border box outside it, grown or
+  shrunk by `shadowSpread`, like CSS `box-shadow`; `shadow2*` is a second layer under the first, for two-layer
+  elevations), `draw()`, its children (clipped by `overflow`), then its `outline*` (a line `outlineOffset` outside the
+  border box, over the children), so any Div gets a shadow or a focus ring whatever its `draw`; neither is inherited, so
+  a skin doesn't repeat its component's (a Div with `opacity` below 1 draws itself and its children into a
+  `saveLayerAlpha` layer, so the subtree fades as one group like CSS opacity; at 0 it draws nothing). Around all of that
+  comes its paint transform, CSS's `translate`, `scale` and `transform-origin`: `translateX`/`translateY` (a percent is
+  of its border box), `scale` times `scaleX`/`scaleY` about `transformOriginX`/`transformOriginY` (from its border box's
+  corner, a percent of its size, the center by default); paint-only and animatable, never laid out and never hit tested
+  (a press finds a div where its layout puts it, whatever it looks like meanwhile: transforms are for motion, popups
+  entering and leaving, and layout transitions, whose offset adds to the translation). Borders on some sides only
+  (`borderTop`...), or of unequal widths, are drawn on the div's own edges, each side in its own color
+  (`borderTopColor`, else `borderVerticalColor`, else `borderColor`; none of them set, the side isn't drawn); on a
+  rounded div as CSS's, the band between the rounded border box and the padding box (whose corners' radii are the border
+  box's less the sides' widths), so a side thins out along a corner and none is drawn where there's no width; equal
+  sides of one color are one stroke at the layout's width, whether `border` or the sides set it (black when nothing sets
+  a color), and those of their own colors are drawn as that band, on a square div too. `dotGrid*` paints a canvas's dot
+  grid over a div's background, under its children (`dotGridColor`, none while transparent; `dotGridSpacing` apart, the
+  first half a step in from the corner; discs of `dotGridRadius`), clipped to its border box, only the visible dots in
+  one `drawPoints`: a style property rather than a paint primitive, so a skin set's rules can give any div a canvas
+  (Float's `AppShell`) without a skin or a subclass.
 - **Focus**: a press focuses the deepest div under it (`Window::requestFocus`), the whole path from the root to it;
   `:focus` matches a focused div that is `focusEnabled`. A disabled or hidden div doesn't take the focus: when the
   deepest `focusEnabled` div on the path is one, the path stops at its parent (a press on a disabled field focuses what

@@ -267,8 +267,7 @@ namespace psychic_ui {
         }
     }
 
-    bool Overlay::place() {
-        bool moved   = false;
+    void Overlay::place() {
         int  originX = 0;
         int  originY = 0;
         localToGlobal(originX, originY);
@@ -310,11 +309,7 @@ namespace psychic_ui {
             popup->_anchorRect = anchor;
             const auto x = static_cast<int>(std::round(placement.x));
             const auto y = static_cast<int>(std::round(placement.y));
-            if (popup->x() != x || popup->y() != y || popup->style().left() != Length{static_cast<float>(x)}
-                || popup->style().top() != Length{static_cast<float>(y)}) {
-                popup->left(static_cast<float>(x)).top(static_cast<float>(y));
-                moved = true;
-            }
+            popup->left(static_cast<float>(x)).top(static_cast<float>(y)); // Lays out again when they change
 
             // It grows from its anchor (Base UI's --transform-origin): the anchor's middle, clamped to its edge
             // facing the anchor
@@ -347,7 +342,6 @@ namespace psychic_ui {
                 popup->laidOut();
             }
         }
-        return moved;
     }
 
     bool Overlay::pressOutside(const int x, const int y, const bool contextPress) {
