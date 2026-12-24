@@ -752,6 +752,7 @@ namespace psychic_ui {
     protected:
 
         void updateReducedMotion(bool reduced);
+        void finishAnimations(const std::vector<std::weak_ptr<Animation>> &scheduled);
         void updateTheme(const Theme &theme);
         void applyTheme(const Theme &theme);
         void updateSkinSet(std::unique_ptr<SkinSet> skinSet);
@@ -817,6 +818,7 @@ namespace psychic_ui {
         float                                 _animationSpeed{1.0f};
         bool                                  _animationClockFresh{false}; // From updateAnimations to the end of drawAll
         bool                                  _reducedMotion{false};
+        std::uint64_t                         _motionReductions{0}; // Even if a callback turns motion back on
         std::atomic<bool>                     _frameRequested{true}; // Until the first frame
         std::mutex                            _postedMutex{};
         std::vector<std::function<void()>>    _posted{};          // `post`'s queue, under `_postedMutex`

@@ -644,6 +644,30 @@ TEST_CASE("With reduced motion, popups and toasts open and close at once", "[pop
     CHECK(fixture.inOverlay() == 1);
 }
 
+TEST_CASE("Reducing motion in a callback lets a closing popup leave this frame", "[popup-motion][reduced-motion][frames]") {
+    Motions fixture{};
+    auto &dialog = fixture.window->overlay().open<Dialog>("Rename");
+    const auto keep = dialog.shared_from_this();
+    fixture.frame(0ms);
+    fixture.frame(motion.medium);
+    dialog.close();
+    fixture.frame(motion.medium);
+    REQUIRE(dialog.exiting());
+    fixture.systemWindow.wakes = 0;
+    fixture.bar.animate(0, 1, Timing{motion.fast}, [&](float t) {
+        if (t > 0) {
+            fixture.window->reducedMotion(true);
+        }
+    });
+    fixture.window->updateAnimations(motion.medium + motion.fast / 2);
+    CHECK(fixture.systemWindow.wakes == 1);
+    CHECK_FALSE(fixture.window->animating());
+    fixture.window->updateStylesAndLayout();
+    CHECK_FALSE(dialog.exiting());
+    CHECK(dialog.parent() == nullptr);
+    CHECK_FALSE(fixture.window->needsFrame());
+}
+
 TEST_CASE("Turning on reduced motion between frames wakes the window, so that what leaves goes", "[popup-motion][reduced-motion][frames]") {
     Motions    fixture{};
     const auto t = std::chrono::nanoseconds{motion.medium};

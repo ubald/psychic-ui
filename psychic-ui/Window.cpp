@@ -730,18 +730,23 @@ namespace psychic_ui {
         _animationClockFresh = true;
 
         // A callback may start animations: they land in the emptied list, and keep going after these
-        const std::vector<std::weak_ptr<Animation>> scheduled = std::move(_scheduledAnimations);
-        _scheduledAnimations.clear();
+        const auto reductions = _motionReductions;
+        auto       scheduled  = std::exchange(_scheduledAnimations, {});
         std::vector<std::weak_ptr<Animation>> kept{};
-        for (const auto &weak: scheduled) {
-            const auto animation = weak.lock();
-            if (!animation || animation->_scheduledIn != this) {
-                continue; // Its owner let it go, or it moved to another window
+        for (auto &weak: scheduled) {
+            if (const auto animation = weak.lock(); animation && animation->_scheduledIn == this) {
+                if (animation->advance(now)) {
+                    kept.push_back(weak);
+                } else {
+                    animation->_scheduledIn = nullptr;
+                    weak.reset(); // A later callback may schedule this animation again
+                }
             }
-            if (animation->advance(now)) {
-                kept.push_back(weak);
-            } else {
-                animation->_scheduledIn = nullptr;
+            // A callback reduced motion while this batch was out of reach. Let advance return first so the
+            // caller isn't re-entered or finished twice. Leave anything started after motion resumed alone.
+            if (_motionReductions != reductions) {
+                finishAnimations(scheduled);
+                return;
             }
         }
         kept.insert(kept.end(), _scheduledAnimations.begin(), _scheduledAnimations.end());
@@ -777,9 +782,11 @@ namespace psychic_ui {
         if (!reduced) {
             return;
         }
-        // What moves gets there now
-        const std::vector<std::weak_ptr<Animation>> scheduled = std::move(_scheduledAnimations);
-        _scheduledAnimations.clear();
+        ++_motionReductions;
+        finishAnimations(std::exchange(_scheduledAnimations, {}));
+    }
+
+    void Window::finishAnimations(const std::vector<std::weak_ptr<Animation>> &scheduled) {
         bool ended = false;
         for (const auto &weak: scheduled) {
             if (const auto animation = weak.lock(); animation && animation->_scheduledIn == this) {

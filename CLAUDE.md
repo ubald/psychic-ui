@@ -467,9 +467,11 @@ lives in `namespace psychic_ui`.
   (`startAnimation`), so they end with their owner. A tween started after `updateAnimations` and before `drawAll` ends
   starts at that time (`animationClock()`); one started between frames (from an event) starts with the next frame.
   Everything jumps when the owner isn't in a window, the timing is instant, or `Window::reducedMotion()` (off by
-  default: SDL doesn't expose the system's preference; turning it on ends what moves); a tween whose owner has left the
-  window by its next `updateAnimations` goes to its end then (`Div::animate`'s callback gets the target), so one removed
-  and added back between two frames goes on. `Window::animationSpeed(s)` (1 by default) runs the animation clock at `s`
+  default because SDL doesn't expose the system's preference). Turning it on ends what moves. Inside an animation callback,
+  the window finishes the frame's remaining animations as soon as the callback returns, including the caller if it
+  still moves, even if the callback turned motion back on. A tween whose owner has left the window by its next
+  `updateAnimations` goes to its end then (`Div::animate`'s callback gets the target), so one removed and added back
+  between two frames goes on. `Window::animationSpeed(s)` (1 by default) runs the animation clock at `s`
   times the real one, for slow motion; timers keep the real time. **Entering and leaving**, CSS's `@starting-style` and
   Base UI's starting and ending styles, for any div: `startingClass("entering")` gives it that class for its first style
   in a window only (its descendants' first styles see it too); nothing of it transitions while it has it (`starting()`),
