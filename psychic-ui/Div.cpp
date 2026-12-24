@@ -404,7 +404,7 @@ namespace psychic_ui {
     }
 
     bool Div::pressed() const {
-        return _enabled && _mouseDown;
+        return _enabled && getMouseDown();
     }
 
     bool Div::active() const {
@@ -1216,7 +1216,7 @@ namespace psychic_ui {
                 );
             }
 
-            if (_mouseDown) {
+            if (getMouseDown()) {
                 paint.setColor(pressedColor);
                 paint.setStrokeWidth(2);
                 canvas->drawRect(_rect.makeInset(1.0f, 1.0f), paint);
@@ -1595,12 +1595,29 @@ namespace psychic_ui {
     }
 
     bool Div::getMouseDown() const {
-        return _mouseDown;
+        return _pressedBy != 0;
     }
 
     void Div::setMouseDown(bool down) {
-        if (down != _mouseDown) {
-            _mouseDown = down;
+        if (down != getMouseDown()) {
+            _pressedBy = 0;
+            if (down) {
+                setPressedBy(InputMode::Pointer, true);
+            } else {
+                invalidateStyle();
+            }
+        }
+    }
+
+    bool Div::pressedBy(const InputMode device) const {
+        return (_pressedBy & (1u << static_cast<unsigned>(device))) != 0;
+    }
+
+    void Div::setPressedBy(const InputMode device, const bool down) {
+        const bool     wasDown = getMouseDown();
+        const unsigned bit     = 1u << static_cast<unsigned>(device);
+        _pressedBy = static_cast<std::uint8_t>(down ? _pressedBy | bit : _pressedBy & ~bit);
+        if (getMouseDown() != wasDown) {
             invalidateStyle();
         }
     }
@@ -1701,7 +1718,7 @@ namespace psychic_ui {
         // In a disabled container we aren't pressed, so not clicked either, and hear nothing; we still keep the presses
         // we take from what is around it
         if (!inert()) {
-            setMouseDown(true);
+            setPressedBy(event.source, true);
         }
 
         const MouseEvent local = localMouseEvent(event);
@@ -1739,16 +1756,17 @@ namespace psychic_ui {
 
     MouseEventStatus Div::handleMouseRelease(const MouseEvent &event) {
         const auto keepAlive = weak_from_this().lock(); // A handler may remove this div from its parent
-        const bool wasDown = _mouseDown;
+        const bool wasDown = pressedBy(event.source);
         if (!_visible && !wasDown) {
             return MouseEventStatus::Out; // Hidden since its press, that press still ends
         }
 
         const bool isOver = _visible && boundsContains(event.x, event.y);
 
-        if (isOver || wasDown) {
-            setMouseDown(false);
+        if (wasDown) {
+            setPressedBy(event.source, false);
         }
+        const bool held = getMouseDown(); // Another device's press goes on, which its own release ends
 
         const MouseEvent local = localMouseEvent(event);
         MouseEventStatus ret   = MouseEventStatus::Out;
@@ -1775,12 +1793,12 @@ namespace psychic_ui {
 
         // A press that started here ends here, wherever it is released (a drag stops even outside): mouseReleased
         // once, and mouseReleasedOutside first when released outside. A release over us without a press here is ours
-        // unless a child handled it, or we are in a disabled or hidden container.
+        // unless a child handled it, another device holds us, or we are in a disabled or hidden container.
         const bool hadSubscriptions = mouseReleased.hasSubscriptions();
         if (wasDown && !isOver) {
             mouseReleasedOutside.emit(local);
         }
-        if (wasDown || (isOver && ret != MouseEventStatus::Handled && !inert())) {
+        if (wasDown || (isOver && !held && ret != MouseEventStatus::Handled && !inert())) {
             mouseReleased.emit(local);
             if (isOver && hadSubscriptions) {
                 ret = MouseEventStatus::Handled;
@@ -1799,7 +1817,7 @@ namespace psychic_ui {
         const MouseEvent local     = localMouseEvent(event);
         const bool       shut      = !_enabled || !_visible || _computedStyle.display() == Display::None;
         for (auto &child: childrenTopmostFirst()) {
-            if (child->_parent != this || !child->_mouseDown) {
+            if (child->_parent != this || !child->pressedBy(event.source)) {
                 continue;
             }
             if (shut) {
@@ -1818,7 +1836,7 @@ namespace psychic_ui {
 
         // Only the left button clicks: a right click (or a touch long press, which is one) is for mousePressed
         // Nor when what is around us was disabled since the press
-        if (!_mouseDown || event.button != MouseButton::LEFT || inert()) {
+        if (!pressedBy(event.source) || event.button != MouseButton::LEFT || inert()) {
             return MouseEventStatus::Over;
         }
 
@@ -1856,7 +1874,7 @@ namespace psychic_ui {
             return MouseEventStatus::Out;
         }
 
-        if (!_mouseDown || inert()) {
+        if (!pressedBy(event.source) || inert()) {
             return MouseEventStatus::Over;
         }
 

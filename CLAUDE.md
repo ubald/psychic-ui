@@ -1066,17 +1066,17 @@ lives in `namespace psychic_ui`.
   `Signal` also takes a callback with no parameters, which ignores its arguments (`onClick([] { ... })`). Every mouse
   signal passes one `const MouseEvent &` (`psychic-ui.hpp`, a plain aggregate): `x`/`y` in the receiving div's content
   coordinates (from its top-left corner, plus its scroll offset, as before), `windowX`/`windowY`, the `button` that
-  changed (`NONE` for moves and scrolls), `down` (for `mouseButtonChanged`), the `buttons` held after the change,
-  `modifiers`, `clickCount` (1, 2, 3... for presses in a row of one button, kept for their release and click; 0 when no
-  press made it: moves, scrolls, and clicks or context menus from the keyboard), `source` (`InputMode`: `Touch` for the
-  window's touch gestures, `Pen`), `fromKeyboard` (made by a key in place of the mouse, by `mouseEventAtCenter`) and
-  `scrollX`/`scrollY`. `mouseEntered`/`mouseExited` pass the move that entered or left, so a hover from a finger can be
-  told apart. The backends fill it in window coordinates; the window adds `windowX`/`windowY`, `buttons` and, when the
-  backend leaves it 0, `clickCount` (SDL gives its own, from the system's settings; GLFW's and pens' presses are counted
-  within `multiClickDelay`, 500 ms, and `multiClickDistance`, 4 px; taps on the touch clock within twice `touchSlop`).
-  `contextMenuRequested` asks for a context menu: on a right button press, after `mousePressed`, as on macOS and Linux,
-  or on its release, after `mouseReleased`, as on Windows (`Window::contextMenuOnRelease()`, true under `_WIN32`,
-  settable for tests), so also a pen's barrel button and, where `Window::ctrlClickIsRightClick()` (true under
+  changed (`NONE` for moves and scrolls), `down` (for `mouseButtonChanged`), the `buttons` its `source` holds after the
+  change, `modifiers`, `clickCount` (1, 2, 3... for presses in a row of one button, kept for their release and click; 0
+  when no press made it: moves, scrolls, and clicks or context menus from the keyboard), `source` (`InputMode`: `Touch`
+  for the window's touch gestures, `Pen`), `fromKeyboard` (made by a key in place of the mouse, by `mouseEventAtCenter`)
+  and `scrollX`/`scrollY`. `mouseEntered`/`mouseExited` pass the move that entered or left, so a hover from a finger can
+  be told apart. The backends fill it in window coordinates; the window adds `windowX`/`windowY`, `buttons` and, when
+  the backend leaves it 0, `clickCount` (SDL gives its own, from the system's settings; GLFW's and pens' presses are
+  counted within `multiClickDelay`, 500 ms, and `multiClickDistance`, 4 px; taps on the touch clock within twice
+  `touchSlop`). `contextMenuRequested` asks for a context menu: on a right button press, after `mousePressed`, as on
+  macOS and Linux, or on its release, after `mouseReleased`, as on Windows (`Window::contextMenuOnRelease()`, true under
+  `_WIN32`, settable for tests), so also a pen's barrel button and, where `Window::ctrlClickIsRightClick()` (true under
   `__APPLE__`, as Cocoa apps do: AppKit delivers a left press with Control, and SDL doesn't convert it by default), a
   left press with Control and no other modifier, which the window turns into the right button for the press and its
   release (no click; GLFW gets it too); a touch long press always on the press (it is held), and from the Menu key or
@@ -1086,11 +1086,15 @@ lives in `namespace psychic_ui`.
   `handle` + the connector's verb, and take the event in the parent's coordinates: `handleClick`, `handleMousePress`,
   `handleMouseButtonChange`, `handleMouseMove`, `handleContextMenuRequest`, `handleKeyPress`, `handleType`, ... A press
   that starts on a Div ends there: `mouseReleased` fires once per release, after `mouseReleasedOutside` when released
-  outside. `clicked` and `doubleClicked` are left button only (so a touch tap clicks and a long press doesn't); the
-  press, release and button change signals report every button. A disabled div (`enabled(false)`) emits neither and
-  still takes them, subscribers or not, so nothing underneath gets the click (but a scroll bar with nothing to scroll,
-  which the library disables, lets them through). A div with a `clicked` subscriber swallows left presses, so a parent's
-  `mousePressed` doesn't take them; `Button` looks pressed for the left button only.
+  outside. Each device (`source`) presses and releases on its own: a div remembers which ones press it
+  (`Div::_pressedBy`; `pressed()` is by any), only the device that pressed it releases or clicks it, another's release
+  over it says nothing, and the window keeps the held `buttons`, the click count, the hit slop's target and macOS's
+  Control press by device (`Window::DeviceButtons`), so an event's `buttons` are its `source`'s. `clicked` and
+  `doubleClicked` are left button only (so a touch tap clicks and a long press doesn't); the press, release and button
+  change signals report every button. A disabled div (`enabled(false)`) emits neither and still takes them, subscribers
+  or not, so nothing underneath gets the click (but a scroll bar with nothing to scroll, which the library disables,
+  lets them through). A div with a `clicked` subscriber swallows left presses, so a parent's `mousePressed` doesn't take
+  them; `Button` looks pressed for the left button only.
 - **Text**: `Text` is a measured Div showing its text with a `text/TextLayout`, laid out from its computed style
   (`styleUpdated` re-measures only when the layout style changes), and is the view text fields drive: `TextFieldBase`
   (`components/TextField.{hpp,cpp}`, a Div) holds the input glue once, and `TextField<SkinT>` makes it a component

@@ -73,7 +73,7 @@ namespace psychic_ui {
          */
         bool        down{false};
         /**
-         * Every button held (MouseButton bits), after this change
+         * Every button its `source` holds (MouseButton bits), after this change: not those of another device
          */
         unsigned    buttons{0};
         Mod         modifiers{};

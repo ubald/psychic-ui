@@ -898,18 +898,22 @@ namespace psychic_ui {
         MouseEvent windowEvent = event;
         windowEvent.windowX    = event.x;
         windowEvent.windowY    = event.y;
-        windowEvent.buttons    = _buttons;
-        if (_buttons != 0) {
-            // A drag in a container disabled or hidden since its press ends here
-            MouseEvent release = windowEvent;
-            release.button     = _lastPressButton;
-            releaseInert(release);
+        windowEvent.buttons    = buttonsOf(event.source).held;
+        for (const InputMode device: {InputMode::Pointer, InputMode::Touch, InputMode::Pen}) {
+            if (const DeviceButtons &buttons = buttonsOf(device); buttons.held != 0) {
+                // A drag in a container disabled or hidden since its press ends here, whichever device moves
+                MouseEvent release = windowEvent;
+                release.source     = device;
+                release.button     = buttons.button;
+                release.buttons    = buttons.held;
+                releaseInert(release);
+            }
         }
         auto res = Div::handleMouseMove(windowEvent, handled);
         if (_inputMode == InputMode::Touch) {
             return res; // A finger shows tooltips by a long press
         }
-        Div *target  = _buttons == 0 ? tooltipTargetAt(event.x, event.y) : nullptr; // Not while dragging
+        Div *target  = buttonHeld() ? nullptr : tooltipTargetAt(event.x, event.y); // Not while dragging
         auto current = _tooltipTarget.lock();
         if (target != current.get()) {
             if (_tooltip) {
@@ -1078,10 +1082,22 @@ namespace psychic_ui {
         inputModeChanged.emit(_inputMode);
     }
 
+    Window::DeviceButtons &Window::buttonsOf(const InputMode device) {
+        return _deviceButtons[static_cast<std::size_t>(device)];
+    }
+
+    const Window::DeviceButtons &Window::buttonsOf(const InputMode device) const {
+        return _deviceButtons[static_cast<std::size_t>(device)];
+    }
+
+    bool Window::buttonHeld() const {
+        return std::ranges::any_of(_deviceButtons, [](const DeviceButtons &buttons) { return buttons.held != 0; });
+    }
+
     bool Window::densityDue() const {
-        // New sizes move the layout: not under a finger, a held button or a drag (another device's release may have
-        // cleared its button), whose release would land on something else
-        return _densityStale && _touchPhase == TouchPhase::None && _buttons == 0
+        // New sizes move the layout: not under a finger, a button any device holds or a drag, whose release would land
+        // on something else
+        return _densityStale && _touchPhase == TouchPhase::None && !buttonHeld()
                && dragAndDrop().state() == DragAndDrop::State::Idle;
     }
 
@@ -1160,7 +1176,7 @@ namespace psychic_ui {
         event.windowY = y;
         event.button  = button;
         event.down    = down;
-        event.buttons = _buttons;
+        event.buttons = buttonsOf(InputMode::Touch).held;
         event.source  = InputMode::Touch;
         return event;
     }
@@ -1175,10 +1191,11 @@ namespace psychic_ui {
         const Popup       *top    = stack.empty() ? nullptr : stack.back().get();
 
         // Taps in a row count on the touch clock, with a finger's precision
-        MouseEvent press = touchEvent(_touchStartX, _touchStartY, button, true);
-        const bool again = button == _lastPressButton && _touchStart - _lastTap <= multiClickDelay
-                           && std::hypot(_touchStartX - _lastPressX, _touchStartY - _lastPressY) <= 2.0f * touchSlop;
-        press.clickCount = again ? _clickCount + 1 : 1;
+        MouseEvent           press = touchEvent(_touchStartX, _touchStartY, button, true);
+        const DeviceButtons &last  = buttonsOf(InputMode::Touch);
+        const bool again = button == last.button && _touchStart - _lastTap <= multiClickDelay
+                           && std::hypot(_touchStartX - last.x, _touchStartY - last.y) <= 2.0f * touchSlop;
+        press.clickCount = again ? last.clickCount + 1 : 1;
         _lastTap         = _touchStart;
         handleMouseButtonChange(press);
 
@@ -1220,8 +1237,8 @@ namespace psychic_ui {
             cancelDrag();
         }
         if (_touchPhase == TouchPhase::Pressing) {
-            // Released, without a click
-            _buttons &= ~static_cast<unsigned>(_touchButton);
+            // Released, without a click; what another device presses stays pressed
+            buttonsOf(InputMode::Touch).held &= ~static_cast<unsigned>(_touchButton);
             Div::handleMouseRelease(touchEvent(_touchX, _touchY, _touchButton, false));
         }
         // A pan stops without a fling, which only starts when its finger lifts
@@ -1645,7 +1662,7 @@ namespace psychic_ui {
         MouseEvent windowEvent = event;
         windowEvent.windowX    = event.x;
         windowEvent.windowY    = event.y;
-        windowEvent.buttons    = _buttons;
+        windowEvent.buttons    = buttonsOf(event.source).held;
         return Div::handleMouseScroll(windowEvent);
     }
 
@@ -1657,18 +1674,19 @@ namespace psychic_ui {
     }
 
     MouseEventStatus Window::handleMouseButtonChange(const MouseEvent &event) {
-        MouseEvent changed = event;
+        MouseEvent     changed = event;
+        DeviceButtons &buttons = buttonsOf(event.source);
 
         // Control and the left button is the right one, from its press to its release (macOS)
         if (changed.button == MouseButton::LEFT) {
             const Mod &mod = changed.modifiers;
             if (changed.down && _ctrlClickIsRightClick && changed.source != InputMode::Touch && mod.ctrl && !mod.shift && !mod.alt
                 && !mod.super) {
-                changed.button = MouseButton::RIGHT;
-                _ctrlClickHeld = true;
-            } else if (!changed.down && _ctrlClickHeld) {
-                changed.button = MouseButton::RIGHT;
-                _ctrlClickHeld = false;
+                changed.button    = MouseButton::RIGHT;
+                buttons.ctrlClick = true;
+            } else if (!changed.down && buttons.ctrlClick) {
+                changed.button    = MouseButton::RIGHT;
+                buttons.ctrlClick = false;
             }
         }
 
@@ -1701,13 +1719,13 @@ namespace psychic_ui {
             float targetX = changed.x;
             float targetY = changed.y;
             Div  *target  = hitSlopTarget(changed.x, changed.y, targetX, targetY);
-            _slopTarget   = target ? target->weak_from_this() : std::weak_ptr<Div>{};
-            changed.x     = targetX;
-            changed.y     = targetY;
-        } else if (auto target = _slopTarget.lock()) {
-            _slopTarget   = {};
-            float targetX = changed.x;
-            float targetY = changed.y;
+            buttons.slopTarget = target ? target->weak_from_this() : std::weak_ptr<Div>{};
+            changed.x          = targetX;
+            changed.y          = targetY;
+        } else if (auto target = buttons.slopTarget.lock()) {
+            buttons.slopTarget = {};
+            float targetX      = changed.x;
+            float targetY      = changed.y;
             if (hitSlopTarget(changed.x, changed.y, targetX, targetY) == target.get()) {
                 changed.x = targetX;
                 changed.y = targetY;
@@ -1717,28 +1735,28 @@ namespace psychic_ui {
         changed.windowY = changed.y;
 
         if (changed.down) {
-            _buttons |= static_cast<unsigned>(changed.button);
+            buttons.held |= bit;
             // Count the presses in a row, unless the backend did (SDL does, with the system's settings) or the touch
             // gestures
             if (changed.clickCount == 0) {
                 const auto now   = std::chrono::steady_clock::now();
-                const bool again = changed.button == _lastPressButton && now - _lastPress <= multiClickDelay
-                                   && std::hypot(event.x - _lastPressX, event.y - _lastPressY) <= multiClickDistance;
-                _clickCount = again ? _clickCount + 1 : 1;
-                _lastPress  = now;
+                const bool again = changed.button == buttons.button && now - buttons.time <= multiClickDelay
+                                   && std::hypot(event.x - buttons.x, event.y - buttons.y) <= multiClickDistance;
+                buttons.clickCount = again ? buttons.clickCount + 1 : 1;
+                buttons.time       = now;
             } else {
-                _clickCount = changed.clickCount;
+                buttons.clickCount = changed.clickCount;
             }
-            _lastPressButton   = changed.button;
-            _lastPressX        = event.x;
-            _lastPressY        = event.y;
-            changed.clickCount = _clickCount;
+            buttons.button     = changed.button;
+            buttons.x          = event.x;
+            buttons.y          = event.y;
+            changed.clickCount = buttons.clickCount;
         } else {
-            _buttons &= ~static_cast<unsigned>(changed.button);
+            buttons.held &= ~bit;
             // The release and its click count as their press did
-            changed.clickCount = changed.button == _lastPressButton ? _clickCount : 1;
+            changed.clickCount = changed.button == buttons.button ? buttons.clickCount : 1;
         }
-        changed.buttons = _buttons;
+        changed.buttons = buttons.held;
 
         // Pressed before another device's drag started: only released, without a click or a context menu
         if (!changed.down && dragAndDrop().active() && !dragAndDrop().heldBy(changed.source)) {

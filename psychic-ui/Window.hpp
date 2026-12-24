@@ -791,7 +791,6 @@ namespace psychic_ui {
         #else
         bool                        _ctrlClickIsRightClick{false};
         #endif
-        bool                        _ctrlClickHeld{false}; // The left button is down as a right one
         #ifdef _WIN32
         bool                        _contextMenuOnRelease{true};
         #else
@@ -901,18 +900,34 @@ namespace psychic_ui {
         std::optional<Theme> _darkTheme{};
 
         /**
-         * The div the last press went to through its hit slop, for its release
+         * The buttons a device holds, and its last press
          */
-        std::weak_ptr<Div> _slopTarget{};
+        struct DeviceButtons {
+            unsigned           held{0};          // MouseButton bits
+            bool               ctrlClick{false}; // Its left button is down as a right one
+            std::weak_ptr<Div> slopTarget{};     // Where its last press went through hit slop, for its release
 
-        // The buttons held, and the last press, for counting clicks
-        unsigned                                           _buttons{0};
-        std::chrono::time_point<std::chrono::steady_clock> _lastPress{};
-        MouseButton                                        _lastPressButton{MouseButton::NONE};
-        float                                              _lastPressX{0};
-        float                                              _lastPressY{0};
-        unsigned                                           _clickCount{0};
-        GestureTime                                        _lastTap{}; // On the touch clock
+            // The last press, for counting clicks
+            std::chrono::time_point<std::chrono::steady_clock> time{};
+            MouseButton                                        button{MouseButton::NONE};
+            float                                              x{0};
+            float                                              y{0};
+            unsigned                                           clickCount{0};
+        };
+
+        /**
+         * By device (input mode): each presses and releases on its own, whatever the others hold
+         */
+        std::array<DeviceButtons, 3> _deviceButtons{};
+        GestureTime                  _lastTap{}; // On the touch clock
+
+        [[nodiscard]] DeviceButtons &buttonsOf(InputMode device);
+        [[nodiscard]] const DeviceButtons &buttonsOf(InputMode device) const;
+
+        /**
+         * Whether any device holds a button
+         */
+        [[nodiscard]] bool buttonHeld() const;
 
         /**
          * The buttons held whose press closed a modal popup or cancelled a drag: their release goes nowhere either. By

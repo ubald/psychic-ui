@@ -1512,6 +1512,220 @@ TEST_CASE("a finger down before another device's drag does nothing until it lift
     devices.checkOrdinary(holder);
 }
 
+TEST_CASE("ending another device's press leaves the drag source pressed", "[drag][devices]") {
+    const auto [holder, other] = GENERATE(
+        Pair{InputMode::Pointer, InputMode::Touch}, Pair{InputMode::Pointer, InputMode::Pen},
+        Pair{InputMode::Pen, InputMode::Pointer}
+    );
+    CAPTURE(holder, other);
+    Devices devices;
+    auto   &drag = devices.drag;
+    std::vector<InputMode> releases, outside, otherReleases;
+    drag.item0->onMouseRelease([&](const MouseEvent &e) { releases.push_back(e.source); })
+        .onMouseReleaseOutside([&](const MouseEvent &e) { outside.push_back(e.source); });
+    drag.cold->onMouseRelease([&](const MouseEvent &e) { otherReleases.push_back(e.source); });
+
+    devices.press(other, 450, 50);
+    if (other == InputMode::Touch) {
+        devices.move(other, 470, 50); // Past touchSlop, so starting the drag aborts a press
+    }
+    REQUIRE(drag.cold->pressed());
+    devices.dragOverWarm(holder);
+    if (other == InputMode::Touch) {
+        CHECK(otherReleases == std::vector{other});
+    } else {
+        CHECK(otherReleases.empty());
+    }
+    devices.release(other, 470, 50);
+    CHECK(devices.active(holder));
+    CHECK(otherReleases == std::vector{other});
+    CHECK_FALSE(drag.cold->pressed());
+    CHECK(drag.item0->pressed());
+    CHECK(releases.empty());
+    CHECK(outside.empty());
+
+    devices.release(holder, 220, 30);
+    CHECK_FALSE(devices.active());
+    CHECK_FALSE(drag.item0->pressed());
+    CHECK(releases == std::vector{holder});
+    CHECK(outside == std::vector{holder});
+    CHECK(otherReleases == std::vector{other});
+}
+
+TEST_CASE("releasing the mouse over a pen or finger's press leaves it alone", "[drag][devices]") {
+    const auto holder = GENERATE(InputMode::Pen, InputMode::Touch);
+    CAPTURE(holder);
+    Devices devices;
+    auto   &drag = devices.drag;
+    std::vector<InputMode> releases;
+    drag.cold->onMouseRelease([&](const MouseEvent &e) { releases.push_back(e.source); });
+
+    devices.press(holder, 450, 50);
+    if (holder == InputMode::Touch) {
+        devices.move(holder, 470, 50);
+    }
+    REQUIRE(drag.cold->pressed());
+    devices.press(InputMode::Pointer, 220, 30);
+    devices.release(InputMode::Pointer, 470, 50);
+    CHECK(drag.cold->pressed());
+    CHECK(releases.empty());
+    CHECK(devices.clicks == 0);
+
+    devices.release(holder, 470, 50);
+    CHECK_FALSE(drag.cold->pressed());
+    CHECK(releases == std::vector{holder});
+    CHECK(devices.clicks == 1);
+}
+
+TEST_CASE("buttons follow their device and density waits for the last release", "[drag][devices]") {
+    Devices     devices;
+    auto       &drag    = devices.drag;
+    const auto &manager = drag.window->styleManager();
+    drag.window->handleInputModeChange(InputMode::Touch);
+    drag.sys.layout();
+    REQUIRE(manager->density() == Density::Touch);
+
+    std::vector<unsigned> moves;
+    std::vector<InputMode> releases;
+    drag.cold->onMouseMove([&](const MouseEvent &e) { moves.push_back(e.buttons); });
+    drag.cold->onMouseRelease([&](const MouseEvent &e) {
+        releases.push_back(e.source);
+        CHECK(e.buttons == 0);
+        CHECK(e.clickCount == 1);
+    });
+    devices.press(InputMode::Pen, 450, 50);
+    devices.press(InputMode::Pointer, 450, 50);
+    devices.release(InputMode::Pointer, 450, 50);
+    CHECK(drag.cold->pressed());
+    CHECK(releases == std::vector{InputMode::Pointer});
+    devices.move(InputMode::Pointer, 450, 50);
+    devices.move(InputMode::Pen, 450, 50);
+    CHECK(moves == std::vector<unsigned>{0, static_cast<unsigned>(MouseButton::LEFT)});
+    drag.sys.layout();
+    CHECK(manager->density() == Density::Touch);
+
+    devices.release(InputMode::Pen, 450, 50);
+    CHECK_FALSE(drag.cold->pressed());
+    CHECK(releases == std::vector{InputMode::Pointer, InputMode::Pen});
+    drag.sys.layout();
+    CHECK(manager->density() == Density::Pointer);
+}
+
+TEST_CASE("an inert container ends the press of the device that held it", "[drag][devices]") {
+    Devices devices;
+    auto   &drag = devices.drag;
+    std::vector<InputMode> releases;
+    drag.item0->onMouseRelease([&](const MouseEvent &e) {
+        releases.push_back(e.source);
+        CHECK(e.button == MouseButton::LEFT);
+    });
+    devices.press(InputMode::Pen, 50, 20);
+    devices.press(InputMode::Pointer, 450, 50, MouseButton::RIGHT);
+    drag.list->enabled(false);
+    drag.sys.layout();
+    devices.move(InputMode::Pointer, 460, 50);
+    CHECK(releases == std::vector{InputMode::Pen});
+    CHECK_FALSE(drag.item0->pressed());
+    CHECK(drag.cold->pressed());
+    devices.release(InputMode::Pointer, 460, 50, MouseButton::RIGHT);
+    devices.release(InputMode::Pen, 50, 20);
+    CHECK(releases == std::vector{InputMode::Pen});
+}
+
+TEST_CASE("a device releasing over another's drag source doesn't release it", "[drag][devices]") {
+    const auto [holder, other] = GENERATE(
+        Pair{InputMode::Pointer, InputMode::Pen}, Pair{InputMode::Pen, InputMode::Pointer}
+    );
+    CAPTURE(holder, other);
+    Devices devices;
+    auto   &drag = devices.drag;
+    std::vector<InputMode> releases, otherReleases;
+    drag.item0->onMouseRelease([&](const MouseEvent &e) { releases.push_back(e.source); });
+    drag.cold->onMouseRelease([&](const MouseEvent &e) { otherReleases.push_back(e.source); });
+
+    devices.press(other, 450, 50);
+    devices.dragOverWarm(holder);
+    devices.release(other, 50, 20);
+    CHECK(devices.active(holder));
+    CHECK(drag.item0->pressed());
+    CHECK(releases.empty());
+    CHECK(otherReleases == std::vector{other});
+
+    devices.release(holder, 50, 20);
+    CHECK_FALSE(drag.item0->pressed());
+    CHECK(releases == std::vector{holder});
+    CHECK(otherReleases == std::vector{other});
+    CHECK(devices.clicks == 0);
+}
+
+TEST_CASE("a press held while another device clicks elsewhere still clicks, once", "[drag][devices]") {
+    const auto [holder, other] = GENERATE(
+        Pair{InputMode::Pointer, InputMode::Touch}, Pair{InputMode::Pen, InputMode::Touch},
+        Pair{InputMode::Pointer, InputMode::Pen}, Pair{InputMode::Pen, InputMode::Pointer}
+    );
+    const int count = GENERATE(1, 2);
+    CAPTURE(holder, other, count);
+    Devices devices;
+    auto   &drag = devices.drag;
+    std::vector<unsigned>  clickCounts;
+    std::vector<InputMode> releases;
+    int                    doubleClicks = 0;
+    drag.item0->onClick([&](const MouseEvent &e) { clickCounts.push_back(e.clickCount); })
+        .onDoubleClick([&] { ++doubleClicks; })
+        .onMouseRelease([&](const MouseEvent &e) { releases.push_back(e.source); });
+
+    devices.press(holder, 50, 20);
+    for (int i = 0; i < count; ++i) {
+        devices.press(other, 450, 50);
+        devices.release(other, 450, 50);
+    }
+    CHECK(devices.clicks == count);
+    CHECK(drag.item0->pressed());
+    CHECK(releases.empty());
+
+    devices.release(holder, 50, 20);
+    CHECK(clickCounts == std::vector{1u});
+    CHECK(doubleClicks == 0);
+    CHECK(releases == std::vector{holder});
+    CHECK_FALSE(drag.item0->pressed());
+}
+
+TEST_CASE("a press through hit slop still clicks after another device's", "[drag][devices]") {
+    Devices devices;
+    auto   &drag  = devices.drag;
+    auto   &small = Dragging::box(drag.window->appContainer(), 300, 200, 20, 20).hitSlop(10);
+    int     clicks = 0;
+    small.onClick([&clicks] { ++clicks; });
+    drag.sys.layout();
+
+    devices.press(InputMode::Pen, 295, 210); // Beside it, within its slop
+    REQUIRE(small.pressed());
+    devices.press(InputMode::Pointer, 450, 50);
+    devices.release(InputMode::Pointer, 450, 50);
+    devices.release(InputMode::Pen, 295, 210);
+    CHECK(clicks == 1);
+}
+
+TEST_CASE("Control and a click stay the right button of the device that pressed them", "[drag][devices]") {
+    Devices devices;
+    auto   &drag = devices.drag;
+    drag.window->ctrlClickIsRightClick(true);
+    std::vector<MouseButton> warm, cold;
+    drag.warm->onMouseRelease([&](const MouseEvent &e) { warm.push_back(e.button); CHECK(e.buttons == 0); });
+    drag.cold->onMouseRelease([&](const MouseEvent &e) { cold.push_back(e.button); CHECK(e.buttons == 0); });
+
+    devices.press(InputMode::Pen, 450, 50);
+    drag.window->handleMouseButtonChange(
+        {.x = 220, .y = 30, .button = MouseButton::LEFT, .down = true, .modifiers = {.ctrl = true}}
+    );
+    devices.release(InputMode::Pen, 450, 50);
+    CHECK(cold == std::vector{MouseButton::LEFT});
+    CHECK(warm.empty());
+    devices.release(InputMode::Pointer, 220, 30);
+    CHECK(warm == std::vector{MouseButton::RIGHT});
+    CHECK(devices.clicks == 1);
+}
+
 TEST_CASE("another device doesn't change the density under a drag", "[drag][devices]") {
     Devices     devices;
     const auto &manager = devices.drag.window->styleManager();

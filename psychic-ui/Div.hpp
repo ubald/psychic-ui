@@ -769,7 +769,7 @@ namespace psychic_ui {
         }
         bool mouseOver() const;
         void setMouseOver(bool over); // Mostly for testing
-        bool getMouseDown() const;
+        bool getMouseDown() const; // By any device
         void setMouseDown(bool down); // Mostly for testing
 
         // Every mouse signal passes a MouseEvent, in this div's content coordinates (see MouseEvent)
@@ -997,7 +997,8 @@ namespace psychic_ui {
         std::vector<std::shared_ptr<Div>> childrenTopmostFirst() const;
 
         /**
-         * Release, without a click, what is still pressed in a div disabled or hidden since: its drag ends
+         * Release, without a click, what the event's device still presses in a div disabled or hidden since: its drag
+         * ends
          * @param event In the parent's content coordinates
          */
         void releaseInert(const MouseEvent &event);
@@ -1396,7 +1397,14 @@ namespace psychic_ui {
         bool _mouseChildren{true};
 
         bool _mouseOver{false};
-        bool _mouseDown{false};
+
+        /**
+         * The devices whose press here isn't released yet, a bit for each input mode: each releases its own only
+         */
+        std::uint8_t _pressedBy{0};
+
+        [[nodiscard]] bool pressedBy(InputMode device) const;
+        void setPressedBy(InputMode device, bool down);
 
 
 
