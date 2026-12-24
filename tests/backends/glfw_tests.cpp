@@ -4,12 +4,15 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "include/core/SkImageInfo.h"
 #include "include/core/SkRefCnt.h"
 #include "include/core/SkSurface.h"
+#include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/psychic-ui.hpp>
 #include <psychic-ui/style/Values.hpp>
 #define GLFW_INCLUDE_NONE
@@ -219,6 +222,124 @@ TEST_CASE("GLFW: at Windows' 200 %, the window is laid out in logical units and 
     CHECK(adapter.getPixelRatio() == 1.0f);
 }
 
+namespace {
+    /**
+     * Has the adapter read the scale again, set to `scale`, as GLFW would: through its content scale callback, or
+     * through a resize
+     */
+    enum class ScaleRead { ContentScale, FramebufferSize, WindowSize };
+
+    void changeScale(const GLFWHost &host, ScaledAdapter &adapter, const float scale, const ScaleRead through) {
+        adapter.scale = scale;
+        switch (through) {
+            case ScaleRead::ContentScale: {
+                auto callback = glfwSetWindowContentScaleCallback(host.glfwWindow, nullptr);
+                glfwSetWindowContentScaleCallback(host.glfwWindow, callback);
+                callback(host.glfwWindow, scale, scale);
+                break;
+            }
+            case ScaleRead::FramebufferSize: {
+                auto callback = glfwSetFramebufferSizeCallback(host.glfwWindow, nullptr);
+                glfwSetFramebufferSizeCallback(host.glfwWindow, callback);
+                callback(host.glfwWindow, 800, 600);
+                break;
+            }
+            case ScaleRead::WindowSize: {
+                auto callback = glfwSetWindowSizeCallback(host.glfwWindow, nullptr);
+                glfwSetWindowSizeCallback(host.glfwWindow, callback);
+                callback(host.glfwWindow, 800, 600);
+                break;
+            }
+        }
+    }
+}
+
+TEST_CASE("GLFW: after a scale change, a still mouse presses, releases and scrolls where it is", "[backend][glfw][scale][mouse]") {
+    const auto through = GENERATE(ScaleRead::ContentScale, ScaleRead::FramebufferSize, ScaleRead::WindowSize);
+    CAPTURE(static_cast<int>(through));
+
+    GLFWHost host;
+    auto &div = host.window->appContainer().add<Div>();
+    div.width(100.0f).height(100.0f);
+    ScaledAdapter adapter(host.window, host.glfwWindow);
+    host.layout();
+
+    std::vector<MouseEvent> presses{};
+    std::vector<MouseEvent> releases{};
+    std::vector<MouseEvent> scrolls{};
+    int                     clicks = 0;
+    div.onMousePress([&](const MouseEvent &event) { presses.push_back(event); });
+    div.onMouseRelease([&](const MouseEvent &event) { releases.push_back(event); });
+    div.onMouseScroll([&](const MouseEvent &event) { scrolls.push_back(event); });
+    div.onClick([&] { ++clicks; });
+    auto scroll = glfwSetScrollCallback(host.glfwWindow, nullptr);
+    glfwSetScrollCallback(host.glfwWindow, scroll);
+
+    // Beside the div at 100 %, over it at 200 %
+    host.cursorCallback()(host.glfwWindow, 161.0, 121.0);
+    changeScale(host, adapter, 2.0f, through);
+    REQUIRE(host.window->windowWidth() == 400);
+    host.layout();
+
+    host.buttonCallback()(host.glfwWindow, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
+    host.buttonCallback()(host.glfwWindow, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
+    scroll(host.glfwWindow, 0.0, -1.0);
+    REQUIRE(presses.size() == 1);
+    CHECK(presses[0].windowX == Catch::Approx(80.5f));
+    CHECK(presses[0].windowY == Catch::Approx(60.5f));
+    REQUIRE(releases.size() == 1);
+    CHECK(releases[0].windowX == Catch::Approx(80.5f));
+    CHECK(releases[0].windowY == Catch::Approx(60.5f));
+    CHECK(clicks == 1);
+    REQUIRE(scrolls.size() == 1);
+    CHECK(scrolls[0].windowX == Catch::Approx(80.5f));
+    CHECK(scrolls[0].windowY == Catch::Approx(60.5f));
+
+    // Back at 100 %, beside it again
+    changeScale(host, adapter, 1.0f, through);
+    host.layout();
+    host.buttonCallback()(host.glfwWindow, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
+    host.buttonCallback()(host.glfwWindow, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
+    scroll(host.glfwWindow, 0.0, -1.0);
+    CHECK(presses.size() == 1);
+    CHECK(clicks == 1);
+    CHECK(scrolls.size() == 1);
+}
+
+TEST_CASE("GLFW: a button held while the scale changes is released where the mouse is", "[backend][glfw][scale][mouse]") {
+    const auto through = GENERATE(ScaleRead::ContentScale, ScaleRead::FramebufferSize, ScaleRead::WindowSize);
+    CAPTURE(static_cast<int>(through));
+
+    GLFWHost host;
+    auto &div = host.window->appContainer().add<Div>();
+    div.width(100.0f).height(100.0f);
+    ScaledAdapter adapter(host.window, host.glfwWindow);
+    changeScale(host, adapter, 2.0f, through);
+    host.layout();
+
+    std::vector<MouseEvent> releases{};
+    int                     presses  = 0;
+    int                     outside  = 0;
+    int                     clicks   = 0;
+    div.onMousePress([&] { ++presses; });
+    div.onMouseRelease([&](const MouseEvent &event) { releases.push_back(event); });
+    div.onMouseReleaseOutside([&] { ++outside; });
+    div.onClick([&] { ++clicks; });
+
+    // Pressed over the div at 200 %, which the still mouse is beside once at 100 %
+    host.cursorCallback()(host.glfwWindow, 161.0, 121.0);
+    host.buttonCallback()(host.glfwWindow, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
+    REQUIRE(presses == 1);
+    changeScale(host, adapter, 1.0f, through);
+    host.layout();
+    host.buttonCallback()(host.glfwWindow, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
+    REQUIRE(releases.size() == 1);
+    CHECK(releases[0].windowX == Catch::Approx(161.0f));
+    CHECK(releases[0].windowY == Catch::Approx(121.0f));
+    CHECK(outside == 1);
+    CHECK(clicks == 0);
+}
+
 TEST_CASE("GLFW keys map to Psychic UI keys", "[keyboard][glfw]") {
     CHECK(GLFWSystemWindow::mapKey(GLFW_KEY_A) == Key::A);
     CHECK(GLFWSystemWindow::mapKey(GLFW_KEY_Z) == Key::Z);
@@ -308,4 +429,28 @@ TEST_CASE("GLFW: scrolls carry the modifiers of the last key or button event", "
     CHECK(presses[0].clickCount == 1);
     CHECK(presses[1].clickCount == 2);
     CHECK(presses[1].source == InputMode::Pointer);
+}
+
+TEST_CASE("UB-115: GLFW gives one code point at a time, each an edit of its own", "[backend][glfw][text-input]") {
+    GLFWHost                 host;
+    auto                     &input = host.window->appContainer().add<TextInput>("");
+    std::vector<std::string> changes{};
+    input.onChange([&](const std::string &text) { changes.push_back(text); });
+    const GLFWSystemWindow adapter(host.window, host.glfwWindow);
+    host.layout();
+    host.window->requestFocus(&input);
+
+    auto character = glfwSetCharCallback(host.glfwWindow, nullptr);
+    glfwSetCharCallback(host.glfwWindow, character);
+    character(host.glfwWindow, 0x65E5);
+    character(host.glfwWindow, 0x1F600);
+    CHECK(changes == std::vector<std::string>{"日", "日😀"});
+    CHECK(input.caret() == 3);
+
+    // Not a code point: no text, which doesn't erase the selection
+    input.selection(0, 1);
+    character(host.glfwWindow, 0x110000);
+    CHECK(input.text() == "日😀");
+    CHECK(input.selection() == std::pair{0u, 1u});
+    CHECK(changes.size() == 2);
 }

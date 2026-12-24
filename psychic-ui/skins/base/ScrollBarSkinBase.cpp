@@ -42,6 +42,11 @@ namespace psychic_ui {
         }
     }
 
+    void ScrollBarSkinBase::layoutUpdated() {
+        ScrollBarSkin::layoutUpdated();
+        placeThumb(); // The track and the thumb have their sizes now, for the first time in a new skin
+    }
+
     void ScrollBarSkinBase::setupDirection() {
         if (_direction == ScrollDirection::Vertical) {
             _thumb->left(0.f)
@@ -63,11 +68,23 @@ namespace psychic_ui {
             return;
         }
         if (bar->scrollDirection() == ScrollDirection::Vertical) {
-            _thumb->top((int) (scrollPosition * (float) (_track->getHeight() - _thumb->getHeight())))
-                  .height(Length::percent(contentRatio * 100.0f));
+            _thumb->height(Length::percent(contentRatio * 100.0f));
         } else {
-            _thumb->left((int) (scrollPosition * (float) (_track->getWidth() - _thumb->getWidth())))
-                  .width(Length::percent(contentRatio * 100.0f));
+            _thumb->width(Length::percent(contentRatio * 100.0f));
+        }
+        _scrollPosition = scrollPosition;
+        placeThumb();
+    }
+
+    void ScrollBarSkinBase::placeThumb() {
+        const ScrollBar *bar = component();
+        if (!bar) {
+            return;
+        }
+        if (bar->scrollDirection() == ScrollDirection::Vertical) {
+            _thumb->top((int) (_scrollPosition * (float) (_track->getHeight() - _thumb->getHeight())));
+        } else {
+            _thumb->left((int) (_scrollPosition * (float) (_track->getWidth() - _thumb->getWidth())));
         }
     }
 }

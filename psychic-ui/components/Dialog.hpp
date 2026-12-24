@@ -21,9 +21,10 @@ namespace psychic_ui {
      * what is added to `body()`), and a footer of actions (`.footer`, after a hairline; not displayed without one).
      * The panel (`.panel`) is its surface: a press on the backdrop closes it (`dismissible(false)` keeps it), and so
      * does Escape. Once laid out it focuses its first field (a focusable div of the body that isn't a button), else
-     * its first button (body, then footer) that isn't a `danger` one, else keeps the focus on its panel; `initialFocus(div)` picks another.
-     * Tab stays inside it; when it closes the focus goes back to what had it. Enter clicks its default button
-     * (`defaultButton`: its `primary` action unless it is told another), never a `danger` one, Space the focused one.
+     * its first button (body, then footer) that isn't a `danger` one, else keeps the focus on its panel;
+     * `initialFocus(div)` picks another. Tab stays inside it; when it closes the focus goes back to what had it (see
+     * `Popup`). Enter clicks its default button (`defaultButton`: its `primary` action unless it is told another), never
+     * a `danger` one, Space the focused one.
      *
      *     auto &dialog = window.overlay().open<Dialog>("Rename cue").description("…");
      *     dialog.body().add<TextInput>();
@@ -149,7 +150,6 @@ namespace psychic_ui {
         Div    *_footer{nullptr};
 
         std::weak_ptr<Div> _initialFocus{};
-        bool               _openedVisible{false}; // The focus was visible when it opened (from the keyboard)
 
         std::optional<std::weak_ptr<Div>> _defaultButton{}; // The one named, maybe none; not set, the primary action
 

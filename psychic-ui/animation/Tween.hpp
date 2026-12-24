@@ -31,6 +31,12 @@ namespace psychic_ui {
         void jump(const Channels &value);
 
         /**
+         * Move the whole motion by `by`, its value and its target, keeping its velocity: the same motion seen from
+         * another origin. A `retarget` then turns it from there.
+         */
+        void shift(const Channels &by);
+
+        /**
          * Head to `target` from the current value, starting at `start`, or at the first `advance` without one. An
          * instant timing jumps.
          */

@@ -806,6 +806,9 @@ namespace psychic_ui {
     }
 
     Menu &Window::openMenu(const std::shared_ptr<Menu> &menu) {
+        if (!menu) { // Before the open one closes
+            throw std::invalid_argument("Window: opening no menu");
+        }
         closeMenu();
         std::erase_if(_menuSlots, [](const auto &entry) { return !entry.second.connected(); }); // Menus destroyed open
         if (!menu->isOpen()) {
@@ -2203,8 +2206,9 @@ namespace psychic_ui {
         return bubble(&Div::keyReleased, key, mod);
     }
 
-    bool Window::handleType(const icu::UnicodeString &character) {
-        return bubble(&Div::typed, character);
+    bool Window::handleType(const icu::UnicodeString &text) {
+        // Nothing typed: inserting it would erase a field's selection
+        return !text.isEmpty() && bubble(&Div::typed, text);
     }
 
     // endregion

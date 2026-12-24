@@ -1,3 +1,4 @@
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -184,6 +185,85 @@ TEST_CASE("A slide retargeted midway continues from where it is painted", "[anim
     CHECK(fixture.settled());
 }
 
+TEST_CASE("A spring's slide redirected midway keeps its speed; a curve starts from rest", "[animation][layout-transition][spring]") {
+    constexpr auto step = 100us; // Short, so that the speed over it is the speed at its start
+    Column fixture{};
+    // b's painted place in the window, and its speed over the step that ends at `time`, in px/s
+    const auto place = [&fixture] {
+        return std::array{static_cast<float>(fixture.b->x()) + fixture.b->layoutOffsetX(), Column::paintedY(*fixture.b)};
+    };
+    const auto speedAt = [&fixture, &place, step](const std::chrono::nanoseconds time) {
+        const auto before = place();
+        fixture.frame(time);
+        const auto  after   = place();
+        const float seconds = std::chrono::duration<float>(step).count();
+        return std::array{(after[0] - before[0]) / seconds, (after[1] - before[1]) / seconds};
+    };
+    const auto start = [&fixture, step] {
+        fixture.a->height(50);
+        fixture.b->marginLeft(80);
+        fixture.frame(0ms);
+        fixture.frame(50ms - step);
+    };
+
+    SECTION("A spring, sent back") {
+        fixture.list->layoutTransition(Spring::Snappy);
+        start();
+        const auto speed = speedAt(50ms);
+        REQUIRE(speed[0] > 100.0f);
+        REQUIRE(speed[1] > 100.0f);
+        const auto painted = place();
+        fixture.a->height(20);
+        fixture.b->marginLeft(0);
+        fixture.frame(50ms);
+        CHECK(place()[0] == Approx(painted[0]));
+        CHECK(place()[1] == Approx(painted[1]));
+        const auto redirected = speedAt(50ms + step);
+        CHECK(redirected[0] == Approx(speed[0]).margin(10.0));
+        CHECK(redirected[1] == Approx(speed[1]).margin(10.0));
+
+        // It gets there all the same
+        for (auto time = 60ms; time < 3s && fixture.b->layoutSliding(); time += 16ms) {
+            fixture.frame(time);
+        }
+        CHECK(place() == std::array{0.0f, 20.0f});
+        CHECK(fixture.settled());
+    }
+    SECTION("A spring, sent where it is painted, passes through") {
+        fixture.list->layoutTransition(Spring::Snappy);
+        fixture.a->height(50);
+        fixture.frame(0ms);
+        fixture.frame(50ms);
+        const float speed = speedAt(50ms + step)[1];
+        const int   there = static_cast<int>(std::lround(place()[1]));
+        fixture.a->height(there);
+        fixture.frame(50ms + step);
+        CHECK(fixture.b->layoutSliding());
+        CHECK(speedAt(50ms + (2 * step))[1] == Approx(speed).margin(10.0));
+    }
+    SECTION("A curve") {
+        fixture.list->layoutTransition(Timing{100ms, Ease::InOut});
+        start();
+        const auto speed = speedAt(50ms);
+        REQUIRE(speed[0] > 100.0f);
+        fixture.a->height(20);
+        fixture.b->marginLeft(0);
+        fixture.frame(50ms);
+        const auto redirected = speedAt(50ms + step);
+        CHECK(redirected[0] == Approx(0.0f).margin(10.0));
+        CHECK(redirected[1] == Approx(0.0f).margin(10.0));
+    }
+    SECTION("A curve, sent where it is painted, is there") {
+        fixture.a->height(50);
+        fixture.frame(0ms);
+        fixture.frame(50ms);
+        REQUIRE(Column::paintedY(*fixture.b) == 35.0f);
+        fixture.a->height(35);
+        fixture.frame(50ms);
+        CHECK_FALSE(fixture.b->layoutSliding());
+    }
+}
+
 TEST_CASE("Reordered children slide to their new places; one added appears in place", "[animation][layout-transition]") {
     Column fixture{};
     fixture.move(*fixture.c, 0); // c, a, b
@@ -255,6 +335,108 @@ TEST_CASE("Slides compose: a child doesn't slide with its container twice", "[an
     fixture.frame(150ms);
     CHECK(next.layoutOffsetY() == Approx(-10.0f));
     CHECK(inner.layoutOffsetY() == 0.0f);
+}
+
+TEST_CASE("A child keeps its speed in a container redirected midway, and doesn't slide with it twice", "[animation][layout-transition][spring]") {
+    constexpr auto step = 100us;
+    Column fixture{};
+    fixture.list->layoutTransition(Spring::Snappy);
+    fixture.b->height(Auto);
+    fixture.b->layoutTransition(Spring::Snappy);
+    auto &inner = fixture.b->add<Div>().height(10);
+    auto &next  = fixture.b->add<Div>().height(10);
+    fixture.frame(0ms);
+    fixture.frame(5s);
+    REQUIRE(fixture.settled());
+    // Where `next` is painted in the list, and its speed over the step that ends at `time`
+    const auto place = [&fixture, &next] { return Column::paintedY(*fixture.b) + Column::paintedY(next); };
+    const auto speedAt = [&fixture, &place, step](const std::chrono::nanoseconds time) {
+        const float before = place();
+        fixture.frame(time);
+        return (place() - before) / std::chrono::duration<float>(step).count();
+    };
+
+    // Carried: only the container slides, redirected or not
+    fixture.a->height(80);
+    fixture.frame(5s);
+    fixture.frame(5050ms - step);
+    const float carried = speedAt(5050ms);
+    REQUIRE(carried > 100.0f);
+    fixture.a->height(20);
+    fixture.frame(5050ms);
+    CHECK_FALSE(inner.layoutSliding());
+    CHECK_FALSE(next.layoutSliding());
+    CHECK(speedAt(5050ms + step) == Approx(carried).margin(20.0));
+
+    // Sliding in the container too, both redirected by the same layout
+    fixture.frame(10s);
+    REQUIRE(fixture.settled());
+    fixture.a->height(80);
+    inner.height(40);
+    fixture.frame(10s);
+    fixture.frame(10050ms - step);
+    const float both    = speedAt(10050ms);
+    const float painted = place();
+    REQUIRE(next.layoutSliding());
+    REQUIRE(both > carried);
+    fixture.a->height(20);
+    inner.height(10);
+    fixture.frame(10050ms);
+    CHECK(place() == Approx(painted));
+    CHECK(speedAt(10050ms + step) == Approx(both).margin(20.0));
+    CHECK_FALSE(inner.layoutSliding());
+}
+
+TEST_CASE("The slide of a child removed or not displayed ends, and lets the window idle", "[animation][layout-transition]") {
+    Column fixture{};
+    // Settling takes seconds: what idles sooner ended
+    fixture.list->layoutTransition(Timing{10s, Ease::Linear});
+    fixture.b->height(Auto);
+    fixture.b->layoutTransition(Timing{10s, Ease::Linear});
+    auto &first = fixture.b->add<Div>().height(10);
+    auto &inner = fixture.b->add<Div>().height(10);
+    const auto keep = fixture.b->shared_from_this();
+    fixture.list->remove(*fixture.c); // It would slide too
+    fixture.frame(0ms);
+    fixture.a->height(50);
+    first.height(20);
+    fixture.frame(0ms);
+    fixture.frame(50ms);
+    REQUIRE(fixture.b->layoutSliding());
+    REQUIRE(inner.layoutSliding());
+
+    SECTION("Removed") {
+        fixture.list->remove(*fixture.b);
+    }
+    SECTION("Not displayed") {
+        fixture.b->display(Display::None);
+    }
+    SECTION("In a container that isn't displayed") {
+        fixture.list->display(Display::None);
+    }
+    fixture.frame(60ms);
+    fixture.frame(70ms);
+    CHECK_FALSE(fixture.b->layoutSliding());
+    CHECK_FALSE(inner.layoutSliding());
+    CHECK_FALSE(fixture.b->classNames().contains("sliding"));
+    CHECK(fixture.settled());
+}
+
+TEST_CASE("A slide goes on when its child is removed and added back before the next layout", "[animation][layout-transition]") {
+    Column fixture{};
+    fixture.a->height(50);
+    fixture.frame(0ms);
+    fixture.frame(50ms);
+    REQUIRE(Column::paintedY(*fixture.b) == Approx(35.0f));
+    // b, a, c: from where they are painted
+    fixture.move(*fixture.b, 0);
+    fixture.frame(50ms);
+    CHECK(fixture.b->y() == 0);
+    CHECK(Column::paintedY(*fixture.b) == Approx(35.0f));
+    fixture.frame(100ms);
+    CHECK(Column::paintedY(*fixture.b) == Approx(17.5f));
+    fixture.frame(150ms);
+    CHECK(fixture.settled());
 }
 
 TEST_CASE("Nothing slides with reduced motion, a new window size or new rules", "[animation][layout-transition]") {

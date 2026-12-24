@@ -448,24 +448,26 @@ lives in `namespace psychic_ui`.
   (`startAnimation`), so they end with their owner. A tween started after `updateAnimations` and before `drawAll` ends
   starts at that time (`animationClock()`); one started between frames (from an event) starts with the next frame.
   Everything jumps when the owner isn't in a window, the timing is instant, or `Window::reducedMotion()` (off by
-  default: SDL doesn't expose the system's preference; turning it on ends what moves). `Window::animationSpeed(s)` (1 by
-  default) runs the animation clock at `s` times the real one, for slow motion; timers keep the real time. **Entering
-  and leaving**, CSS's `@starting-style` and Base UI's starting and ending styles, for any div:
-  `startingClass("entering")` gives it that class for its first style in a window only (its descendants' first styles
-  see it too); nothing of it transitions while it has it (`starting()`), and the window lets it go in the frame's
-  `updateStylesAndLayout`, after the layout and the popups' placement and before the first paint, so its transitions
-  start from what that class's rules say. `exit(className, done)` gives it the class, takes the mouse from it and styles
-  it at once: when nothing of it transitions it calls `done` (which removes it) right away, else the window does once
-  neither it nor a descendant transitions (`subtreeTransitioning()`), after a style pass; `exiting()`, `cancelExit()`
-  (it stays, its transitions head back). Both are instant with reduced motion, and `exit` on a div never painted (still
-  `starting()`) or not in a window; leaving the window drops both. **Layout transitions** (FLIP): a container's
-  `layoutTransition` style property (a `Timing`, instant by default, not inherited; a property rather than a method so
-  that a skin set's rules turn it on) makes its children slide when a layout moves them. After every layout,
-  `Window::slideLayout` walks the tree (`Div::updateLayoutSlides`, skipping `display: none` subtrees): each child of
-  such a container compares where the layout puts it in the window, scrolling aside (so scrolling never slides
-  anything), with where it was painted, and its paint offset (`layoutOffsetX()`/`layoutOffsetY()`, `layoutSliding()`,
-  added to its `translateX`/`translateY` when painting) starts from the difference and tweens to 0; one already sliding
-  retargets from where it is painted, and the ancestors' offsets that start in the same walk are taken out, so a child
+  default: SDL doesn't expose the system's preference; turning it on ends what moves); a tween whose owner has left the
+  window by its next `updateAnimations` goes to its end then (`Div::animate`'s callback gets the target), so one removed
+  and added back between two frames goes on. `Window::animationSpeed(s)` (1 by default) runs the animation clock at `s`
+  times the real one, for slow motion; timers keep the real time. **Entering and leaving**, CSS's `@starting-style` and
+  Base UI's starting and ending styles, for any div: `startingClass("entering")` gives it that class for its first style
+  in a window only (its descendants' first styles see it too); nothing of it transitions while it has it (`starting()`),
+  and the window lets it go in the frame's `updateStylesAndLayout`, after the layout and the popups' placement and
+  before the first paint, so its transitions start from what that class's rules say. `exit(className, done)` gives it
+  the class, takes the mouse from it and styles it at once: when nothing of it transitions it calls `done` (which
+  removes it) right away, else the window does once neither it nor a descendant transitions (`subtreeTransitioning()`),
+  after a style pass; `exiting()`, `cancelExit()` (it stays, its transitions head back). Both are instant with reduced
+  motion, and `exit` on a div never painted (still `starting()`) or not in a window; leaving the window drops both.
+  **Layout transitions** (FLIP): a container's `layoutTransition` style property (a `Timing`, instant by default, not
+  inherited; a property rather than a method so that a skin set's rules turn it on) makes its children slide when a
+  layout moves them. After every layout, `Window::slideLayout` walks the tree (`Div::updateLayoutSlides`, skipping
+  `display: none` subtrees): each child of such a container compares where the layout puts it in the window, scrolling
+  aside (so scrolling never slides anything), with where it was painted, and its paint offset
+  (`layoutOffsetX()`/`layoutOffsetY()`, `layoutSliding()`, added to its `translateX`/`translateY` when painting) starts
+  from the difference and tweens to 0; one already sliding retargets from where it is painted, at its speed when the
+  timing is a spring (`Tween::shift`), and the ancestors' offsets that start in the same walk are taken out, so a child
   carried by a sliding container doesn't slide twice. Yoga runs once, hit testing finds the layout place. Nothing slides
   on a child's first layout in its container (an added child appears in place, and so does one shown again after
   `display: none`; one removed and added back before the next layout, `RowGroup::reorder`, slides), on a window resize,
@@ -474,7 +476,8 @@ lives in `namespace psychic_ui`.
   paint, removed when its tween ends; its rules should only paint), and a div paints its children that don't slide
   first, then those that do, each in document order, so what moves passes over what stays (rows sorted, or a tree's
   nodes over the children fading in). Each child sliding holds one two-channel tween, made the first time it is laid out
-  in such a container; the window idles once they settle. The fling is physics following the finger and stays.
+  in such a container; the window idles once they settle; the slide of a child the last layout skipped (removed, or in a
+  `display: none` subtree) ends with the next frame. The fling is physics following the finger and stays.
 - **Touch and pens**: `Window::inputMode()` is `InputMode::Pointer`, `Touch` or `Pen`, set by the backends through
   `handleInputModeChange` (`onInputModeChange`/`inputModeChanged`); in touch mode `:touch` matches every div of the
   window (`Window:touch Button`). **Pressed, toggled, active**: `Div::pressed()` (`:pressed`) is held down by a mouse
@@ -560,10 +563,11 @@ lives in `namespace psychic_ui`.
   path has a use for it (`Div::takesEscape()`: a `SearchField` with text clears it, a `NumberStepper` whose typed text
   isn't its value reverts), as browsers do: then the key goes to the focus path, and the next Escape closes the popup.
   Focus: `trapFocus` keeps Tab within the topmost popup that traps it (`Overlay::focusScope`); a popup notes what had
-  the focus when it opened and, closing with the focus inside it, gives it back with the same `focusVisible`
-  (`restoreFocus`, the default). `Window::updatePopups(now)` advances what goes with time (tooltip delays, toast
-  timers), from `drawAll` with the system window's `gestureTime()` like `updateGestures`, and from tests with explicit
-  times.
+  the focus when it opened and, closing with the focus inside it, gives it back (`restoreFocus`, the default), with a
+  ring only while the keyboard moves the focus (`focusVisible()` as it closes): not for Escape alone in a popup opened
+  with the mouse, nor after a press, which `pressOutside` makes the focus not visible for. `Window::updatePopups(now)`
+  advances what goes with time (tooltip delays, toast timers), from `drawAll` with the system window's `gestureTime()`
+  like `updateGestures`, and from tests with explicit times.
 - **Menus** (`components/Menu.hpp`): items are data (`MenuItem`: label, shortcut, icon, `enabled`, `danger`), made into
   rows each time a menu opens, so they keep their state: `Menu::item(label, callback, shortcut, icon)`,
   `Menu::item(label, items)` (a submenu), `Menu::check(label, checked, callback)` (toggled when chosen, the menu stays
@@ -1024,8 +1028,10 @@ lives in `namespace psychic_ui`.
   touch screen, or the wheel with Ctrl, Cmd too on macOS; the deepest div with a subscriber gets it, like the mouse
   signals. Ctrl + wheel is always a zoom: it never reaches `mouseScrolled` (so not `Range`, `NumberStepper` or an app's
   handler) and never scrolls, even sideways or when nothing takes it), `onKeyPress`/`keyPressed`,
-  `onKeyRepeat`/`keyRepeated`, `onKeyRelease`/`keyReleased`, `onType`/`typed`, `onFocus`/`focused`, `onBlur`/`blurred`,
-  `onScroll`/`scrolled`, `onResize`/`resized`; components add `onChange`/`changed`, `Window` `onMenuOpen`/`menuOpened`,
+  `onKeyRepeat`/`keyRepeated`, `onKeyRelease`/`keyReleased`, `onType`/`typed` (the text of one input event, whole: an
+  SDL3 text event, an input method's commit, is one emission and one edit in a text field; GLFW gives one code point at
+  a time; `Window::handleType` ignores an empty text), `onFocus`/`focused`, `onBlur`/`blurred`, `onScroll`/`scrolled`,
+  `onResize`/`resized`; components add `onChange`/`changed`, `Window` `onMenuOpen`/`menuOpened`,
   `onMenuClose`/`menuClosed` and `onInputModeChange`/`inputModeChanged`. A new event follows the same rule. Connectors
   are declared with `PSYCHIC_UI_EVENT(connector, signal)`, which subscribes for the Div's lifetime and returns `Self &`.
   Use the signal itself (`button.clicked.subscribe(...)`, kept in a `ScopedSlot`) to stop listening early, and

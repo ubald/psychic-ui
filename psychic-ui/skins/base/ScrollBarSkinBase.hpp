@@ -20,10 +20,13 @@ namespace psychic_ui {
         ScrollDirection _direction{ScrollDirection::Vertical};
         Div             *_track{nullptr}; // The `.track` part, a child: our child list owns it
         Div             *_thumb{nullptr}; // The `.thumb` part, a child: our child list owns it
+        float            _scrollPosition{0}; // From 0 to 1, as last given
 
         void added() override;
         void styleUpdated() override;
+        void layoutUpdated() override;
         void updateScrollBar(bool enabled, float scrollPosition, float contentRatio) override;
         void setupDirection();
+        void placeThumb();
     };
 }

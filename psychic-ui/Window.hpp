@@ -271,7 +271,7 @@ namespace psychic_ui {
         Menu &openMenu(const MenuItems &items, Div &anchor, Side side = Side::Bottom, PopupAlign align = PopupAlign::Start);
 
         /**
-         * Open a menu made by hand (closing the open one)
+         * Open a menu made by hand (closing the open one), std::invalid_argument for no menu
          */
         Menu &openMenu(const std::shared_ptr<Menu> &menu);
 
@@ -712,7 +712,7 @@ namespace psychic_ui {
         void setTextInputArea(int x, int y, int width, int height, int cursor);
 
         /**
-         * A key or a character from the system window. Escape closes the topmost popup and Tab moves the focus
+         * A key or typed text from the system window. Escape closes the topmost popup and Tab moves the focus
          * first; otherwise it bubbles up the focus path, deepest first, until a handler returns true (it used it),
          * not past an open popup that traps the focus: up to the window's own handlers, which also get it when
          * nothing has the focus, so that the app's shortcuts work wherever the focus is. A key pressed is offered to
@@ -722,7 +722,11 @@ namespace psychic_ui {
         bool handleKeyPress(Key key, Mod mod);
         bool handleKeyRepeat(Key key, Mod mod);
         bool handleKeyRelease(Key key, Mod mod);
-        bool handleType(const icu::UnicodeString &character);
+
+        /**
+         * The text of one input event, whole: a text field makes one edit of it. Empty, it does nothing.
+         */
+        bool handleType(const icu::UnicodeString &text);
 
         // endregion
 

@@ -122,17 +122,27 @@ namespace psychic_ui {
         _skin->globalToLocal(x, y, windowX, windowY);
         const SkRect track = _skin->trackRect();
         const SkRect thumb = _skin->thumbRect();
+        const float free = _direction == ScrollDirection::Vertical
+                           ? track.height() - thumb.height()
+                           : track.width() - thumb.width();
+        if (free <= 0.0f) {
+            return; // Nowhere to go: the thumb fills the track, or a new skin isn't laid out yet
+        }
         // The thumb's start follows the mouse, at the distance from it where it was pressed
         if (_direction == ScrollDirection::Vertical) {
-            scrollPercentY((static_cast<float>(y) - track.top() - _dragOffset) / (track.height() - thumb.height()));
+            scrollPercentY((static_cast<float>(y) - track.top() - _dragOffset) / free);
         } else {
-            scrollPercentX((static_cast<float>(x) - track.left() - _dragOffset) / (track.width() - thumb.width()));
+            scrollPercentX((static_cast<float>(x) - track.left() - _dragOffset) / free);
         }
     }
 
     void ScrollBar::removedFromRender() {
         Component::removedFromRender();
         _onMouseMove.disconnect(); // Removed mid-drag: the mouse up won't reach us
+    }
+
+    void ScrollBar::skinChanged() {
+        updateSkin();
     }
 
     void ScrollBar::updateSkin() {
@@ -148,7 +158,7 @@ namespace psychic_ui {
                 scrollPosition = -(float) _viewport->scrollY() / (float) (_viewport->contentHeight() - _viewport->getHeight());
                 contentRatio   = std::max(0.1f, (float) _viewport->getHeight() / (float) _viewport->contentHeight());
                 enabled        = true;
-            } else {
+            } else if (_viewport && _viewport->contentHeight() > 0) { // Not laid out yet, it keeps its position
                 _viewport->scrollY(0);
             }
         } else {
@@ -159,12 +169,15 @@ namespace psychic_ui {
                 scrollPosition = -(float) _viewport->scrollX() / (float) (_viewport->contentWidth() - _viewport->getWidth());
                 contentRatio   = std::max(0.1f, (float) _viewport->getWidth() / (float) _viewport->contentWidth());
                 enabled        = true;
-            } else {
+            } else if (_viewport && _viewport->contentWidth() > 0) { // Not laid out yet, it keeps its position
                 _viewport->scrollX(0);
             }
         }
 
-        skin()->updateScrollBar(enabled, scrollPosition, contentRatio);
+        // None before the first style pass, or without a skin set
+        if (_skin) {
+            _skin->updateScrollBar(enabled, scrollPosition, contentRatio);
+        }
         this->enabled(enabled);
     }
 

@@ -57,7 +57,8 @@ namespace psychic_ui {
         }
 
         /**
-         * Open an existing popup (on top again if it was open; back from where it is if it was leaving)
+         * Open an existing popup (on top again if it was open; back from where it is if it was leaving),
+         * std::invalid_argument for no popup
          */
         Popup &open(const std::shared_ptr<Popup> &popup);
 

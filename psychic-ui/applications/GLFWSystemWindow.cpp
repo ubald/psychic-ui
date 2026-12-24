@@ -389,8 +389,8 @@ namespace psychic_ui {
     // region Events
 
     void GLFWSystemWindow::cursorPosEvent(double x, double y) {
-        _mouseX = _scale.toLogical(static_cast<float>(x));
-        _mouseY = _scale.toLogical(static_cast<float>(y));
+        _mouseX = static_cast<float>(x);
+        _mouseY = static_cast<float>(y);
 
         if (_dragging) {
             // The grabbed point follows the mouse; once moved, the cursor is back at it in window coordinates
@@ -400,7 +400,9 @@ namespace psychic_ui {
             glfwSetWindowPos(_glfwWindow, windowX + static_cast<int>(x - _dragX), windowY + static_cast<int>(y - _dragY));
         }
 
-        _window->handleMouseMove({.x = _mouseX, .y = _mouseY, .modifiers = _modifiers}, false);
+        _window->handleMouseMove({
+            .x = _scale.toLogical(_mouseX), .y = _scale.toLogical(_mouseY), .modifiers = _modifiers
+        }, false);
     }
 
     void GLFWSystemWindow::mouseButtonEvent(int button, int action, int mods) {
@@ -416,13 +418,16 @@ namespace psychic_ui {
 
         // GLFW doesn't count clicks: the window does
         _window->handleMouseButtonChange({
-            .x = _mouseX, .y = _mouseY, .button = btn, .down = action == GLFW_PRESS, .modifiers = _modifiers
+            .x = _scale.toLogical(_mouseX), .y = _scale.toLogical(_mouseY), .button = btn, .down = action == GLFW_PRESS,
+            .modifiers = _modifiers
         });
     }
 
     void GLFWSystemWindow::scrollEvent(double x, double y) {
         // GLFW gives no modifiers with the scroll: the ones of the last key or button event
-        _window->handleMouseScroll({.x = _mouseX, .y = _mouseY, .modifiers = _modifiers, .scrollX = x, .scrollY = y});
+        _window->handleMouseScroll({
+            .x = _scale.toLogical(_mouseX), .y = _scale.toLogical(_mouseY), .modifiers = _modifiers, .scrollX = x, .scrollY = y
+        });
     }
 
     void GLFWSystemWindow::keyEvent(int key, int /*scancode*/, int action, int mods) {
