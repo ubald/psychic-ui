@@ -1138,8 +1138,10 @@ lives in `namespace psychic_ui`.
   (`text/TextGeometry.hpp`: `caretRect(index)`, `indexAt(x, y)`), which `Text` implements in its own coordinates; the
   clipboard is a `TextEditing::Clipboard`. Its tests need no Div (`tests/text/text_editing_tests.cpp`, a fake monospaced
   geometry). `TextLayout` wraps SkParagraph (shaping, bidi, font fallback, wrapping, alignment) and answers the
-  geometry: `caretRect(index)` (a zero-width rectangle a line high) and `indexAt(x, y)`; indices are UTF-16, and it
-  keeps the text once, as the `std::u16string` its paragraph is built from. Colors aren't part of the layout:
+  geometry: `caretRect(index)` (a zero-width rectangle a line high; on an empty line, where the alignment puts the first
+  character; paragraphs are left to right whatever `textDirection`, which only Yoga gets) and `indexAt(x, y)`;
+  indices are UTF-16, and it keeps the text once, as the `std::u16string` its paragraph is built from. Colors aren't
+  part of the layout:
   `paint(canvas, x, y, color)` paints through a `ParagraphPainter` that gives every glyph run that color, so a color
   transition never builds or lays out the paragraph again (SkParagraph's `updateForegroundPaint` would not: a painted
   line keeps its runs' paints in cached text blobs until it is laid out again; `TextLayout::paragraphsBuilt()` counts
