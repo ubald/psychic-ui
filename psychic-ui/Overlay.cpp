@@ -203,9 +203,9 @@ namespace psychic_ui {
         }
 
         // The focus leaves it now, while it is still there to fade out: back to what had it before, or to the
-        // overlay, as a press there would
+        // overlay, as a press there would. Not when it is leaving for elsewhere already (from a blur handler)
         Window *w = window();
-        if (w && popup.hasFocus()) {
+        if (w && w->focusGoesTo(popup)) {
             auto       before = popup._focusBefore.lock();
             const auto inside = [&popup](const Div *div) {
                 for (; div; div = div->parent()) {
@@ -563,6 +563,24 @@ namespace psychic_ui {
 
     MouseEventStatus Overlay::handleMousePress(const MouseEvent &event) {
         return dispatch(event, [](Div &div, const MouseEvent &popupEvent) { return div.handleMousePress(popupEvent); });
+    }
+
+    void Overlay::releaseInert(const MouseEvent &event, const bool ancestorShut) {
+        const auto       keepAlive = weak_from_this().lock(); // A handler may close popups
+        const MouseEvent local     = localMouseEvent(event);
+        const bool       shut      = ancestorShut || !_enabled || !_visible || _computedStyle.display() == Display::None;
+        const auto       popups    = _popups; // A handler may close popups
+        for (const auto &popup: std::views::reverse(popups)) {
+            if (popup->parent() != this) {
+                continue; // Closed by an earlier handler
+            }
+            popup->releaseInert(local, shut);
+            for (auto &weak: std::vector(popup->_passThrough)) {
+                if (auto div = weak.lock(); div && div->parent() && div->window() == window()) {
+                    div->releaseInert(inParentOf(*div, event), div->inert());
+                }
+            }
+        }
     }
 
     MouseEventStatus Overlay::handleClick(const MouseEvent &event) {
