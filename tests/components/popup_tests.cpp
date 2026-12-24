@@ -1740,6 +1740,257 @@ TEST_CASE("The toast stack tracks its toasts however they come and go", "[popup]
 
 // endregion
 
+// region The ring after a popup closes
+
+namespace {
+    enum class With { Mouse, Keyboard };
+
+    constexpr With hands[]{With::Mouse, With::Keyboard};
+
+    const char *name(const With with) {
+        return with == With::Keyboard ? "the keyboard" : "the mouse";
+    }
+
+    /**
+     * What the first button opens, opened from it with the mouse or the keyboard
+     */
+    struct Rings : Popups {
+        explicit Rings(const std::function<void()> &open) {
+            first.onClick(open);
+        }
+
+        void open(const With with) {
+            if (with == With::Keyboard) {
+                key(Key::TAB);
+                REQUIRE(first.hasFocus());
+                key(Key::SPACE);
+            } else {
+                click(first);
+            }
+            REQUIRE(popupCount() == 1);
+        }
+
+        void dismiss(const With with) {
+            if (with == With::Keyboard) {
+                key(Key::ESCAPE);
+            } else {
+                clickAt(5, 595); // The backdrop, or outside a menu
+            }
+        }
+
+        static bool ring(const Div &div) { return div.computedStyle().outlineWidth() > 0.0f; }
+
+        void checkRing(const bool visible) const {
+            CHECK(popupCount() == 0);
+            CHECK(window->focusedDiv() == &first);
+            CHECK(ring(first) == visible);
+        }
+    };
+}
+
+TEST_CASE("After a dialog closes, the ring shows only while the keyboard moves the focus", "[popup][dialog][focus][ring]") {
+    for (const bool buttons: {false, true}) {
+        for (const With opened: hands) {
+            const auto withDialog = [&](const std::function<void(Rings &, Dialog &)> &close, const bool visible) {
+                Dialog *dialog = nullptr;
+                Rings  *rings  = nullptr;
+                Rings  fixture{
+                    [&]() {
+                        dialog = &rings->window->overlay().open<Dialog>("Note").description("Read me");
+                        if (buttons) {
+                            dialog->action("Close");
+                        }
+                    }
+                };
+                rings = &fixture;
+                fixture.open(opened);
+                // Its panel never shows a ring, its first button does from the keyboard
+                CHECK_FALSE(Rings::ring(dialog->panel()));
+                if (buttons) {
+                    CHECK(Rings::ring(*dialog->initialFocus()) == (opened == With::Keyboard));
+                } else {
+                    CHECK(fixture.window->focusedDiv() == &dialog->panel());
+                }
+                close(fixture, *dialog);
+                fixture.checkRing(visible);
+            };
+
+            for (const With closed: hands) {
+                INFO((buttons ? "with" : "without") << " a button, opened with " << name(opened) << ", closed with " << name(closed));
+                withDialog([&](Rings &fixture, Dialog &) { fixture.dismiss(closed); }, opened == With::Keyboard && closed == With::Keyboard);
+            }
+            INFO((buttons ? "with" : "without") << " a button, opened with " << name(opened));
+            {
+                INFO("Tab, then Escape");
+                withDialog([](Rings &fixture, Dialog &) { fixture.key(Key::TAB); fixture.dismiss(With::Keyboard); }, true);
+            }
+            {
+                INFO("Tab, then a press on the backdrop");
+                withDialog([](Rings &fixture, Dialog &) { fixture.key(Key::TAB); fixture.dismiss(With::Mouse); }, false);
+            }
+            {
+                INFO("a press on the panel, then Escape");
+                withDialog([](Rings &fixture, Dialog &dialog) { fixture.click(dialog.panel()); fixture.dismiss(With::Keyboard); }, false);
+            }
+            {
+                INFO("closed by code, nothing pressed since it opened");
+                withDialog([](Rings &fixture, Dialog &dialog) { dialog.close(); fixture.layout(); }, opened == With::Keyboard);
+            }
+        }
+    }
+}
+
+TEST_CASE("After a menu closes, the ring shows only while the keyboard moves the focus", "[popup][menu][focus][ring]") {
+    for (const bool submenu: {false, true}) {
+        for (const With opened: hands) {
+            for (const With closed: hands) {
+                for (const bool choose: {false, true}) {
+                    INFO((submenu ? "from its submenu" : "from it") << ", opened with " << name(opened) << ", "
+                         << (choose ? "a row chosen" : "closed") << " with " << name(closed));
+                    Rings *rings  = nullptr;
+                    int   chosen  = 0;
+                    Rings fixture{
+                        [&]() {
+                            rings->window->openMenu(
+                                {
+                                    Menu::item("More", {Menu::item("Deep", [&]() { ++chosen; })}),
+                                    Menu::item("One", [&]() { ++chosen; }),
+                                }, rings->first
+                            );
+                        }
+                    };
+                    rings = &fixture;
+                    fixture.open(opened);
+                    Menu *menu = fixture.top<Menu>();
+                    int  row   = 1;
+                    if (submenu) {
+                        if (opened == With::Keyboard) {
+                            fixture.key(Key::RIGHT);
+                        } else {
+                            fixture.click(*menu->rows()[0]);
+                        }
+                        menu = menu->submenu();
+                        REQUIRE(menu != nullptr);
+                        REQUIRE(menu->hasFocus());
+                        row = 0;
+                    }
+                    if (choose && closed == With::Keyboard) {
+                        fixture.key(Key::END);
+                        fixture.key(Key::ENTER);
+                    } else if (choose) {
+                        fixture.click(*menu->rows()[static_cast<std::size_t>(row)]);
+                    } else {
+                        fixture.dismiss(closed);
+                        if (submenu && closed == With::Keyboard) {
+                            fixture.dismiss(closed); // The first one closed the submenu
+                        }
+                    }
+                    CHECK(chosen == (choose ? 1 : 0));
+                    fixture.checkRing(opened == With::Keyboard && closed == With::Keyboard);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("After a select closes, its ring shows only while the keyboard moves the focus", "[popup][select][focus][ring]") {
+    for (const With opened: hands) {
+        for (const With closed: hands) {
+            for (const bool choose: {false, true}) {
+                INFO("opened with " << name(opened) << ", " << (choose ? "an option chosen" : "closed") << " with " << name(closed));
+                Popups fixture{};
+                auto   &select = fixture.window->appContainer().add<Select>(std::vector<std::string>{"Low", "High"}, 0);
+                fixture.layout();
+                if (opened == With::Keyboard) {
+                    fixture.window->requestFocus(&select, true);
+                    fixture.key(Key::DOWN);
+                } else {
+                    fixture.click(select);
+                }
+                REQUIRE(select.isOpen());
+                if (closed == With::Keyboard) {
+                    fixture.key(choose ? Key::ENTER : Key::ESCAPE);
+                } else if (choose) {
+                    fixture.click(*select.menu()->rows()[1]);
+                } else {
+                    fixture.clickAt(5, 595);
+                }
+                CHECK_FALSE(select.isOpen());
+                CHECK(fixture.window->focusedDiv() == &select);
+                CHECK(fixture.window->focusVisible() == (opened == With::Keyboard && closed == With::Keyboard));
+            }
+        }
+    }
+}
+
+TEST_CASE("A dialog opened from another gives the ring back to it, then to what opened the first", "[popup][dialog][focus][ring]") {
+    for (const With closed: hands) {
+        INFO("closed with " << name(closed));
+
+        SECTION(std::string("from a dialog without buttons, closed with ") + name(closed)) {
+            Rings  *rings  = nullptr;
+            Dialog *outer  = nullptr;
+            Rings  fixture{
+                [&]() {
+                    outer = &rings->window->overlay().open<Dialog>("Outer");
+                    outer->onKeyPress(
+                        [&](const Key key, Mod) {
+                            if (key != Key::F2) {
+                                return false;
+                            }
+                            rings->window->overlay().open<Dialog>("Inner").action("Close");
+                            return true;
+                        }
+                    );
+                }
+            };
+            rings = &fixture;
+            fixture.open(With::Keyboard);
+            fixture.key(Key::F2);
+            REQUIRE(fixture.popupCount() == 2);
+            CHECK(Rings::ring(*fixture.top<Dialog>()->initialFocus())); // The keyboard opened it too
+            fixture.dismiss(closed);
+            if (closed == With::Mouse) {
+                CHECK(fixture.popupCount() == 0); // The press is outside both
+            } else {
+                REQUIRE(fixture.popupCount() == 1);
+                CHECK(fixture.window->focusedDiv() == &outer->panel());
+                CHECK_FALSE(Rings::ring(outer->panel()));
+                fixture.dismiss(closed);
+            }
+            fixture.checkRing(closed == With::Keyboard);
+        }
+
+        SECTION(std::string("from a dialog's button, closed with ") + name(closed)) {
+            Rings  *rings = nullptr;
+            Button *more  = nullptr;
+            Rings  fixture{
+                [&]() {
+                    more = &rings->window->overlay().open<Dialog>("Outer").action(
+                        "More", [&]() { rings->window->overlay().open<Dialog>("Inner").action("Close"); }, "secondary", false
+                    );
+                }
+            };
+            rings = &fixture;
+            fixture.open(With::Mouse);
+            fixture.click(*more);
+            REQUIRE(fixture.popupCount() == 2);
+            if (closed == With::Keyboard) {
+                fixture.key(Key::ESCAPE);
+            } else {
+                fixture.click(*fixture.top<Dialog>()->initialFocus());
+            }
+            REQUIRE(fixture.popupCount() == 1);
+            CHECK(fixture.window->focusedDiv() == more);
+            CHECK_FALSE(Rings::ring(*more)); // Opened with the mouse: Escape alone doesn't show it
+            fixture.dismiss(With::Mouse);
+            fixture.checkRing(false);
+        }
+    }
+}
+
+// endregion
+
 // region Toasts
 
 TEST_CASE("Toasts time out, held while the mouse is over them", "[popup][toast]") {

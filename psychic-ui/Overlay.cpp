@@ -212,6 +212,8 @@ namespace psychic_ui {
                 return false;
             };
             if (popup._restoreFocus && before && before->window() == w && !inside(before.get())) {
+                // With a ring while the keyboard moves the focus (Tab): not for the Escape that closes a popup opened
+                // with the mouse, nor after a press outside (pressOutside)
                 w->requestFocus(before.get(), w->focusVisible());
             } else {
                 w->requestFocus(this);
@@ -360,6 +362,10 @@ namespace psychic_ui {
             }
             if (popup->_dismissOnOutsidePress) {
                 closedModal = closedModal || (popup->_modal && !(contextPress && popup->_passesContextPress));
+                if (Window *w = window(); w && w->focusVisible()) {
+                    // As any press does, but this one may go no further: what gets the focus back shows no ring
+                    w->requestFocus(w->focusedDiv(), false);
+                }
                 popup->close();
             } else if (popup->_modal) {
                 return closedModal;
