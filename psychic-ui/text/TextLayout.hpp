@@ -94,7 +94,8 @@ namespace psychic_ui {
         void paintSelection(SkCanvas *canvas, float x, float y, unsigned int begin, unsigned int end, SkColor background, SkColor foreground);
 
         /**
-         * The caret before the character at the index: a zero-width rectangle across its line
+         * The caret before the character at the index: a zero-width rectangle across its line, on an empty line where
+         * its alignment starts the text
          */
         SkRect caretRect(unsigned int index);
 

@@ -127,6 +127,25 @@ namespace psychic_ui {
                     return tl::TextAlign::kStart;
             }
         }
+
+        /**
+         * Where an empty line of a paragraph that wide starts, as SkParagraph shifts its lines: the paragraphs
+         * are left to right (`build` gives no direction), so Start and Justify are at the left
+         */
+        float emptyLineLeft(TextAlign align, float width) {
+            switch (align) {
+                case TextAlign::Center:
+                    return width / 2;
+                case TextAlign::End:
+                case TextAlign::Right:
+                    return width;
+                case TextAlign::Start:
+                case TextAlign::Left:
+                case TextAlign::Justify:
+                default:
+                    return 0.0f;
+            }
+        }
     }
 
     TextLayout::TextLayout() = default;
@@ -255,8 +274,8 @@ namespace psychic_ui {
             _lines.clear();
             paragraph->getLineMetrics(_lines);
             if (_lines.empty()) {
-                // Empty text still has a line for the caret
-                _lines.emplace_back();
+                // Empty text has no line in SkParagraph, but still one for the caret, where the first character goes
+                _lines.emplace_back().fLeft = emptyLineLeft(_style.align, _paragraphWidth);
             }
             // A line starts where the one before it ends: SkParagraph gives the empty line after
             // a final line return the start of the line before

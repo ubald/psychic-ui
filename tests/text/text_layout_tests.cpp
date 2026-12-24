@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 #include <yoga/YGEnums.h>
 #include <yoga/YGNode.h>
 #include <catch2/catch_test_macros.hpp>
@@ -363,6 +364,74 @@ TEST_CASE("Text layout caret rectangles, hit testing and selections", "[text]") 
         canvas->clear(SK_ColorWHITE);
         layout.paintSelection(canvas, 10.0f, 10.0f, 4, 4, SK_ColorRED, SK_ColorBLACK);
         CHECK(pixmap.getColor(11, middleY) == SK_ColorWHITE);
+    }
+}
+
+TEST_CASE("UB-128: the caret of an empty line is where its alignment starts the text", "[text]") {
+    auto styleManager = makeStyleManager();
+    // An odd width, whose middle is half a pixel in
+    constexpr float width = 181.0f;
+    const std::vector<std::pair<TextAlign, float>> places{
+        {TextAlign::Start, 0.0f}, {TextAlign::Left, 0.0f}, {TextAlign::Justify, 0.0f},
+        {TextAlign::Center, width / 2}, {TextAlign::End, width}, {TextAlign::Right, width}
+    };
+    for (const auto &[align, place]: places) {
+        CAPTURE(static_cast<int>(align));
+        TextLayout layout{};
+        TextLayoutStyle style = layoutStyle(styleManager);
+        style.align = align;
+        layout.setStyle(style);
+
+        auto check = [&](unsigned int index, int line) {
+            CAPTURE(index, line);
+            const SkRect caret = layout.caretRect(index);
+            CHECK(caret.fLeft == Approx(place).margin(0.01));
+            CHECK(caret.width() == 0.0f);
+            CHECK(caret.fTop == static_cast<float>(line) * LINE_HEIGHT);
+            CHECK(caret.height() == LINE_HEIGHT);
+            for (const float x: {-10.0f, 0.0f, width / 2, width, width + 10.0f}) {
+                CHECK(layout.indexAt(x, caret.centerY()) == index);
+            }
+        };
+
+        for (const bool multiline: {false, true}) {
+            for (const auto overflow: {TextOverflow::Clip, TextOverflow::Ellipsis}) {
+                CAPTURE(multiline, static_cast<int>(overflow));
+                style.overflow = overflow;
+                layout.setStyle(style);
+                layout.setMultiline(multiline);
+                layout.setText(icu::UnicodeString{});
+                layout.layout(width);
+                check(0, 0);
+
+                // The first character only moves the caret within its own width
+                layout.setText(icu::UnicodeString(u"W"));
+                const float before = layout.caretRect(0).fLeft;
+                const float after  = layout.caretRect(1).fLeft;
+                REQUIRE(after > before);
+                CHECK(place >= before - 0.01f);
+                CHECK(place <= after + 0.01f);
+
+                // Emptied again
+                layout.setText(icu::UnicodeString{});
+                check(0, 0);
+            }
+        }
+
+        // A new width moves it
+        layout.layout(2 * width);
+        CHECK(layout.caretRect(0).fLeft == Approx(2 * place).margin(0.01));
+        layout.layout(0.0f);
+        CHECK(layout.caretRect(0).fLeft == 0.0f);
+        layout.layout(width);
+
+        // Empty lines between others, and after a final line return
+        layout.setText(icu::UnicodeString(u"a\n\nb\n"));
+        check(2, 1);
+        check(5, 3);
+        layout.setText(icu::UnicodeString(u"\n"));
+        check(0, 0);
+        check(1, 1);
     }
 }
 

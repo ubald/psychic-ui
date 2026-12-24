@@ -18,6 +18,7 @@
 #include <psychic-ui/components/SegmentedControl.hpp>
 #include <psychic-ui/components/Switch.hpp>
 #include <psychic-ui/components/Text.hpp>
+#include <psychic-ui/components/TextArea.hpp>
 #include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/psychic-ui.hpp>
 #include <psychic-ui/skins/base/ColorSwatchesSkinBase.hpp>
@@ -153,6 +154,110 @@ TEST_CASE("TextInput: Tab focuses the field itself, so one can type", "[componen
     fixture.tab();
     CHECK(fixture.window->focusedDiv() == &other);
     CHECK_FALSE(input.hasFocus());
+}
+
+// The layout's direction (TextDirection) doesn't reach the text, which Skia always lays out left to right: Start is the
+// left in both, for the caret as for what one types
+TEST_CASE("UB-128: an empty field's caret is where its alignment starts the text", "[components][inputs][text]") {
+    /**
+     * Records where the window says the caret is
+     */
+    struct CaretWindow : FakeSystemWindow {
+        using FakeSystemWindow::FakeSystemWindow;
+        int x{-1};
+        int y{-1};
+        int width{-1};
+        int height{-1};
+        int cursor{-1};
+
+        void setTextInputArea(int areaX, int areaY, int areaWidth, int areaHeight, int areaCursor) override {
+            x      = areaX;
+            y      = areaY;
+            width  = areaWidth;
+            height = areaHeight;
+            cursor = areaCursor;
+        }
+    };
+
+    const auto  window = std::make_shared<TestWindow>();
+    CaretWindow system{window};
+    Div         &column = window->appContainer().add<Div>().alignItems(Align::Start).padding(8);
+    constexpr int width = 180; // The room for the text
+    const std::vector<std::pair<TextAlign, int>> places{
+        {TextAlign::Start, 0}, {TextAlign::Left, 0}, {TextAlign::Justify, 0},
+        {TextAlign::Center, width / 2}, {TextAlign::End, width}, {TextAlign::Right, width}
+    };
+
+    // `beside` is what the field's skin puts at the end of its text
+    auto check = [&](auto &field, float beside = 0.0f) {
+        field.width(static_cast<float>(width) + 20 + beside).border(0).paddingHorizontal(10).lineHeight(20);
+        for (const auto direction: {TextDirection::Ltr, TextDirection::Rtl}) {
+            for (const auto &[align, place]: places) {
+                CAPTURE(static_cast<int>(direction), static_cast<int>(align));
+                field.textDirection(direction).textAlign(align).text("old");
+                window->requestFocus(&field);
+                system.layout();
+                field.text("");
+                system.layout();
+                const Text &view = *field.skin()->textView();
+                CAPTURE(view.multiline());
+                REQUIRE(view.getWidth() == width); // As wide as the field's room, though empty
+                REQUIRE(view.caretVisible());
+                CHECK(view.offsetX() == 0.0f);
+
+                auto checkLine = [&](unsigned int index, int line) {
+                    CAPTURE(index, line);
+                    const int top = line * 20;
+                    CHECK(view.caretRect(index).fLeft == static_cast<float>(place));
+                    CHECK(view.caretRect(index).fTop == static_cast<float>(top));
+                    CHECK(view.indexAt(0.0f, static_cast<float>(top + 10)) == index);
+                    CHECK(view.indexAt(static_cast<float>(width), static_cast<float>(top + 10)) == index);
+                    // What the system is told: the line across the view, and the caret in it
+                    CHECK(std::pair{system.x, system.y} == Inputs::at(view, 0, top));
+                    CHECK(system.width == width);
+                    CHECK(system.height == 20);
+                    CHECK(system.cursor == place);
+                };
+                checkLine(0, 0);
+
+                window->handleType(icu::UnicodeString(u"W"));
+                system.layout();
+                REQUIRE(field.caret() == 1);
+                CHECK(view.caretRect(0).fLeft <= static_cast<float>(place) + 0.01f);
+                CHECK(view.caretRect(1).fLeft >= static_cast<float>(place) - 0.01f);
+
+                if (view.multiline()) {
+                    field.text("a\n\nb\n").selection(2, 2);
+                    system.layout();
+                    checkLine(2, 1);
+                    field.selection(5, 5);
+                    system.layout();
+                    checkLine(5, 3);
+                }
+            }
+        }
+    };
+
+    SECTION("on one line") { check(column.add<TextInput>()); }
+    SECTION("over a placeholder") { check(column.add<TextInput>().placeholder("Name")); }
+    SECTION("on several lines") { check(column.add<TextArea>().height(120), themes::pivotalDark.metrics.scrollBar); }
+}
+
+TEST_CASE("UB-128: a number stepper emptied keeps its caret in the middle", "[components][inputs][text]") {
+    Inputs fixture;
+    auto &stepper = fixture.column.add<NumberStepper>().width(200);
+    fixture.layout();
+    fixture.window->requestFocus(&stepper);
+    Mod ctrl{};
+    ctrl.ctrl = true;
+    fixture.key(Key::A, ctrl);
+    fixture.key(Key::BACKSPACE);
+    REQUIRE(stepper.text().empty());
+    // Its value is centered by the default set's rules
+    const Text &view = *stepper.skin()->textView();
+    REQUIRE(view.computedStyle().textAlign() == TextAlign::Center);
+    REQUIRE(view.getWidth() > 0);
+    CHECK(view.caretRect(0).fLeft == static_cast<float>(view.getWidth()) / 2);
 }
 
 TEST_CASE("TextInput: a placeholder while it is empty", "[components][inputs]") {
