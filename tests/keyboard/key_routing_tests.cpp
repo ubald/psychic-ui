@@ -402,6 +402,89 @@ TEST_CASE("UB-88: a focused row lets Ctrl, Alt and Super through", "[keyboard][f
     }
 }
 
+TEST_CASE("UB-134: a disabled focused sidebar item lets Enter and Space through", "[keyboard][focus][sidebar]") {
+    Modified   app{};
+    auto      &sidebar = app.app.add<Sidebar>();
+    auto      &parent  = sidebar.section("Library").item("Cues");
+    auto      &child   = parent.item("Intro");
+    const auto keys    = {Key::ENTER, Key::KP_ENTER, Key::SPACE};
+    const auto disable = [&](SidebarItem &item) {
+        item.onClick([&] { ++app.acted; });
+        app.focus(item);
+        item.enabled(false);
+        app.letsThrough(keys, {Mod{}});
+        app.letsThrough(keys);
+    };
+
+    disable(parent);
+    CHECK(sidebar.current() == nullptr);
+    CHECK_FALSE(parent.expanded());
+
+    parent.enabled(true);
+    sidebar.select(&child);
+    disable(child);
+    CHECK(sidebar.current() == &child);
+}
+
+TEST_CASE("UB-134: navigation can leave a disabled focused sidebar item", "[keyboard][focus][sidebar]") {
+    Modified app{};
+    auto    &sidebar = app.app.add<Sidebar>();
+    auto    &section = sidebar.section("Library");
+    auto    &first   = section.item("Inbox");
+    auto    &before  = section.item("Scenes");
+    auto    &item    = section.item("Cues");
+    auto    &after   = section.item("Fixtures");
+    auto    &last    = section.item("Archive");
+    app.focus(item);
+    item.enabled(false);
+
+    const auto move = [&](Key key, SidebarItem &to) {
+        CHECK(app.window->handleKeyPress(key, {}));
+        CHECK(to.hasFocus());
+        CHECK(app.keys == 0);
+        CHECK(sidebar.current() == nullptr);
+    };
+    SECTION("Up") { move(Key::UP, before); }
+    SECTION("Down") { move(Key::DOWN, after); }
+    SECTION("Home") { move(Key::HOME, first); }
+    SECTION("End") { move(Key::END, last); }
+}
+
+TEST_CASE("UB-134: a sidebar uses Enter and Space only for a click", "[keyboard][focus][sidebar]") {
+    Modified app{};
+    auto    &section = app.app.add<Sidebar>().section("Library");
+    auto    &item    = section.item("Inbox");
+    item.onClick([&] { ++app.acted; });
+    app.focus(item);
+
+    SECTION("Enabled") {
+        app.uses(Key::ENTER);
+        app.uses(Key::KP_ENTER);
+        app.uses(Key::SPACE);
+        app.window->handleKeyRepeat(Key::SPACE, {});
+        CHECK(app.acted == 1);
+        CHECK(app.repeats == 1);
+    }
+    SECTION("Current but the focus is elsewhere in the sidebar") {
+        app.uses(Key::ENTER);
+        REQUIRE(item.current());
+        app.focus(section);
+        app.letsThrough({Key::ENTER, Key::KP_ENTER, Key::SPACE}, {Mod{}});
+    }
+    SECTION("Disabled on click") {
+        item.onClick([&] { item.enabled(false); });
+        app.uses(Key::ENTER);
+        CHECK_FALSE(item.enabled());
+        app.letsThrough({Key::ENTER}, {Mod{}});
+    }
+    SECTION("Removed on click") {
+        const auto removed = item.weak_from_this();
+        item.onClick([&] { section.remove(item); });
+        app.uses(Key::SPACE);
+        CHECK(removed.expired());
+    }
+}
+
 TEST_CASE("UB-88: a focused Select lets Ctrl, Alt and Super through, but Alt+Down and Alt+Up open it", "[keyboard][focus][select]") {
     Modified app{};
     auto    &select = app.app.add<Select>(std::vector<std::string>{"A", "B"});

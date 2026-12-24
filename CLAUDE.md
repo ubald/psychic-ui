@@ -948,8 +948,9 @@ lives in `namespace psychic_ui`.
   (`onClick`) without becoming current; the sidebar is a `RowGroup` of `SidebarItem`s (`SelectableRow`s whose selection
   is the current item, the `current` class) whose selection doesn't follow the focus: one item is in the Tab order (the
   current one, else the first; it goes back there when the focus leaves the sidebar), Up, Down, Home and End move the
-  focus along the items across sections (nested ones too, unless their parent is collapsed: `Sidebar::rows()`), Enter or
-  Space clicks the focused one, Right expands a parent, Left collapses it or moves from a nested item to its parent.
+  focus along the items across sections (nested ones too, unless their parent is collapsed: `Sidebar::rows()`). Enter
+  (including keypad Enter) or Space clicks the focused item if enabled. Otherwise the key bubbles up. Right expands a
+  parent and Left collapses it or moves from a nested item to its parent.
   `PageHeader` is a page's title bar (icon and title, then what is added to it), the sidebar header's height so that
   their lines meet. A set's rules may also target skins' tags (`Button ButtonSkinBase.primary`,
   `Range RangeSkinBase .track`), which binds them to those skins. Widgets are in `psychic-ui/components/`.
