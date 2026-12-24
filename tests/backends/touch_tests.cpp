@@ -987,6 +987,21 @@ TEST_CASE("Density: touch sizes wait for the end of the gesture", "[backend][tou
         window.handleTouchRelease(80.0f, 36.0f, 1s + 30ms, 2);
     }
 
+    SECTION("a pinch beside a third finger, until all three lift") {
+        window.handleTouchPress(20.0f, 36.0f, 1s, 1);
+        window.handleTouchPress(80.0f, 36.0f, 1s + 10ms, 2);
+        window.handleTouchPress(50.0f, 36.0f, 1s + 20ms, 3);
+        window.handleTouchRelease(20.0f, 36.0f, 1s + 30ms, 1);
+        window.handleTouchCancel(1s + 40ms, 2);
+        fixture.checkHeld(Density::Pointer);
+        // A finger landing beside it doesn't start a gesture
+        window.handleTouchPress(50.0f, 12.0f, 1s + 50ms, 4);
+        window.handleTouchRelease(50.0f, 12.0f, 1s + 60ms, 4);
+        fixture.checkHeld(Density::Pointer);
+        window.handleTouchRelease(50.0f, 36.0f, 1s + 70ms, 3);
+        CHECK(fixture.log.empty());
+    }
+
     SECTION("a touch cancel") {
         window.handleTouchPress(50.0f, 36.0f, 1s);
         fixture.checkHeld(Density::Pointer);
@@ -1001,6 +1016,18 @@ TEST_CASE("Density: touch sizes wait for the end of the gesture", "[backend][tou
         window.setWindowVisible(true);
         fixture.checkApplied(Density::Touch);
         // The next finger is a first one, not a pinch's second
+        window.handleTouchPress(50.0f, 90.0f, 3s, 7);
+        window.handleTouchRelease(50.0f, 90.0f, 3s + 50ms, 7);
+        CHECK(fixture.log == std::vector<std::string>{"second"});
+        return;
+    }
+
+    SECTION("two fingers lost while the window was hidden") {
+        window.handleTouchPress(20.0f, 36.0f, 1s, 1);
+        window.handleTouchPress(80.0f, 36.0f, 1s + 10ms, 2);
+        window.setWindowVisible(false);
+        window.setWindowVisible(true);
+        fixture.checkApplied(Density::Touch);
         window.handleTouchPress(50.0f, 90.0f, 3s, 7);
         window.handleTouchRelease(50.0f, 90.0f, 3s + 50ms, 7);
         CHECK(fixture.log == std::vector<std::string>{"second"});
