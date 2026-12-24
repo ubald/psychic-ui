@@ -662,9 +662,27 @@ TEST_CASE("A disabled submenu doesn't open", "[popup][menu][keyboard]") {
         fixture.key(Key::END);
         REQUIRE(menu.highlighted() == 1);
         menu.rows()[1]->enabled(false);
-        fixture.key(Key::RIGHT);
+        for (const Key key: {Key::RIGHT, Key::ENTER, Key::SPACE}) {
+            CAPTURE(key);
+            fixture.key(key);
+            REQUIRE(fixture.top<Menu>() == &menu);
+            CHECK(fixture.window->focusedDiv() == &menu);
+            CHECK(chosen == 0);
+        }
         CHECK(menu.submenu() == nullptr);
         CHECK(fixture.popupCount() == 1);
+    }
+
+    SECTION("disabled while open by hover") {
+        const Menu &menu = fixture.window->openMenu({more}, fixture.first);
+        fixture.layout();
+        fixture.hover(*menu.rows()[0]);
+        const Menu *sub = menu.submenu();
+        REQUIRE(sub != nullptr);
+        menu.rows()[0]->enabled(false);
+        fixture.key(Key::RIGHT);
+        CHECK(menu.submenu() == sub);
+        CHECK(fixture.window->focusedDiv() == &menu);
     }
 }
 
@@ -779,6 +797,74 @@ TEST_CASE("Menu bars switch menus with Left and Right", "[popup][menu][keyboard]
     fixture.key(Key::RIGHT); // Wraps
     CHECK(fixture.top<Menu>()->rows()[0]->menuItem()->label == "New");
     CHECK(fixture.popupCount() == 1);
+}
+
+TEST_CASE("Menu bar navigation past a submenu disabled after highlighting", "[popup][menu][keyboard]") {
+    Popups fixture{};
+    const auto more = Menu::item("More", {Menu::item("Empty", MenuItems{})});
+    auto &bar = fixture.window->appContainer().add<MenuBar>(
+        MenuItems{
+            Menu::item("File", {Menu::item("New", []() {})}),
+            Menu::item("Edit", {Menu::item("Copy", []() {}), more}),
+            Menu::item("View", {Menu::item("Zoom", []() {})}),
+        }
+    );
+    fixture.layout();
+    fixture.click(*bar.children()[1]);
+    const Menu *edit = fixture.top<Menu>();
+    REQUIRE(edit != nullptr);
+    fixture.key(Key::END);
+    REQUIRE(edit->highlighted() == 1);
+
+    const auto checkNeighbor = [&](const std::string &label) {
+        const Menu *menu = fixture.top<Menu>();
+        REQUIRE(menu != nullptr);
+        REQUIRE_FALSE(menu->rows().empty());
+        CHECK(menu->rows()[0]->menuItem()->label == label);
+        CHECK(fixture.window->focusedDiv() == menu);
+        CHECK(fixture.popupCount() == 1);
+    };
+
+    SECTION("Right opens the next menu") {
+        edit->rows()[1]->enabled(false);
+        fixture.key(Key::RIGHT);
+        checkNeighbor("Zoom");
+    }
+    SECTION("Right also closes the submenu opened by hovering") {
+        fixture.hover(*edit->rows()[1]);
+        REQUIRE(edit->submenu() != nullptr);
+        REQUIRE(fixture.window->focusedDiv() == edit);
+        edit->rows()[1]->enabled(false);
+        fixture.key(Key::RIGHT);
+        checkNeighbor("Zoom");
+    }
+    SECTION("Left opens the previous menu") {
+        edit->rows()[1]->enabled(false);
+        fixture.key(Key::LEFT);
+        checkNeighbor("New");
+    }
+    SECTION("Right enters an enabled submenu") {
+        fixture.key(Key::RIGHT);
+        const Menu *sub = fixture.top<Menu>();
+        REQUIRE(sub != nullptr);
+        REQUIRE(sub->owner() == edit);
+        REQUIRE(fixture.window->focusedDiv() == sub);
+        REQUIRE(sub->highlighted() == 0);
+
+        SECTION("Right past its disabled row opens the next menu") {
+            sub->rows()[0]->enabled(false);
+            fixture.key(Key::RIGHT);
+            checkNeighbor("Zoom");
+        }
+        SECTION("Right enters even an empty submenu") {
+            fixture.key(Key::RIGHT);
+            const Menu *empty = fixture.top<Menu>();
+            REQUIRE(empty != nullptr);
+            REQUIRE(empty->owner() == sub);
+            CHECK(fixture.window->focusedDiv() == empty);
+            CHECK(empty->highlighted() == -1);
+        }
+    }
 }
 
 TEST_CASE("A context menu opens at a point, inside the window", "[popup][menu]") {

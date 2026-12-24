@@ -282,7 +282,8 @@ namespace psychic_ui {
                 move(-1);
                 return true;
             case Key::RIGHT:
-                if (_highlighted >= 0 && dynamic_cast<const SubMenuItem *>(_rows[_highlighted]->menuItem())) {
+                if (_highlighted >= 0 && _rows[_highlighted]->enabled() &&
+                    dynamic_cast<const SubMenuItem *>(_rows[_highlighted]->menuItem())) {
                     openSubmenu(_highlighted, true);
                 } else if (const Menu *top = root(); top->navigatedOut) {
                     auto out = top->navigatedOut;
