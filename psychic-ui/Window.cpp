@@ -4,7 +4,6 @@
 #include <limits>
 #include <cstring>
 #include <iostream>
-#include <iterator>
 #include <ranges>
 #include <utility>
 #include <chrono>
@@ -515,8 +514,7 @@ namespace psychic_ui {
         // Even a layout above the field can move its view. Report the settled position without scrolling it back.
         if (layouts > 0 || _textInputAreaDirty) {
             _textInputAreaDirty = false;
-            Div *holder = deepest(_focus.focusPath(), [](const Div *div) { return div->focusEnabled(); });
-            if (auto *field = dynamic_cast<TextFieldBase *>(holder)) {
+            if (auto *field = dynamic_cast<TextFieldBase *>(_focus.focusHolder())) {
                 field->updateTextInputArea();
             }
         }
@@ -1776,11 +1774,12 @@ namespace psychic_ui {
     }
 
     bool Window::requestContextMenuFromKeyboard() {
-        if (_focus.focusPath().empty()) {
+        Div *focused = focusedDiv();
+        if (!focused) {
             return false;
         }
         // At the focused div's center, for the deepest subscriber the key can reach
-        const MouseEvent center = _focus.focusPath().back()->mouseEventAtCenter();
+        const MouseEvent center = focused->mouseEventAtCenter();
         for (Div *div: keyPath()) {
             if (!div->mouseEnabled() || !div->contextMenuRequested.hasSubscriptions()) {
                 continue;

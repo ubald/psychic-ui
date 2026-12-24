@@ -38,11 +38,12 @@ namespace psychic_ui {
      * first. A handler may ask for the focus in turn: it moves at once, before `requestFocus` returns to the handler,
      * and the move it was called for stops there. What that one hadn't focused yet emits nothing, what it had emits
      * `blurred` unless it is on the new path, and what keeps the focus isn't told again. So the last request wins; one
-     * for the path the focus is moving to already only changes `focusVisible()`. They nest up to `maxFocusRequests`,
-     * past which only those that go back along the path (a removed div's) are heard. A handler may also remove or
-     * disable what is being focused: the path stops at its parent. What it hides is settled with the next frame or key.
-     * It may drop the last reference to any div of the path, the window (and so this) included: all are kept alive
-     * until the move is over.
+     * for the path the focus is moving to already only changes `focusVisible()`. Other handlers of the event being
+     * emitted still run, after the events of the move that one of them asked for. Requests nest up to
+     * `maxFocusRequests`, past which only those that go back along the path (a removed div's) are heard. A handler may
+     * also remove or disable what is being focused: the path stops at its parent. What it hides is settled with the
+     * next frame or key. It may drop the last reference to any div of the path, the window (and so this) included: all
+     * are kept alive until the move is over.
      */
     class FocusManager {
     public:
@@ -62,6 +63,11 @@ namespace psychic_ui {
          * The deepest div of the path, or nullptr
          */
         Div *focusedDiv() const { return _focusPath.empty() ? nullptr : _focusPath.back(); }
+
+        /**
+         * The deepest div of the path that takes the focus (`focusEnabled`), or nullptr
+         */
+        Div *focusHolder() const;
 
         bool focusVisible() const { return _focusVisible; }
 

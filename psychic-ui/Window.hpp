@@ -597,16 +597,10 @@ namespace psychic_ui {
 
         /**
          * Focus a div (and the path to it), or nothing. `visible` is whether the focus should show (`:focus-visible`):
-         * true when it moved with the keyboard, false for a press.
+         * true when it moved with the keyboard, false for a press. A disabled or hidden div leaves it to its parent.
          *
-         * The divs that lose the focus emit `blurred`, then those of the new path `focused`, each outermost first. Their
-         * handlers may ask for the focus too: it moves at once, before `requestFocus` returns to them, and the move
-         * they were called for stops there. What it hadn't focused yet emits nothing, what it had emits `blurred` if
-         * it isn't on the new path, and what keeps the focus isn't told again. Asking for the div being focused
-         * already only changes `visible`. The last request wins, up to `maxFocusRequests` inside one another. (Other
-         * handlers of the event being emitted still run, after the events of the move that one of them asked for.)
-         *
-         * They may also remove or disable what is being focused: the path stops at the parent of what they did it to.
+         * The divs that lose the focus emit `blurred`, then those of the new path `focused`. Their handlers may ask for
+         * the focus too, and the last request wins. `FocusManager` has all the rules.
          */
         void requestFocus(Div *component, bool visible = false) { _focus.requestFocus(component, visible); }
 

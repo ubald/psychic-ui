@@ -471,6 +471,24 @@ TEST_CASE("A handler hides what is around the div being focused: the next frame 
     fixture.checkFocus(&fixture.app());
 }
 
+TEST_CASE("Tab goes on from a div hidden while it had the focus, whatever its handler asks", "[div][focus]") {
+    F    fixture;
+    Div &group = fixture.div(fixture.app(), "group", false);
+    fixture.div(group, "before");
+    Div &field = fixture.div(group, "field");
+    Div &after = fixture.div(group, "after");
+    fixture.layout();
+    fixture.focus(field);
+
+    SECTION("nothing") {}
+    SECTION("what is around it") { field.onBlur([&] { fixture.focus(group); }); }
+    field.visible(false);
+    fixture.layout();
+    fixture.checkFocus(&group);
+    CHECK(fixture.window->focusNext());
+    fixture.checkFocus(&after);
+}
+
 TEST_CASE("A handler closes a popup while the focus moves", "[div][focus][popup]") {
     F     fixture;
     Div  &before = fixture.div(fixture.app(), "before");

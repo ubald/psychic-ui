@@ -10,9 +10,6 @@
 #include "Overlay.hpp"
 #include "Popup.hpp"
 #include "Window.hpp"
-#include "style/Properties.hpp"
-#include "style/Style.hpp"
-#include "style/Values.hpp"
 
 namespace psychic_ui {
 
@@ -21,36 +18,37 @@ namespace psychic_ui {
 
     namespace {
         /**
-         * Whether a div is hidden or not displayed itself. Its inline style, which wins over any rule, counts before
-         * the next style pass.
-         */
-        bool hidden(const Div &div) {
-            const Style  &style   = div.style();
-            const bool    visible = style.has(Property::visible) ? style.visible() : div.visible();
-            const Display display = style.has(Property::display) ? style.display() : div.computedStyle().display();
-            return !visible || display == Display::None;
-        }
-
-        /**
          * Whether a div (and anything inside it) cannot take the focus: disabled, hidden or not displayed, what its
          * inline style says counting before the next style pass (a container just shown or hidden)
          */
         bool shut(const Div &div) {
             return !detail::allowsFocus(div);
         }
+
+        /**
+         * The div of a path that holds the focus: the deepest that takes it, if any does
+         */
+        Div *holderOf(const std::vector<Div *> &path) {
+            return deepest(path, [](const Div *div) { return div->focusEnabled(); });
+        }
+    }
+
+    Div *FocusManager::focusHolder() const {
+        return holderOf(_focusPath);
     }
 
     void FocusManager::settleFocus() {
-        Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
+        Div *holder = focusHolder();
         if (!holder) {
             holder = focusedDiv();
         }
         for (const Div *div: _focusPath) {
             if (div == holder) {
-                if (hidden(*holder)) {
+                if (detail::hidden(*holder)) {
                     const auto lost = holder->weak_from_this();
-                    requestFocus(holder->parent(), _focusVisible); // Not itself: its computed style may not say so yet
-                    _focusLost = lost; // Tab goes on from its place
+                    requestFocus(holder->parent(), _focusVisible);
+                    // Tab goes on from its place, even if a handler asked for its parent meanwhile, which forgets it
+                    _focusLost = lost;
                 }
                 return;
             }
@@ -132,7 +130,7 @@ namespace psychic_ui {
 
         // Set new focus path
         _focusPath = path;
-        const Div *holder = deepest(path, [](const Div *div) { return div->focusEnabled(); });
+        const Div *holder = holderOf(path);
         bool       held   = false; // Whether we're past the holder: disabled now, it keeps the focus
         Div       *parent = nullptr;
         for (auto it = path.begin(); it != path.end(); ++it) {
@@ -238,7 +236,7 @@ namespace psychic_ui {
     bool FocusManager::focusNext(const bool backwards) {
         // From where the focus is, whether Tab stops there or not, or from what lost it to its parent. Looked for
         // before the stops, which a row group may change as they are listed.
-        const Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
+        const Div *holder = focusHolder();
         const auto lost   = _focusLost.lock();
         const Div *origin = lost && lost->parent() == focusedDiv() ? lost.get() : focusedDiv();
         std::vector<Div *> list{};
