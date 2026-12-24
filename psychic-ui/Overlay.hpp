@@ -106,9 +106,10 @@ namespace psychic_ui {
 
         /**
          * A press at this point (window coordinates) is about to be dispatched: close the popups it is outside of
-         * that a press outside dismisses, topmost first, until one it is inside of, or a modal one that stays
-         * @param contextPress A right press: closing a popup that `passesContextPress` doesn't stop it
-         * @return Whether it closed a modal popup, even over another popup: the press goes no further
+         * that a press outside dismisses, topmost first. Stop at a hit, a pass-through div or the first modal
+         * popup, even if it closes.
+         * @param contextPress A right press, which a closing menu lets through (`passesContextPress`)
+         * @return Whether the window should swallow the press and its release
          */
         bool pressOutside(int x, int y, bool contextPress = false);
 
@@ -168,6 +169,7 @@ namespace psychic_ui {
 
         void childAdded(Div &child) override;
         void childRemoved(Div &child) override;
+        void releaseInert(const MouseEvent &event, bool ancestorShut = false) override;
 
         /**
          * Put an open popup on top without taking it out (it keeps its style and transitions)

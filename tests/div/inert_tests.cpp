@@ -2,12 +2,20 @@
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <psychic-ui/DragPayload.hpp>
 #include <psychic-ui/Overlay.hpp>
+#include <psychic-ui/Popup.hpp>
 #include <psychic-ui/components/Button.hpp>
+#include <psychic-ui/components/Dialog.hpp>
+#include <psychic-ui/components/Label.hpp>
 #include <psychic-ui/components/Menu.hpp>
+#include <psychic-ui/components/NumberStepper.hpp>
 #include <psychic-ui/components/Range.hpp>
+#include <psychic-ui/components/Splitter.hpp>
+#include <psychic-ui/components/SplitterDivider.hpp>
+#include <psychic-ui/components/Switch.hpp>
 #include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/psychic-ui.hpp>
 #include <psychic-ui/style/Values.hpp>
@@ -70,6 +78,7 @@ TEST_CASE("inert says whether a div around it is disabled or hidden", "[div][ine
     CHECK_FALSE(p.button.inert()); // Its own state is not what it says
     for (const auto shut: {disable, hide, undisplay}) {
         shut(p.panel);
+        CHECK(p.group.inert()); // Before the next style pass
         p.sys.layout();
         CHECK(p.group.inert());
         CHECK(p.button.inert());
@@ -170,6 +179,126 @@ TEST_CASE("hit slop doesn't reach into a disabled container", "[div][inert][mous
     CHECK(p.clicks == 1);
 }
 
+TEST_CASE("hit slop skips a disabled, hidden or Display::None container", "[div][inert][hitslop][touch]") {
+    Shut p;
+    int  otherClicks = 0;
+    auto &other      = p.outer.add<Button>("Other");
+    Shut::place(other, 10, 74, 100, 40);
+    p.button.hitSlop(20);
+    other.hitSlop(20).onClick([&] { ++otherClicks; });
+    p.sys.layout();
+
+    const auto tap = [&](const float x, const float y, const std::chrono::nanoseconds time) {
+        p.window->handleTouchPress(x, y, time);
+        p.window->handleTouchRelease(x, y, time + 50ms);
+    };
+
+    // In the gap (y=58): within both buttons' slop, nearer p.button (center y=30) than other (center y=94)
+    tap(60, 58, 1s);
+    REQUIRE(p.clicks == 1);
+    REQUIRE(otherClicks == 0);
+
+    SECTION("Display::None after layout") {
+        p.panel.display(Display::None);
+        p.sys.layout();
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+        p.click(60, 58);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 2);
+
+        p.panel.display(Display::Flex);
+        p.sys.layout();
+        tap(60, 58, 5s);
+        CHECK(p.clicks == 2);
+        CHECK(otherClicks == 2);
+    }
+
+    SECTION("Display::None inline before layout") {
+        p.panel.display(Display::None);
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+        p.click(60, 58);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 2);
+
+        p.panel.display(Display::Flex);
+        p.sys.layout();
+        tap(60, 58, 5s);
+        CHECK(p.clicks == 2);
+        CHECK(otherClicks == 2);
+    }
+
+    SECTION("moved into a Display::None container before layout") {
+        auto &hidden = p.outer.add<Div>().size(400, 300).display(Display::None);
+        p.sys.layout();
+        hidden.add(p.button.shared_from_this()); // Keeps its prior non-zero rect until the next layout
+        REQUIRE(hidden.computedStyle().display() == Display::None);
+        REQUIRE(p.button.getWidth() > 0);
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+    }
+
+    SECTION("not visible") {
+        p.panel.visible(false);
+        p.sys.layout();
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+    }
+
+    SECTION("disabled") {
+        p.panel.enabled(false);
+        p.sys.layout();
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+    }
+}
+
+TEST_CASE("hit slop skips a Display::None button itself", "[div][inert][hitslop][touch]") {
+    Shut p;
+    int  otherClicks = 0;
+    auto &other      = p.outer.add<Button>("Other");
+    Shut::place(other, 10, 74, 100, 40);
+    p.button.hitSlop(20);
+    other.hitSlop(20).onClick([&] { ++otherClicks; });
+    p.sys.layout();
+
+    const auto tap = [&](const float x, const float y, const std::chrono::nanoseconds time) {
+        p.window->handleTouchPress(x, y, time);
+        p.window->handleTouchRelease(x, y, time + 50ms);
+    };
+
+    tap(60, 58, 1s);
+    REQUIRE(p.clicks == 1);
+    REQUIRE(otherClicks == 0);
+
+    SECTION("after layout") {
+        p.button.display(Display::None);
+        p.sys.layout();
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+    }
+
+    SECTION("inline before layout") {
+        p.button.display(Display::None);
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+    }
+
+    p.button.display(Display::Flex);
+    p.sys.layout();
+    tap(60, 58, 5s);
+    CHECK(p.clicks == 2);
+    CHECK(otherClicks == 1);
+}
+
 TEST_CASE("a pass-through div in a disabled container stays disabled under a menu", "[div][inert][popup][menu]") {
     Shut p;
     p.panel.enabled(false);
@@ -180,6 +309,196 @@ TEST_CASE("a pass-through div in a disabled container stays disabled under a men
     p.click(50, 30);
     CHECK(p.clicks == 0);
 }
+
+// region Behind a click-through container (UB-163)
+
+namespace {
+    /**
+     * The panel ignores the mouse itself, only its children take it, and `outer`, around it, counts what reaches it
+     */
+    struct ClickThrough : Shut {
+        int outerPresses{0};
+        int outerChanges{0};
+        int outerClicks{0};
+        int outerDoubleClicks{0};
+        int outerMenus{0};
+
+        ClickThrough() {
+            panel.mouseEnabled(false);
+            outer.onMousePress([this] { ++outerPresses; })
+                 .onMouseButtonChange([this] { ++outerChanges; })
+                 .onClick([this] { ++outerClicks; })
+                 .onDoubleClick([this] { ++outerDoubleClicks; })
+                 .onContextMenuRequest([this] { ++outerMenus; });
+        }
+
+        void doubleClick(float x, float y) {
+            for (const unsigned count: {1u, 2u}) {
+                window->handleMouseButtonChange({.x = x, .y = y, .button = MouseButton::LEFT, .down = true, .clickCount = count});
+                window->handleMouseButtonChange({.x = x, .y = y, .button = MouseButton::LEFT, .down = false, .clickCount = count});
+            }
+        }
+    };
+}
+
+TEST_CASE("a click in a disabled container that ignores the mouse doesn't reach what is behind it", "[div][inert][mouse]") {
+    ClickThrough p;
+    int          doubleClicks = 0;
+    Div         *target       = &p.button;
+
+    SECTION("on a control in a group") {}
+    SECTION("on a child of the container") {
+        auto &child = p.panel.add<Div>();
+        Shut::place(child, 10, 10, 100, 40);
+        child.onClick([&] { ++p.clicks; });
+        target = &child;
+    }
+    SECTION("in nested containers that ignore the mouse") {
+        p.group.mouseEnabled(false);
+    }
+    SECTION("on a control disabled itself too") {
+        p.button.enabled(false);
+    }
+    target->onDoubleClick([&] { ++doubleClicks; });
+    p.panel.enabled(false);
+    p.sys.layout();
+    p.doubleClick(50, 30);
+    CHECK(p.clicks == 0);
+    CHECK(doubleClicks == 0);
+    CHECK(p.outerClicks == 0);
+    CHECK(p.outerDoubleClicks == 0);
+    CHECK(p.outerPresses == 0);
+
+    // Enabled again, it is clicked, and what is behind still isn't
+    target->enabled(true);
+    p.panel.enabled(true);
+    p.sys.layout();
+    p.doubleClick(50, 30);
+    CHECK(p.clicks == 2);
+    CHECK(doubleClicks == 1);
+    CHECK(p.outerClicks == 0);
+    CHECK(p.outerDoubleClicks == 0);
+}
+
+TEST_CASE("a tap in a disabled container that ignores the mouse doesn't reach what is behind it", "[div][inert][touch]") {
+    ClickThrough p;
+    p.panel.enabled(false);
+    p.sys.layout();
+    p.window->handleTouchPress(50, 30, 1s);
+    p.window->handleTouchRelease(50, 30, 1050ms);
+    CHECK(p.clicks == 0);
+    CHECK(p.outerClicks == 0);
+}
+
+TEST_CASE("a container that ignores the mouse disabled mid-press: nothing is clicked", "[div][inert][mouse]") {
+    ClickThrough p;
+    p.sys.layout();
+    p.press(50, 30);
+    p.panel.enabled(false);
+    p.sys.layout();
+    p.release(50, 30);
+    CHECK(p.clicks == 0);
+    CHECK(p.outerClicks == 0);
+}
+
+TEST_CASE("presses and context menus in a disabled container that ignores the mouse stay there", "[div][inert][mouse]") {
+    ClickThrough p;
+    int          menus = 0;
+    p.button.onMousePress([] {}).onMouseButtonChange([] {}).onContextMenuRequest([&] { ++menus; });
+    p.panel.enabled(false);
+    p.sys.layout();
+    for (const auto button: {MouseButton::LEFT, MouseButton::RIGHT}) {
+        p.press(50, 30, button);
+        p.release(50, 30, button);
+    }
+    CHECK(menus == 0);
+    CHECK(p.outerPresses == 0);
+    CHECK(p.outerChanges == 0);
+    CHECK(p.outerMenus == 0);
+    CHECK(p.outerClicks == 0);
+}
+
+TEST_CASE("what takes no click in a disabled container that ignores the mouse lets it through", "[div][inert][mouse]") {
+    ClickThrough p;
+    p.panel.enabled(false);
+
+    SECTION("the container and a div with no subscriber") {}
+    SECTION("a label") {
+        Shut::place(p.group.add<Label>("Label"), 200, 200, 100, 40);
+    }
+    SECTION("a control that ignores the mouse") {
+        auto &ignored = p.group.add<Div>();
+        Shut::place(ignored, 200, 200, 100, 40);
+        ignored.onClick([&] { ++p.clicks; }).mouseEnabled(false);
+    }
+    SECTION("a control hidden itself") {
+        auto &hidden = p.group.add<Div>();
+        Shut::place(hidden, 200, 200, 100, 40);
+        hidden.onClick([&] { ++p.clicks; }).visible(false);
+    }
+    p.sys.layout();
+    p.doubleClick(220, 220);
+    CHECK(p.clicks == 0);
+    CHECK(p.outerClicks == 2);
+    CHECK(p.outerDoubleClicks == 1);
+}
+
+TEST_CASE("a hidden container lets clicks through to what is behind it", "[div][inert][mouse]") {
+    for (const auto shut: {hide, undisplay}) {
+        ClickThrough p;
+        shut(p.panel);
+        p.sys.layout();
+        p.click(50, 30);
+        CHECK(p.clicks == 0);
+        CHECK(p.outerClicks == 1);
+    }
+}
+
+TEST_CASE("the wheel over a control in a disabled container that ignores the mouse scrolls what is around it", "[div][inert][scroll]") {
+    ClickThrough p;
+    int          wheels = 0;
+    p.button.onMouseScroll([&] { ++wheels; });
+    p.outer.overflow(Overflow::Scroll).add<Div>().size(800, 1000).shrink(0);
+    p.panel.enabled(false).shrink(0);
+    p.sys.layout();
+    p.window->handleMouseScroll({.x = 50, .y = 30, .scrollY = -1});
+    CHECK(wheels == 0);
+    CHECK(p.outer.scrollY() < 0);
+}
+
+TEST_CASE("a click in a disabled container of a popup doesn't reach what is behind it", "[div][inert][popup]") {
+    Shut p;
+    int  popupClicks  = 0;
+    int  windowClicks = 0;
+    int  outerClicks  = 0;
+    p.window->onClick([&] { ++windowClicks; });
+    p.outer.onClick([&] { ++outerClicks; });
+    auto &popup = p.window->overlay().open<Popup>();
+    Shut::place(popup, 400, 300, 300, 200);
+    auto &panel   = popup.add<Div>().size(300, 200).mouseEnabled(false).enabled(false);
+    auto &control = panel.add<Div>();
+    Shut::place(control, 10, 10, 100, 40);
+    control.onClick([&] { ++p.clicks; });
+
+    SECTION("behind it, the popup") {
+        popup.onClick([&] { ++popupClicks; });
+        p.sys.layout();
+        p.click(450, 330);
+        CHECK(popupClicks == 0);
+        p.click(650, 450); // The panel's empty part
+        CHECK(popupClicks == 1);
+    }
+    SECTION("behind it, the window: the popup ignores the mouse too") {
+        popup.mouseEnabled(false).dismissOnOutsidePress(false); // A press on it counts as outside
+        p.sys.layout();
+        p.click(450, 330);
+    }
+    CHECK(p.clicks == 0);
+    CHECK(windowClicks == 0);
+    CHECK(outerClicks == 0);
+}
+
+// endregion
 
 // region Drag and drop
 
@@ -250,6 +569,42 @@ TEST_CASE("nothing drags from a disabled container, nor drops in one", "[div][in
 // endregion
 
 // region Scrolling
+
+TEST_CASE("UB-142: the wheel scrolls past a NumberStepper in a disabled or hidden container", "[div][inert][scroll][stepper]") {
+    Shut p;
+    p.outer.overflow(Overflow::Scroll);
+    p.panel.shrink(0);
+    p.outer.add<Div>().size(800, 1000).shrink(0); // Still scrollable with the panel gone
+    auto &stepper = p.group.add<NumberStepper>(6);
+    Shut::place(stepper, 10, 100, 200, 40);
+    p.sys.layout();
+    p.window->requestFocus(&stepper, true);
+    const MouseEvent wheel{.x = 110, .y = 120, .scrollY = -1};
+    p.window->handleMouseScroll(wheel);
+    REQUIRE(stepper.value() == 5);
+    REQUIRE(p.outer.scrollY() == 0);
+
+    int changes = 0;
+    stepper.onChange([&] { ++changes; });
+    const auto scrollPast = [&] {
+        p.window->handleMouseScroll(wheel);
+        CHECK(stepper.value() == 5);
+        CHECK(changes == 0);
+        CHECK(p.outer.scrollY() < 0);
+    };
+    const auto check = [&](auto shut) {
+        shut(p.panel);
+        REQUIRE(stepper.hasFocus());
+        scrollPast();
+        p.outer.scrollY(0); // Back over the same spot
+        p.window->updateStylesAndLayout();
+        CHECK_FALSE(stepper.hasFocus());
+        scrollPast();
+    };
+    SECTION("disabled") { check(disable); }
+    SECTION("hidden") { check(hide); }
+    SECTION("display none") { check(undisplay); }
+}
 
 TEST_CASE("a disabled container still scrolls, over its controls too", "[div][inert][scroll]") {
     Shut p;
@@ -493,6 +848,269 @@ TEST_CASE("a container disabled or hidden mid-drag ends the drag of a range in i
         p.release(20, 120);
         CHECK(range.value() == value);
         CHECK(ended == 1);
+    }
+}
+
+TEST_CASE("a container or dialog disabled or hidden mid-drag ends the drag of a range in an overlay", "[div][inert][mouse][popup]") {
+    const auto center = [](const Div &div, float &x, float &y) {
+        int gx = 0;
+        int gy = 0;
+        div.localToGlobal(gx, gy);
+        x = static_cast<float>(gx) + static_cast<float>(div.getWidth()) * 0.5f;
+        y = static_cast<float>(gy) + static_cast<float>(div.getHeight()) * 0.5f;
+    };
+
+    for (const auto shut: {disable, hide, undisplay}) {
+        SECTION("panel inside dialog") {
+            Shut p;
+            auto &dialog = p.window->overlay().open<Dialog>("Settings");
+            auto &panel  = dialog.body().add<Div>().size(220, 60);
+            auto &range  = panel.add<Range<float>>(0.0f, 1.0f, 0.0f, nullptr).size(200, 40);
+            int   ended  = 0;
+            range.onDragEnd([&] { ++ended; });
+            p.sys.layout();
+
+            float cx = 0;
+            float cy = 0;
+            center(range, cx, cy);
+            p.press(cx - 40.0f, cy);
+            p.move(cx, cy);
+            const float value = range.value();
+            REQUIRE(value > 0.0f);
+
+            shut(panel);
+            p.sys.layout();
+            p.move(cx + 60.0f, cy);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+            CHECK_FALSE(range.pressed());
+            p.move(cx - 80.0f, cy);
+            p.release(cx - 80.0f, cy);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+        }
+
+        SECTION("dialog itself") {
+            Shut p;
+            auto &dialog = p.window->overlay().open<Dialog>("Settings");
+            auto &range  = dialog.body().add<Range<float>>(0.0f, 1.0f, 0.0f, nullptr).size(200, 40);
+            int   ended  = 0;
+            range.onDragEnd([&] { ++ended; });
+            p.sys.layout();
+
+            float cx = 0;
+            float cy = 0;
+            center(range, cx, cy);
+            p.press(cx - 40.0f, cy);
+            p.move(cx, cy);
+            const float value = range.value();
+            REQUIRE(value > 0.0f);
+
+            shut(dialog);
+            p.sys.layout();
+            p.move(cx + 60.0f, cy);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+            CHECK_FALSE(range.pressed());
+            p.move(cx - 80.0f, cy);
+            p.release(cx - 80.0f, cy);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+        }
+
+        SECTION("pass-through control under a modal menu") {
+            Shut p;
+            auto &range = p.group.add<Range<float>>(0.0f, 1.0f, 0.0f, nullptr);
+            int   ended = 0;
+            Shut::place(range, 10, 100, 200, 40);
+            range.onDragEnd([&] { ++ended; });
+            Menu &menu = p.window->openMenu({Menu::item("One", [] {})}, 500, 400);
+            menu.passThrough(range);
+            p.sys.layout();
+
+            p.press(60, 120);
+            p.move(100, 120);
+            const float value = range.value();
+            REQUIRE(value > 0.0f);
+
+            shut(p.panel);
+            p.sys.layout();
+            p.move(150, 120);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+            CHECK_FALSE(range.pressed());
+            p.move(20, 120);
+            p.release(20, 120);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+        }
+
+        SECTION("pass-through panel under a modal menu") {
+            Shut p;
+            auto &range = p.group.add<Range<float>>(0.0f, 1.0f, 0.0f, nullptr);
+            int   ended = 0;
+            Shut::place(range, 10, 100, 200, 40);
+            range.onDragEnd([&] { ++ended; });
+            Menu &menu = p.window->openMenu({Menu::item("One", [] {})}, 500, 400);
+            menu.passThrough(p.panel);
+            p.sys.layout();
+
+            p.press(60, 120);
+            p.move(100, 120);
+            const float value = range.value();
+            REQUIRE(value > 0.0f);
+
+            shut(p.panel);
+            p.sys.layout();
+            p.move(150, 120);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+            CHECK_FALSE(range.pressed());
+            p.move(20, 120);
+            p.release(20, 120);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+        }
+    }
+}
+
+TEST_CASE("a container disabled or hidden while another button is also pressed ends a left drag", "[div][inert][mouse]") {
+    for (const auto shut: {disable, hide, undisplay}) {
+        SECTION("range with right button pressed on the range") {
+            Shut p;
+            auto &range = p.group.add<Range<float>>(0.0f, 1.0f, 0.0f, nullptr);
+            int   ended = 0;
+            Shut::place(range, 10, 100, 200, 40);
+            range.onDragEnd([&] { ++ended; });
+            p.sys.layout();
+
+            p.press(60, 120, MouseButton::LEFT);
+            p.move(100, 120);
+            const float value = range.value();
+            REQUIRE(value > 0.0f);
+
+            p.press(100, 120, MouseButton::RIGHT);
+            shut(p.panel);
+            p.sys.layout();
+            p.move(150, 120);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+            CHECK_FALSE(range.pressed());
+            p.move(20, 120);
+            p.release(20, 120, MouseButton::RIGHT);
+            p.release(20, 120, MouseButton::LEFT);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+        }
+
+        SECTION("range with right button pressed outside the panel") {
+            Shut p;
+            auto &range = p.group.add<Range<float>>(0.0f, 1.0f, 0.0f, nullptr);
+            int   ended = 0;
+            Shut::place(range, 10, 100, 200, 40);
+            range.onDragEnd([&] { ++ended; });
+            p.sys.layout();
+
+            p.press(60, 120, MouseButton::LEFT);
+            p.move(100, 120);
+            const float value = range.value();
+            REQUIRE(value > 0.0f);
+
+            p.press(600, 400, MouseButton::RIGHT);
+            shut(p.panel);
+            p.sys.layout();
+            p.move(150, 120);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+            CHECK_FALSE(range.pressed());
+            p.move(20, 120);
+            p.release(20, 120, MouseButton::RIGHT);
+            p.release(20, 120, MouseButton::LEFT);
+            CHECK(range.value() == value);
+            CHECK(ended == 1);
+        }
+
+        SECTION("switch") {
+            Shut p;
+            auto &sw = p.group.add<Switch>("Power");
+            Shut::place(sw, 10, 100, 120, 40);
+            p.sys.layout();
+
+            p.press(30, 120, MouseButton::LEFT);
+            p.move(40, 120);
+            REQUIRE(sw.dragging());
+
+            p.press(40, 120, MouseButton::RIGHT);
+            shut(p.panel);
+            p.sys.layout();
+            p.move(100, 120);
+            CHECK_FALSE(sw.dragging());
+            const float thumb = sw.thumbPosition();
+            p.move(10, 120);
+            CHECK(sw.thumbPosition() == thumb);
+            p.release(10, 120, MouseButton::RIGHT);
+            p.release(10, 120, MouseButton::LEFT);
+        }
+
+        SECTION("splitter") {
+            Shut p;
+            auto &splitter = p.group.add<Splitter>().position(150.0f);
+            Shut::place(splitter, 10, 100, 360, 100);
+            p.sys.layout();
+
+            int gx = 0;
+            int gy = 0;
+            splitter.divider().localToGlobal(gx, gy);
+            const float dx = static_cast<float>(gx) + static_cast<float>(splitter.divider().getWidth()) * 0.5f;
+            const float dy = static_cast<float>(gy) + static_cast<float>(splitter.divider().getHeight()) * 0.5f;
+
+            p.press(dx, dy, MouseButton::LEFT);
+            p.move(dx + 30.0f, dy);
+            const float pos = splitter.position();
+            REQUIRE(pos > 150.0f);
+
+            p.press(dx + 30.0f, dy, MouseButton::RIGHT);
+            shut(p.panel);
+            p.sys.layout();
+            p.move(dx + 80.0f, dy);
+            CHECK(splitter.position() == pos);
+            p.move(dx - 40.0f, dy);
+            CHECK(splitter.position() == pos);
+            p.release(dx - 40.0f, dy, MouseButton::RIGHT);
+            p.release(dx - 40.0f, dy, MouseButton::LEFT);
+        }
+    }
+}
+
+TEST_CASE("releaseInert emits only the buttons pressed on each inert div", "[div][inert][mouse]") {
+    SECTION("right pressed on inert div while left is held outside") {
+        Shut                     p;
+        std::vector<MouseButton> released{};
+        p.button.onMouseRelease([&](const MouseEvent &event) { released.push_back(event.button); });
+
+        p.press(50, 30, MouseButton::RIGHT);
+        p.press(600, 400, MouseButton::LEFT);
+        p.panel.enabled(false);
+        p.sys.layout();
+        p.move(60, 30);
+
+        CHECK(released == std::vector{MouseButton::RIGHT});
+        CHECK_FALSE(p.button.getMouseDown());
+    }
+
+    SECTION("both left and right pressed on inert div") {
+        Shut                     p;
+        std::vector<MouseButton> released{};
+        p.button.onMouseRelease([&](const MouseEvent &event) { released.push_back(event.button); });
+
+        p.press(50, 30, MouseButton::LEFT);
+        p.press(50, 30, MouseButton::RIGHT);
+        p.panel.enabled(false);
+        p.sys.layout();
+        p.move(60, 30);
+
+        CHECK(released == std::vector{MouseButton::LEFT, MouseButton::RIGHT});
+        CHECK_FALSE(p.button.getMouseDown());
     }
 }
 
