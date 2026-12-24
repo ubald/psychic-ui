@@ -1,11 +1,17 @@
+#include <array>
 #include <chrono>
+#include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <memory>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkImageInfo.h"
+#include "include/core/SkMatrix.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPixmap.h"
 #include "include/core/SkRect.h"
@@ -347,6 +353,208 @@ TEST_CASE("a side's color is painted as it transitions", "[div][border][animatio
         CHECK(scene.at(2, 50) == target.argb());
         CHECK_FALSE(scene.box->transitioning());
     }
+}
+
+// endregion
+
+// region Unequal widths on a square div
+
+namespace {
+    struct Line {
+        float   width{0};
+        SkColor color{SK_ColorRED};
+    };
+
+    // Left, right, top, bottom: the order they are painted in, so the last one over a corner owns it
+    using Sides = std::array<Line, 4>;
+
+    void setSides(Div &div, const Sides &sides) {
+        const auto &[left, right, top, bottom] = sides;
+        div.borderLeft(left.width).borderRight(right.width).borderTop(top.width).borderBottom(bottom.width)
+            .borderLeftColor(argb(left.color)).borderRightColor(argb(right.color))
+            .borderTopColor(argb(top.color)).borderBottomColor(argb(bottom.color));
+    }
+
+    // A box of 100 by 60 px at (50, 50), painted over white through a matrix
+    struct SquareScene {
+        static constexpr int size = 420;
+
+        Scene            scene;
+        sk_sp<SkSurface> surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(size, size));
+        SkRect           rect    = SkRect::MakeXYWH(50, 50, 100, 60);
+
+        SquareScene() {
+            scene.box->size(100, 60);
+        }
+
+        void render(const SkMatrix &matrix = SkMatrix::I()) {
+            scene.window->updateStylesAndLayout();
+            SkCanvas *canvas = surface->getCanvas();
+            canvas->clear(SK_ColorWHITE);
+            canvas->save();
+            canvas->concat(matrix);
+            scene.window->render(canvas);
+            canvas->restore();
+        }
+
+        [[nodiscard]] SkColor pixel(int x, int y) const {
+            SkPixmap pixmap;
+            REQUIRE(surface->peekPixels(&pixmap));
+            return pixmap.getColor(x, y);
+        }
+    };
+
+    // The pixels whose centers a rectangle holds (one on its left or top edge is out, on its right or bottom edge in)
+    SkIRect pixels(const SkMatrix &matrix, const SkRect &rect) {
+        const auto   edge   = [](float value) { return static_cast<int>(std::floor(value + 0.5f)); };
+        const SkRect mapped = matrix.mapRect(rect);
+        return SkIRect::MakeLTRB(edge(mapped.left()), edge(mapped.top()), edge(mapped.right()), edge(mapped.bottom()));
+    }
+
+    struct Wrong {
+        int inside{0};
+        int outside{0};
+    };
+
+    // How many pixels differ from the sides painted as whole bands of the box, up to its corners and no further
+    Wrong wrongPixels(const SquareScene &square, const Sides &sides, const SkMatrix &matrix) {
+        const SkRect                &rect = square.rect;
+        const std::array<SkIRect, 4> bands{
+            pixels(matrix, SkRect::MakeLTRB(rect.left(), rect.top(), rect.left() + sides[0].width, rect.bottom())),
+            pixels(matrix, SkRect::MakeLTRB(rect.right() - sides[1].width, rect.top(), rect.right(), rect.bottom())),
+            pixels(matrix, SkRect::MakeLTRB(rect.left(), rect.top(), rect.right(), rect.top() + sides[2].width)),
+            pixels(matrix, SkRect::MakeLTRB(rect.left(), rect.bottom() - sides[3].width, rect.right(), rect.bottom()))
+        };
+        const SkIRect box = pixels(matrix, rect);
+        SkPixmap      pixmap;
+        REQUIRE(square.surface->peekPixels(&pixmap));
+        Wrong wrong;
+        for (int y = 0; y < SquareScene::size; ++y) {
+            for (int x = 0; x < SquareScene::size; ++x) {
+                SkColor expected = SK_ColorWHITE;
+                for (std::size_t i = 0; i < bands.size(); ++i) {
+                    if (sides.at(i).width > 0 && bands.at(i).contains(x, y)) {
+                        expected = sides.at(i).color;
+                    }
+                }
+                if (pixmap.getColor(x, y) != expected) {
+                    ++(box.contains(x, y) ? wrong.inside : wrong.outside);
+                }
+            }
+        }
+        return wrong;
+    }
+
+    constexpr Line none{};
+
+    // One side, two adjacent, two opposite, three and four unequal ones; of one color and of their own
+    const std::vector<Sides> sideCases{
+        Sides{Line{1}, none, none, none},
+        Sides{none, Line{1}, none, none},
+        Sides{none, none, Line{1}, none},
+        Sides{none, none, none, Line{1}},
+        Sides{none, none, none, Line{12}},
+        Sides{Line{1}, none, Line{1}, none},
+        Sides{none, Line{9, SK_ColorGREEN}, none, Line{4, SK_ColorBLUE}},
+        Sides{Line{1}, Line{1}, none, none},
+        Sides{none, none, Line{1, SK_ColorGREEN}, Line{7, SK_ColorBLUE}},
+        Sides{Line{3}, Line{3}, Line{3}, none},
+        Sides{Line{1}, Line{2}, Line{3}, Line{4}},
+        Sides{Line{1, SK_ColorRED}, Line{12, SK_ColorGREEN}, Line{5, SK_ColorBLUE}, Line{20, SK_ColorBLACK}},
+        Sides{Line{1.5f, SK_ColorRED}, Line{2.5f, SK_ColorGREEN}, Line{0.75f, SK_ColorBLUE}, Line{1, SK_ColorBLACK}}
+    };
+}
+
+TEST_CASE("unequal sides of a square div fill its corners and nothing outside it", "[div][border]") {
+    const auto  index = GENERATE(range(std::size_t{0}, sideCases.size()));
+    const Sides sides = sideCases.at(index);
+    const float ratio = GENERATE(1.0f, 1.5f, 2.0f);
+    CAPTURE(index, ratio);
+    SquareScene square;
+    setSides(*square.scene.box, sides);
+    SkMatrix matrix = SkMatrix::Scale(ratio, ratio);
+
+    SECTION("in place") {}
+    SECTION("of a fractional size, which the layout rounds up") {
+        square.scene.box->size(99.25f, 59.5f);
+    }
+    SECTION("at a fractional position, which the layout rounds up") {
+        square.scene.box->left(49.25f).top(49.5f);
+    }
+    SECTION("between two pixels") {
+        square.scene.box->translateX(0.5f).translateY(-0.25f);
+        matrix.preTranslate(0.5f, -0.25f);
+    }
+    SECTION("scaled down, as a popup entering") {
+        square.scene.box->scale(0.97f);
+        matrix.preTranslate(100, 80).preScale(0.97f, 0.97f).preTranslate(-100, -80);
+    }
+    SECTION("scaled up unevenly") {
+        square.scene.box->scaleX(1.3f).scaleY(1.1f);
+        matrix.preTranslate(100, 80).preScale(1.3f, 1.1f).preTranslate(-100, -80);
+    }
+
+    square.render(SkMatrix::Scale(ratio, ratio));
+    const auto [inside, outside] = wrongPixels(square, sides, matrix);
+    CHECK(inside == 0);
+    CHECK(outside == 0);
+}
+
+TEST_CASE("a hairline under a row is as long as the row", "[div][border]") {
+    struct Expected {
+        float ratio;
+        int   top;
+        int   bottom;
+    };
+    // The row's bottom edge is at 110: at 1.5, 163.5 to 165 holds one pixel's center past its top edge
+    const auto [ratio, top, bottom] = GENERATE(Expected{1, 109, 110}, Expected{1.5f, 164, 165}, Expected{2, 218, 220});
+    CAPTURE(ratio);
+    SquareScene square;
+    square.scene.box->borderBottom(1).borderColor(argb(SK_ColorRED));
+    square.render(SkMatrix::Scale(ratio, ratio));
+
+    const int left  = static_cast<int>(50 * ratio);
+    const int right = static_cast<int>(150 * ratio);
+    for (int y = top; y < bottom; ++y) {
+        CAPTURE(y);
+        CHECK(red(square.pixel(left, y)));
+        CHECK(red(square.pixel(right - 1, y)));
+        CHECK(white(square.pixel(left - 1, y)));
+        CHECK(white(square.pixel(right, y)));
+    }
+    CHECK(white(square.pixel(left, top - 1)));
+    CHECK(white(square.pixel(left, bottom)));
+}
+
+TEST_CASE("a side line on the edge of its parent's clip is whole", "[div][border]") {
+    const bool  antiAlias = GENERATE(false, true);
+    const float ratio     = GENERATE(1.0f, 1.5f, 2.0f);
+    CAPTURE(antiAlias, ratio);
+    const Sides sides{Line{2, SK_ColorRED}, none, none, Line{1, SK_ColorBLUE}};
+    SquareScene square;
+    square.scene.box->overflow(Overflow::Hidden).antiAlias(antiAlias);
+    setSides(square.scene.box->add<Div>().grow(1), sides);
+
+    const SkMatrix matrix = SkMatrix::Scale(ratio, ratio);
+    square.render(matrix);
+    const auto [inside, outside] = wrongPixels(square, sides, matrix);
+    CHECK(inside == 0);
+    CHECK(outside == 0);
+}
+
+TEST_CASE("the side painted last owns a square corner", "[div][border]") {
+    SquareScene square;
+    const Sides sides{Line{8, SK_ColorRED}, Line{6, SK_ColorGREEN}, Line{4, SK_ColorBLUE}, Line{2, SK_ColorBLACK}};
+    setSides(*square.scene.box, sides);
+    square.render();
+    CHECK(blue(square.pixel(50, 50)));
+    CHECK(blue(square.pixel(149, 50)));
+    CHECK(red(square.pixel(50, 54)));
+    CHECK(green(square.pixel(149, 54)));
+    CHECK(near(square.pixel(50, 109), 0, 0, 0));
+    CHECK(near(square.pixel(149, 109), 0, 0, 0));
+    CHECK(red(square.pixel(50, 107)));
+    CHECK(green(square.pixel(149, 107)));
 }
 
 // endregion
