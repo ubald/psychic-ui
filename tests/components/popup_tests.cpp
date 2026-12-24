@@ -1492,6 +1492,24 @@ TEST_CASE("Tooltips show on the new controls", "[popup][tooltip][inputs]") {
 
 // region Dialogs
 
+TEST_CASE("UB-125: Tab continues inside a dialog after its focused control is hidden", "[popup][dialog][focus]") {
+    for (bool shift: {false, true}) {
+        CAPTURE(shift);
+        Popups fixture{};
+        auto &dialog = fixture.window->overlay().open<Dialog>("Rename");
+        auto &before = dialog.action("Before");
+        auto &middle = dialog.action("Middle");
+        auto &after  = dialog.action("After");
+        fixture.layout();
+        fixture.window->requestFocus(&middle, true);
+        REQUIRE(middle.hasFocus());
+        middle.visible(false);
+        fixture.layout();
+        fixture.key(Key::TAB, Mod{.shift = shift});
+        CHECK(fixture.window->focusedDiv() == (shift ? &before : &after));
+    }
+}
+
 TEST_CASE("A dialog traps the focus and gives it back", "[popup][dialog][focus]") {
     Popups fixture{};
     fixture.key(Key::TAB);

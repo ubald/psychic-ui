@@ -593,8 +593,9 @@ namespace psychic_ui {
 
         /**
          * Move the focus to the next div that takes it (focusEnabled, enabled, visible), in document order,
-         * or the previous one with `backwards`; wraps around. Tab and Shift+Tab do it. While a popup that traps the
-         * focus is open (a menu, a dialog), only among its divs.
+         * or the previous one with `backwards`; wraps around. It goes on from the focused div's place, even if that
+         * one doesn't take the focus or was hidden since. Tab and Shift+Tab do it. While a popup that traps the focus
+         * is open (a menu, a dialog), only among its divs.
          * @return Whether a div took the focus
          */
         bool focusNext(bool backwards = false);
@@ -1046,6 +1047,11 @@ namespace psychic_ui {
          * Take the focus out of a container disabled or hidden since. A div disabled itself keeps it.
          */
         void settleFocus();
+
+        /**
+         * The disabled or hidden div the focus path stopped at the parent of, if it did: Tab goes on from its place
+         */
+        std::weak_ptr<Div> _focusLost{};
 
         /**
          * A div that moves the window, while `when` answers true if it is set
