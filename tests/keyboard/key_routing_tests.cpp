@@ -1,5 +1,6 @@
 // A key bubbles up the focus path until a handler uses it, up to the window (review-2026-11.md, C1)
 #include <chrono>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -22,6 +23,7 @@
 #include <psychic-ui/components/MenuButton.hpp> // IWYU pragma: keep: a MenuButton passed as a Div
 #include <psychic-ui/components/NumberStepper.hpp>
 #include <psychic-ui/components/Range.hpp>
+#include <psychic-ui/components/Rows.hpp>
 #include <psychic-ui/components/SearchField.hpp>
 #include <psychic-ui/components/SegmentedControl.hpp>
 #include <psychic-ui/components/Select.hpp>
@@ -401,6 +403,284 @@ TEST_CASE("UB-88: a focused row lets Ctrl, Alt and Super through", "[keyboard][f
         app.letsThrough({Key::LEFT});
         CHECK(cues.expanded());
     }
+}
+
+TEST_CASE("UB-134: a disabled focused sidebar item lets Enter and Space through", "[keyboard][focus][sidebar]") {
+    Modified   app{};
+    auto      &sidebar = app.app.add<Sidebar>();
+    auto      &parent  = sidebar.section("Library").item("Cues");
+    auto      &child   = parent.item("Intro");
+    const auto keys    = {Key::ENTER, Key::KP_ENTER, Key::SPACE};
+    const auto disable = [&](SidebarItem &item) {
+        item.onClick([&] { ++app.acted; });
+        app.focus(item);
+        item.enabled(false);
+        app.letsThrough(keys, {Mod{}});
+        app.letsThrough(keys);
+    };
+
+    disable(parent);
+    CHECK(sidebar.current() == nullptr);
+    CHECK_FALSE(parent.expanded());
+
+    parent.enabled(true);
+    sidebar.select(&child);
+    disable(child);
+    CHECK(sidebar.current() == &child);
+}
+
+TEST_CASE("UB-134: navigation can leave a disabled focused sidebar item", "[keyboard][focus][sidebar]") {
+    Modified app{};
+    auto    &sidebar = app.app.add<Sidebar>();
+    auto    &section = sidebar.section("Library");
+    auto    &first   = section.item("Inbox");
+    auto    &before  = section.item("Scenes");
+    auto    &item    = section.item("Cues");
+    auto    &after   = section.item("Fixtures");
+    auto    &last    = section.item("Archive");
+    app.focus(item);
+    item.enabled(false);
+
+    const auto move = [&](Key key, SidebarItem &to) {
+        CHECK(app.window->handleKeyPress(key, {}));
+        CHECK(to.hasFocus());
+        CHECK(app.keys == 0);
+        CHECK(sidebar.current() == nullptr);
+    };
+    SECTION("Up") { move(Key::UP, before); }
+    SECTION("Down") { move(Key::DOWN, after); }
+    SECTION("Home") { move(Key::HOME, first); }
+    SECTION("End") { move(Key::END, last); }
+}
+
+TEST_CASE("UB-134: a sidebar uses Enter and Space only for a click", "[keyboard][focus][sidebar]") {
+    Modified app{};
+    auto    &section = app.app.add<Sidebar>().section("Library");
+    auto    &item    = section.item("Inbox");
+    item.onClick([&] { ++app.acted; });
+    app.focus(item);
+
+    SECTION("Enabled") {
+        app.uses(Key::ENTER);
+        app.uses(Key::KP_ENTER);
+        app.uses(Key::SPACE);
+        app.window->handleKeyRepeat(Key::SPACE, {});
+        CHECK(app.acted == 1);
+        CHECK(app.repeats == 1);
+    }
+    SECTION("Current but the focus is elsewhere in the sidebar") {
+        app.uses(Key::ENTER);
+        REQUIRE(item.current());
+        app.focus(section);
+        app.letsThrough({Key::ENTER, Key::KP_ENTER, Key::SPACE}, {Mod{}});
+    }
+    SECTION("Disabled on click") {
+        item.onClick([&] { item.enabled(false); });
+        app.uses(Key::ENTER);
+        CHECK_FALSE(item.enabled());
+        app.letsThrough({Key::ENTER}, {Mod{}});
+    }
+    SECTION("Removed on click") {
+        const auto removed = item.weak_from_this();
+        item.onClick([&] { section.remove(item); });
+        app.uses(Key::SPACE);
+        CHECK(removed.expired());
+    }
+}
+
+namespace {
+    /**
+     * Three rows of a List, a DataGrid or a Tree, the second one with the focus and nothing selected
+     */
+    struct FocusedRow : Modified {
+        RowGroup      *group{nullptr};
+        SelectableRow *first{nullptr};
+        SelectableRow *row{nullptr};
+        SelectableRow *last{nullptr};
+
+        void list() {
+            auto &list = app.add<List>();
+            first = &list.row("One");
+            row   = &list.row("Two");
+            last  = &list.row("Three");
+            list.onSelectionChange([this] { selectionUpdated(); });
+            start(list);
+        }
+
+        void grid() {
+            auto &grid = app.add<DataGrid>().height(300).columns({{"Name"}});
+            first = &grid.row({"One"});
+            row   = &grid.row({"Two"});
+            last  = &grid.row({"Three"});
+            grid.onSelectionChange([this] { selectionUpdated(); });
+            start(grid);
+        }
+
+        void tree() {
+            auto &tree = app.add<Tree>();
+            first = &tree.node("One").row();
+            row   = &tree.node("Two").row();
+            last  = &tree.node("Three").row();
+            tree.onSelectionChange([this] { selectionUpdated(); });
+            start(tree);
+        }
+
+        std::function<void()> onSelection{}; // Once
+
+    private:
+        void selectionUpdated() {
+            ++acted;
+            if (const auto callback = std::exchange(onSelection, nullptr)) {
+                callback();
+            }
+        }
+
+        void start(RowGroup &rows) {
+            group = &rows;
+            focus(*row);
+            REQUIRE(group->selection() == nullptr);
+        }
+    };
+
+    /**
+     * Runs a test in a section per component
+     */
+    template<class Test>
+    void inEveryRowGroup(Test test) {
+        FocusedRow rows{};
+        SECTION("List") {
+            rows.list();
+            test(rows);
+        }
+        SECTION("DataGrid") {
+            rows.grid();
+            test(rows);
+        }
+        SECTION("Tree") {
+            rows.tree();
+            test(rows);
+        }
+    }
+}
+
+TEST_CASE("UB-177: a disabled focused row lets Space through", "[keyboard][focus][rows]") {
+    inEveryRowGroup([](FocusedRow &rows) {
+        rows.row->enabled(false);
+        rows.letsThrough({Key::SPACE}, {Mod{}});
+        rows.letsThrough({Key::SPACE});
+        CHECK(rows.group->selection() == nullptr);
+
+        // Another row selected, then itself
+        rows.group->select(rows.last);
+        rows.letsThrough({Key::SPACE}, {Mod{}});
+        CHECK(rows.group->selection() == rows.last);
+        rows.group->select(rows.row);
+        rows.letsThrough({Key::SPACE}, {Mod{}});
+        CHECK(rows.group->selection() == rows.row);
+
+        // The only row the keyboard could go to
+        rows.first->enabled(false);
+        rows.last->visible(false);
+        rows.sys.layout();
+        rows.letsThrough({Key::SPACE}, {Mod{}});
+
+        rows.row->enabled(true);
+        rows.group->select(nullptr);
+        rows.acted = 0;
+        rows.uses(Key::SPACE);
+        CHECK(rows.group->selection() == rows.row);
+    });
+}
+
+TEST_CASE("UB-177: Space on an enabled focused row is used, selected already or not", "[keyboard][focus][rows]") {
+    inEveryRowGroup([](FocusedRow &rows) {
+        rows.uses(Key::SPACE);
+        CHECK(rows.group->selection() == rows.row);
+
+        rows.acted = 0;
+        CHECK(rows.window->handleKeyPress(Key::SPACE, Mod{}));
+        CHECK(rows.keys == 0);
+        CHECK(rows.acted == 0);
+        CHECK(rows.group->selection() == rows.row);
+
+        rows.window->handleKeyRepeat(Key::SPACE, Mod{});
+        CHECK(rows.repeats == 1);
+    });
+}
+
+TEST_CASE("UB-177: Up, Down, Home and End leave a disabled focused row", "[keyboard][focus][rows]") {
+    inEveryRowGroup([](FocusedRow &rows) {
+        const auto leaves = [&](const Key key, SelectableRow *to) {
+            CAPTURE(static_cast<int>(key));
+            rows.row->enabled(true);
+            rows.focus(*rows.row);
+            rows.row->enabled(false);
+            CHECK(rows.window->handleKeyPress(key, Mod{}));
+            CHECK(rows.keys == 0);
+            CHECK(to->hasFocus());
+            CHECK(rows.group->selection() == to);
+        };
+        leaves(Key::UP, rows.first);
+        leaves(Key::DOWN, rows.last);
+        leaves(Key::HOME, rows.first);
+        leaves(Key::END, rows.last);
+    });
+}
+
+TEST_CASE("UB-177: Space is used when the selection's handler disables or removes the row, or the group", "[keyboard][focus][rows]") {
+    inEveryRowGroup([](FocusedRow &rows) {
+        const std::weak_ptr<Div> row   = rows.row->weak_from_this();
+        const std::weak_ptr<Div> group = rows.group->weak_from_this();
+        const auto               space = [&rows](std::function<void()> callback) {
+            rows.onSelection = std::move(callback);
+            CHECK(rows.window->handleKeyPress(Key::SPACE, Mod{}));
+            CHECK(rows.keys == 0);
+        };
+        SECTION("Disables the row") {
+            space([&rows] { rows.row->enabled(false); });
+            CHECK(rows.group->selection() == rows.row);
+            rows.window->handleKeyPress(Key::SPACE, Mod{});
+            CHECK(rows.keys == 1);
+        }
+        SECTION("Disables the group") {
+            space([&rows] { rows.group->enabled(false); });
+            rows.window->handleKeyPress(Key::SPACE, Mod{});
+            CHECK(rows.keys == 1);
+        }
+        SECTION("Removes the row") {
+            space([&rows] {
+                Div *removed = rows.row; // A tree's row goes with its node
+                if (dynamic_cast<Tree *>(rows.group)) {
+                    removed = removed->parent();
+                }
+                removed->parent()->remove(*removed);
+            });
+            CHECK(row.expired());
+            CHECK(rows.group->selection() == nullptr);
+        }
+        SECTION("Removes the group") {
+            space([&rows] { rows.app.remove(*rows.group); });
+            CHECK(row.expired());
+            CHECK(group.expired());
+        }
+    });
+}
+
+TEST_CASE("UB-177: a focused row lets Space through once what holds it is disabled or hidden", "[keyboard][focus][rows]") {
+    Modified app{};
+    auto    &list   = app.app.add<List>().onSelectionChange([&app] { ++app.acted; });
+    auto    &holder = list.add<Div>();
+    auto    &row    = holder.add<ListRow>("One");
+    list.row("Two");
+    app.focus(row);
+
+    SECTION("Disabled") { holder.enabled(false); }
+    SECTION("Hidden") { holder.visible(false); }
+    SECTION("Not displayed") { holder.display(Display::None); }
+    app.sys.layout();
+    CHECK(app.window->focusedDiv() == &list); // The holder's parent
+    app.letsThrough({Key::SPACE}, {Mod{}});
+    CHECK(list.selection() == nullptr);
 }
 
 TEST_CASE("UB-88: a focused Select lets Ctrl, Alt and Super through, but Alt+Down and Alt+Up open it", "[keyboard][focus][select]") {

@@ -439,6 +439,27 @@ TEST_CASE("A slide goes on when its child is removed and added back before the n
     CHECK(fixture.settled());
 }
 
+TEST_CASE("Reducing motion in a callback ends slides and style transitions together", "[animation][layout-transition][reduced-motion]") {
+    Column fixture{};
+    fixture.a->opacity(1.0f).transition(Property::opacity, slide);
+    fixture.frame(0ms);
+    fixture.a->height(50).opacity(0.5f);
+    fixture.frame(0ms);
+    REQUIRE(fixture.b->layoutSliding());
+    REQUIRE(fixture.a->transitioning(Property::opacity));
+    fixture.list->animate(0, 1, slide, [&](float t) {
+        if (t > 0) {
+            fixture.window->reducedMotion(true);
+        }
+    });
+    fixture.frame(50ms);
+    CHECK(fixture.a->computedStyle().opacity() == 0.5f);
+    CHECK_FALSE(fixture.a->transitioning());
+    CHECK(fixture.b->layoutOffsetY() == 0.0f);
+    CHECK_FALSE(fixture.b->classNames().contains("sliding"));
+    CHECK(fixture.settled());
+}
+
 TEST_CASE("Nothing slides with reduced motion, a new window size or new rules", "[animation][layout-transition]") {
     SECTION("Reduced motion") {
         Column fixture{};
