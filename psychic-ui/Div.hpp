@@ -659,14 +659,14 @@ namespace psychic_ui {
         // region Style
 
         /**
-         * Get the current style manager
-         * In order of importance, the local override, the parent's (until window) or the singleton
-         * @return StyleManager *
+         * The local style manager or the one inherited from the parent, nullptr if neither exists.
+         * A window starts with the shared style manager.
          */
         StyleManager *styleManager() const;
 
         /**
-         * Set the local style manager override
+         * Set the local style manager. Passing nullptr clears the override on a div and throws
+         * std::invalid_argument on a window.
          */
         void setStyleManager(std::shared_ptr<StyleManager> styleManager);
 
