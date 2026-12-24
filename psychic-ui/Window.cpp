@@ -67,9 +67,7 @@ namespace psychic_ui {
         Div::Div(),
         _title(std::move(title)) {
         // NOTE: Each window could get its own style manager
-        // A window starts in pointer mode. The style manager is shared: its density follows the window that changed
-        // its input mode last.
-        StyleManager::getInstance()->density(Density::Pointer);
+        // Only used here, never changed: other windows may be showing its density (see `_densityInherited`)
         setStyleManager(StyleManager::getInstance());
         tag("Window");
         constexpr int initialWidth  = 1440;
@@ -986,6 +984,8 @@ namespace psychic_ui {
     }
 
     void Window::styleManagerChanged() {
+        _densityInherited = _styleManager && _styleManager->density() != inputDensity();
+
         // Its generations are its own
         _appliedRules       = std::nullopt;
         _restoredGeneration = _styleManager ? _styleManager->clearedGeneration() : 0;
@@ -1064,6 +1064,10 @@ namespace psychic_ui {
     // region Input Mode
 
     void Window::handleInputModeChange(const InputMode mode) {
+        // The first input since the window got a style manager at another density: it decides, even in the same mode
+        if (std::exchange(_densityInherited, false) && styleManager()->density() != inputDensity()) {
+            _densityStale = true;
+        }
         if (mode == _inputMode) {
             return;
         }
@@ -1090,9 +1094,13 @@ namespace psychic_ui {
             return;
         }
         _densityStale = false;
-        if (styleManager()->density(_inputMode == InputMode::Touch ? Density::Touch : Density::Pointer)) {
+        if (styleManager()->density(inputDensity())) {
             restoreRuntimeStyles();
         }
+    }
+
+    Density Window::inputDensity() const {
+        return _inputMode == InputMode::Touch ? Density::Touch : Density::Pointer;
     }
 
     // endregion

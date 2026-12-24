@@ -1024,6 +1024,9 @@ TEST_CASE("Density: a new window starts with the pointer density", "[backend][to
         window->updateStylesAndLayout();
         CHECK(window->styleManager()->density() == Density::Touch);
     }
+    // With a new style manager: one shared with a window in touch mode keeps its density (style/theme_tests.cpp)
     auto window = std::make_shared<TestWindow>();
+    window->setStyleManager(std::make_shared<StyleManager>());
+    window->updateStylesAndLayout();
     CHECK(window->styleManager()->density() == Density::Pointer);
 }
