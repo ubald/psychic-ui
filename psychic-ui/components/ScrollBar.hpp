@@ -47,6 +47,7 @@ namespace psychic_ui {
         ScopedSlot           _onMouseMove{}; // On the window, only while dragging the thumb
         float                _dragOffset{0}; // Where the thumb was pressed, from its start
         void updateSkin();
+        void skinChanged() override;
         void dragTo(int windowX, int windowY);
         static MouseEventStatus passThrough(MouseEventStatus status);
         void removedFromRender() override;
