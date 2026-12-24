@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <unicode/unistr.h>
 #include "include/core/SkRect.h"
 #include <psychic-ui/components/Button.hpp>
@@ -1107,6 +1108,79 @@ TEST_CASE("A right press elsewhere while a context menu is open opens it there",
     CHECK(fixture.firstClicks == 0);
 }
 
+TEST_CASE("The window can answer a context press when no modal popup remains", "[popup][menu][context]") {
+    const bool onRelease = GENERATE(false, true);
+    CAPTURE(onRelease);
+    Popups fixture{};
+    auto  &window = *fixture.window;
+    window.contextMenuOnRelease(onRelease).contextMenu({Menu::item("Window", [] {})});
+    const auto checkWindowMenu = [&](const Div &target) {
+        const auto [x, y] = Popups::center(target);
+        fixture.press(x, y, MouseButton::RIGHT);
+        CHECK((fixture.top<Menu>() == nullptr) == onRelease);
+        fixture.release(x, y, MouseButton::RIGHT);
+        REQUIRE(fixture.top<Menu>() != nullptr);
+        CHECK(fixture.top<Menu>()->rows().at(0)->menuItem()->label == "Window");
+    };
+    SECTION("no popup") {
+        checkWindowMenu(fixture.first);
+    }
+    SECTION("over a non-modal toast") {
+        auto &toast = window.toast({.title = "Saved"});
+        fixture.layout();
+        checkWindowMenu(toast);
+    }
+    SECTION("through a tooltip") {
+        auto &tip = window.overlay().open<Tooltip>("Tip").anchor(400, 300).dismissOnOutsidePress(false);
+        fixture.layout();
+        checkWindowMenu(tip);
+    }
+    SECTION("outside a menu that passes the right press on") {
+        window.openMenu({Menu::item("Old", [] {})}, 400, 300);
+        fixture.layout();
+        checkWindowMenu(fixture.first);
+    }
+}
+
+TEST_CASE("A menu keeps unanswered context presses from the window", "[popup][menu][context]") {
+    Popups fixture{};
+    fixture.window->contextMenu({Menu::item("Window", [] {})});
+    auto &bar = fixture.window->appContainer().add<MenuBar>(MenuItems{
+        Menu::item("File", {Menu::item("New", {Menu::item("Document", [] {})})})
+    });
+    fixture.layout();
+    auto &trigger = triggerAt(bar, 0);
+    fixture.click(trigger);
+    const auto *menu = fixture.top<Menu>();
+    REQUIRE(menu != nullptr);
+    const auto press = [&](const Div &target) {
+        const auto [x, y] = Popups::center(target);
+        fixture.press(x, y, MouseButton::RIGHT);
+    };
+    const auto staysOpen = [&](const Div &target) {
+        const auto original = fixture.top<Menu>()->shared_from_this();
+        press(target);
+        CHECK(fixture.top<Menu>() == original.get());
+    };
+    SECTION("on the menu") {
+        staysOpen(*menu->rows().at(0));
+    }
+    SECTION("on its non-modal submenu") {
+        fixture.hover(*menu->rows().at(0));
+        REQUIRE(menu->submenu() != nullptr);
+        staysOpen(*menu->submenu()->rows().at(0));
+    }
+    SECTION("on the pass-through trigger") {
+        staysOpen(trigger);
+    }
+    SECTION("the trigger can still answer") {
+        trigger.contextMenu({Menu::item("Trigger", [] {})});
+        press(trigger);
+        REQUIRE(fixture.top<Menu>() != nullptr);
+        CHECK(fixture.top<Menu>()->rows().at(0)->menuItem()->label == "Trigger");
+    }
+}
+
 TEST_CASE("On the right button's press by default, on its release as on Windows", "[popup][menu][context]") {
     #ifdef _WIN32
     CHECK(std::make_shared<Window>("default")->contextMenuOnRelease());
@@ -1664,6 +1738,89 @@ TEST_CASE("A press on an open select in a dialog closes it without reopening it"
     CHECK(fixture.top<Dialog>() == &dialog);
     fixture.click(select);
     CHECK(select.isOpen());
+}
+
+TEST_CASE("A dialog keeps context presses from the window", "[popup][dialog][menu][context]") {
+    const bool onRelease = GENERATE(false, true);
+    CAPTURE(onRelease);
+    Popups fixture{};
+    auto  &window = *fixture.window;
+    window.contextMenuOnRelease(onRelease).contextMenu({Menu::item("Window", [] {})});
+    int overlayRequests = 0;
+    window.overlay().onContextMenuRequest([&] { ++overlayRequests; });
+    auto &dialog = window.overlay().open<Dialog>("Dialog");
+    fixture.layout();
+    const auto rightClick = [&](int x, int y) {
+        fixture.press(x, y, MouseButton::RIGHT);
+        fixture.release(x, y, MouseButton::RIGHT);
+    };
+
+    SECTION("the panel") {
+        const auto [x, y] = Popups::center(dialog.panel());
+        rightClick(x, y);
+        CHECK(fixture.top<Dialog>() == &dialog);
+    }
+    SECTION("Control and the left button") {
+        window.ctrlClickIsRightClick(true);
+        const auto [x, y] = Popups::center(dialog.panel());
+        window.handleMouseButtonChange({.x = static_cast<float>(x), .y = static_cast<float>(y),
+                                        .button = MouseButton::LEFT, .down = true, .modifiers = {.ctrl = true}});
+        fixture.release(x, y);
+    }
+    SECTION("a backdrop press that dismisses the dialog also consumes the release") {
+        rightClick(5, 5);
+        CHECK(fixture.top<Dialog>() == nullptr);
+    }
+    SECTION("a backdrop that stays") {
+        dialog.dismissible(false);
+        rightClick(5, 5);
+        CHECK(fixture.top<Dialog>() == &dialog);
+    }
+    SECTION("a second dialog also keeps the request from the first") {
+        dialog.contextMenu({Menu::item("First", [] {})});
+        auto &second = window.overlay().open<Dialog>("Second");
+        fixture.layout();
+        const auto [x, y] = Popups::center(second.panel());
+        rightClick(x, y);
+        CHECK(fixture.top<Dialog>() == &second);
+    }
+    CHECK(fixture.top<Menu>() == nullptr);
+    CHECK(overlayRequests == 0);
+}
+
+TEST_CASE("A context press can open the dialog's own menu or a child's", "[popup][dialog][menu][context]") {
+    Popups fixture{};
+    auto  &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+    auto  &child  = dialog.body().add<Div>().height(60);
+    dialog.contextMenu({Menu::item("Dialog", [] {})});
+    const bool inner = GENERATE(false, true);
+    if (inner) {
+        child.contextMenu({Menu::item("Child", [] {})});
+    }
+    fixture.layout();
+    const auto [x, y] = Popups::center(child);
+    fixture.press(x, y, MouseButton::RIGHT);
+    REQUIRE(fixture.top<Menu>() != nullptr);
+    CHECK(fixture.top<Menu>()->rows().at(0)->menuItem()->label == (inner ? "Child" : "Dialog"));
+}
+
+TEST_CASE("A long press in a dialog shows the tooltip when it opens no menu", "[popup][dialog][context][touch]") {
+    Popups fixture{};
+    auto  &window = *fixture.window;
+    window.contextMenuOnRelease(true).contextMenu({Menu::item("Window", [] {})});
+    auto &button = window.overlay().open<Dialog>("Dialog").action("Save");
+    button.tooltip("Save changes");
+    fixture.layout();
+    const auto [x, y] = Popups::center(button);
+    window.handleTouchPress(static_cast<float>(x), static_cast<float>(y), 0ms);
+    window.updateGestures(Window::longPressDelay);
+    fixture.layout();
+    CHECK(fixture.top<Menu>() == nullptr);
+    REQUIRE(window.tooltip() != nullptr);
+    CHECK(window.tooltip()->text() == "Save changes");
+    window.handleTouchRelease(static_cast<float>(x), static_cast<float>(y), Window::longPressDelay + 100ms);
+    CHECK(window.tooltip() == nullptr);
+    CHECK(fixture.top<Menu>() == nullptr);
 }
 
 TEST_CASE("A right press on a dialog under an open context menu goes on", "[popup][dialog][menu][context]") {

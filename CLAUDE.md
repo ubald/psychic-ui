@@ -585,6 +585,8 @@ lives in `namespace psychic_ui`.
   with the mouse, nor after a press, which `pressOutside` makes the focus not visible for. `Window::updatePopups(now)`
   advances what goes with time (tooltip delays, toast timers), from `drawAll` with the system window's `gestureTime()`
   like `updateGestures`, and from tests with explicit times.
+  While a modal popup remains open, `Overlay::handleContextMenuRequest` keeps unanswered context presses from
+  reaching the window, even on a submenu or a pass-through trigger.
 - **Menus** (`components/Menu.hpp`): items are data (`MenuItem`: label, shortcut, icon, `enabled`, `danger`), made into
   rows each time a menu opens, so they keep their state: `Menu::item(label, callback, shortcut, icon)`,
   `Menu::item(label, items)` (a submenu), `Menu::check(label, checked, callback)` (toggled when chosen, the menu stays
