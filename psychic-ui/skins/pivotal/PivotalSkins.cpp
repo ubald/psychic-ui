@@ -547,7 +547,7 @@ namespace psychic_ui {
             .shrink(0)
             .color(palette.textMuted);
 
-        // The text, and its placeholder at its start, across the room the icon and the clear button leave
+        // The text, and its placeholder under it, across the room the icon and the clear button leave
         rule("SearchField .field")
             .grow(1)
             .shrink(1)

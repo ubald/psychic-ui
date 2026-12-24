@@ -1,3 +1,4 @@
+#include <cmath>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -7,6 +8,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <unicode/umachine.h>
 #include <unicode/unistr.h>
+#include "include/core/SkPixmap.h"
+#include "include/core/SkSurface.h"
 #include <psychic-ui/Div.hpp>
 #include <psychic-ui/Skin.hpp>
 #include <psychic-ui/components/Button.hpp>
@@ -18,6 +21,7 @@
 #include <psychic-ui/components/SegmentedControl.hpp>
 #include <psychic-ui/components/Switch.hpp>
 #include <psychic-ui/components/Text.hpp>
+#include <psychic-ui/components/TextArea.hpp>
 #include <psychic-ui/components/TextInput.hpp>
 #include <psychic-ui/psychic-ui.hpp>
 #include <psychic-ui/skins/base/ColorSwatchesSkinBase.hpp>
@@ -25,6 +29,8 @@
 #include <psychic-ui/skins/base/SearchFieldSkinBase.hpp>
 #include <psychic-ui/skins/base/SegmentedControlSkinBase.hpp>
 #include <psychic-ui/skins/base/SwitchSkinBase.hpp>
+#include <psychic-ui/skins/desk/DeskSkins.hpp>
+#include <psychic-ui/skins/float/FloatSkins.hpp>
 #include <psychic-ui/style/Color.hpp>
 #include <psychic-ui/style/Values.hpp>
 #include <psychic-ui/themes/Theme.hpp>
@@ -155,6 +161,110 @@ TEST_CASE("TextInput: Tab focuses the field itself, so one can type", "[componen
     CHECK_FALSE(input.hasFocus());
 }
 
+// The layout's direction (TextDirection) doesn't reach the text, which Skia always lays out left to right: Start is the
+// left in both, for the caret as for what one types
+TEST_CASE("UB-128: an empty field's caret is where its alignment starts the text", "[components][inputs][text]") {
+    /**
+     * Records where the window says the caret is
+     */
+    struct CaretWindow : FakeSystemWindow {
+        using FakeSystemWindow::FakeSystemWindow;
+        int x{-1};
+        int y{-1};
+        int width{-1};
+        int height{-1};
+        int cursor{-1};
+
+        void setTextInputArea(int areaX, int areaY, int areaWidth, int areaHeight, int areaCursor) override {
+            x      = areaX;
+            y      = areaY;
+            width  = areaWidth;
+            height = areaHeight;
+            cursor = areaCursor;
+        }
+    };
+
+    const auto  window = std::make_shared<TestWindow>();
+    CaretWindow system{window};
+    Div         &column = window->appContainer().add<Div>().alignItems(Align::Start).padding(8);
+    constexpr int width = 180; // The room for the text
+    const std::vector<std::pair<TextAlign, int>> places{
+        {TextAlign::Start, 0}, {TextAlign::Left, 0}, {TextAlign::Justify, 0},
+        {TextAlign::Center, width / 2}, {TextAlign::End, width}, {TextAlign::Right, width}
+    };
+
+    // `beside` is what the field's skin puts at the end of its text
+    auto check = [&](auto &field, float beside = 0.0f) {
+        field.width(static_cast<float>(width) + 20 + beside).border(0).paddingHorizontal(10).lineHeight(20);
+        for (const auto direction: {TextDirection::Ltr, TextDirection::Rtl}) {
+            for (const auto &[align, place]: places) {
+                CAPTURE(static_cast<int>(direction), static_cast<int>(align));
+                field.textDirection(direction).textAlign(align).text("old");
+                window->requestFocus(&field);
+                system.layout();
+                field.text("");
+                system.layout();
+                const Text &view = *field.skin()->textView();
+                CAPTURE(view.multiline());
+                REQUIRE(view.getWidth() == width); // As wide as the field's room, though empty
+                REQUIRE(view.caretVisible());
+                CHECK(view.offsetX() == 0.0f);
+
+                auto checkLine = [&](unsigned int index, int line) {
+                    CAPTURE(index, line);
+                    const int top = line * 20;
+                    CHECK(view.caretRect(index).fLeft == static_cast<float>(place));
+                    CHECK(view.caretRect(index).fTop == static_cast<float>(top));
+                    CHECK(view.indexAt(0.0f, static_cast<float>(top + 10)) == index);
+                    CHECK(view.indexAt(static_cast<float>(width), static_cast<float>(top + 10)) == index);
+                    // What the system is told: the line across the view, and the caret in it
+                    CHECK(std::pair{system.x, system.y} == Inputs::at(view, 0, top));
+                    CHECK(system.width == width);
+                    CHECK(system.height == 20);
+                    CHECK(system.cursor == place);
+                };
+                checkLine(0, 0);
+
+                window->handleType(icu::UnicodeString(u"W"));
+                system.layout();
+                REQUIRE(field.caret() == 1);
+                CHECK(view.caretRect(0).fLeft <= static_cast<float>(place) + 0.01f);
+                CHECK(view.caretRect(1).fLeft >= static_cast<float>(place) - 0.01f);
+
+                if (view.multiline()) {
+                    field.text("a\n\nb\n").selection(2, 2);
+                    system.layout();
+                    checkLine(2, 1);
+                    field.selection(5, 5);
+                    system.layout();
+                    checkLine(5, 3);
+                }
+            }
+        }
+    };
+
+    SECTION("on one line") { check(column.add<TextInput>()); }
+    SECTION("over a placeholder") { check(column.add<TextInput>().placeholder("Name")); }
+    SECTION("on several lines") { check(column.add<TextArea>().height(120), themes::pivotalDark.metrics.scrollBar); }
+}
+
+TEST_CASE("UB-128: a number stepper emptied keeps its caret in the middle", "[components][inputs][text]") {
+    Inputs fixture;
+    auto &stepper = fixture.column.add<NumberStepper>().width(200);
+    fixture.layout();
+    fixture.window->requestFocus(&stepper);
+    Mod ctrl{};
+    ctrl.ctrl = true;
+    fixture.key(Key::A, ctrl);
+    fixture.key(Key::BACKSPACE);
+    REQUIRE(stepper.text().empty());
+    // Its value is centered by the default set's rules
+    const Text &view = *stepper.skin()->textView();
+    REQUIRE(view.computedStyle().textAlign() == TextAlign::Center);
+    REQUIRE(view.getWidth() > 0);
+    CHECK(view.caretRect(0).fLeft == static_cast<float>(view.getWidth()) / 2);
+}
+
 TEST_CASE("TextInput: a placeholder while it is empty", "[components][inputs]") {
     Inputs fixture;
     auto &input = fixture.column.add<TextInput>().placeholder("Name");
@@ -181,6 +291,150 @@ TEST_CASE("TextInput: a placeholder while it is empty", "[components][inputs]") 
     auto &bare = fixture.column.add<TextInput>();
     fixture.layout();
     CHECK_FALSE(part<Label>(bare, "placeholder")->visible());
+}
+
+TEST_CASE("UB-174: the placeholder aligns where the same text will appear", "[components][inputs][text]") {
+    Inputs fixture;
+    auto check = [&](auto &field) {
+        field.placeholder("Name");
+        fixture.layout();
+        const auto *hint = part<Label>(field, "placeholder");
+        REQUIRE(hint);
+        const Text &view = *field.skin()->textView();
+        REQUIRE(view.getWidth() > 100);
+        CHECK(Inputs::at(*hint, 0, 0) == Inputs::at(view, 0, 0));
+        CHECK(hint->caretRect(0).fLeft == 0.0f); // Default alignment
+
+        for (const auto align: {TextAlign::Left, TextAlign::Center, TextAlign::End, TextAlign::Right}) {
+            CAPTURE(static_cast<int>(align));
+            field.textAlign(align);
+            fixture.layout();
+            REQUIRE(hint->visible());
+            CHECK(Inputs::at(*hint, 0, 0) == Inputs::at(view, 0, 0));
+            CHECK(hint->getWidth() == view.getWidth());
+            const float first = hint->caretRect(0).fLeft;
+            const float last  = hint->caretRect(4).fLeft;
+            if (align == TextAlign::Left) {
+                CHECK(first == 0.0f);
+            }
+            // The empty field's caret is beside it, or in its middle
+            const float caret = view.caretRect(0).fLeft;
+            CHECK(std::abs(caret - (align == TextAlign::Left ? first : align == TextAlign::Center ? (first + last) / 2 : last)) < 0.01f);
+            field.text("Name");
+            fixture.layout();
+            CHECK_FALSE(hint->visible());
+            CHECK(view.caretRect(0).fLeft == first);
+            CHECK(view.caretRect(4).fLeft == last);
+            field.text("");
+            fixture.layout();
+        }
+
+        field.placeholder("A").width(180);
+        fixture.layout();
+        CHECK(hint->text() == "A");
+        CHECK(std::abs(hint->caretRect(1).fLeft - static_cast<float>(view.getWidth())) < 0.01f);
+    };
+
+    SECTION("Default") { /* The fixture's */ }
+    SECTION("Desk") { fixture.window->skinSet<DeskSkins>(); }
+    SECTION("Float") { fixture.window->skinSet<FloatSkins>(); }
+    auto &input = fixture.column.add<TextInput>().width(231).border(2).paddingLeft(17).paddingRight(8);
+    check(input);
+    CHECK(input.skin()->textView()->x() == 19);
+    auto &bare = fixture.column.add<TextInput>().skin("bare").alignSelf(Align::Stretch);
+    check(bare);
+    auto &search = fixture.column.add<SearchField>().width(240);
+    check(search);
+    const Div &box   = *part<Div>(search, "field");
+    const Div &icon  = *part<Icon>(search, "icon");
+    const Div &clear = *part<Div>(search, "clear");
+    CHECK(icon.x() + icon.getWidth() <= box.x());
+    CHECK(box.x() + box.getWidth() <= clear.x());
+}
+
+TEST_CASE("UB-174: a long placeholder neither sizes its field nor paints into its padding", "[components][inputs][text]") {
+    Inputs fixture;
+    auto check = [&](auto &field) {
+        field.placeholder("");
+        fixture.layout();
+        const int width = field.getWidth();
+        field.placeholder(std::string(80, 'W'));
+        fixture.layout();
+        CHECK(field.getWidth() == width);
+    };
+    auto &input = fixture.column.add<TextInput>();
+    check(input);
+    check(fixture.column.add<SearchField>());
+
+    input.width(120).paddingHorizontal(20).textAlign(TextAlign::End);
+    fixture.layout();
+    const Text &view = *input.skin()->textView();
+    const auto [x, y] = Inputs::at(view, 0, 0);
+    SkPixmap pixels;
+    REQUIRE(fixture.systemWindow.surface->peekPixels(&pixels));
+    const auto background = pixels.getColor(x - 1, y);
+    bool ink = false;
+    bool overflow = false;
+    for (int row = y; row < y + view.getHeight(); ++row) {
+        for (int col = x - 10; col < x + view.getWidth() + 10; ++col) {
+            if (pixels.getColor(col, row) != background) {
+                overflow |= col < x || col >= x + view.getWidth();
+                ink = true;
+            }
+        }
+    }
+    CHECK(ink);
+    CHECK_FALSE(overflow);
+}
+
+TEST_CASE("UB-174: a placeholder follows its field's padding and the way its text is laid out", "[components][inputs][text]") {
+    Inputs fixture;
+    auto &input = fixture.column.add<TextInput>().placeholder("Name").width(200).textAlign(TextAlign::End);
+    const auto hint = [&]() -> const Label & { return *part<Label>(input, "placeholder"); };
+    const auto view = [&]() -> const Text & { return *input.skin()->textView(); };
+    const auto matches = [&] {
+        fixture.layout();
+        CHECK(hint().x() == view().x());
+        CHECK(hint().getWidth() == view().getWidth());
+        CHECK(hint().y() + (hint().getHeight() / 2) == view().y() + (view().getHeight() / 2));
+    };
+    matches();
+    // The side, else its axis, else all, as for the text; and a new padding while it shows
+    input.padding(3);
+    matches();
+    input.paddingHorizontal(12);
+    matches();
+    input.paddingRight(30);
+    matches();
+    input.paddingLeft(10_pct); // Of the field's width for the text, less its border for the placeholder
+    fixture.layout();
+    CHECK(hint().x() == view().x());
+    CHECK(std::abs(hint().getWidth() - view().getWidth()) <= 1);
+    input.paddingLeft(10);
+    matches();
+    input.width(260);
+    matches();
+    input.skin("bare");
+    matches();
+
+    // A field that places its text itself, at its own width, places its placeholder too
+    auto &centered = fixture.column.add<TextInput>().placeholder("Name").width(200).alignItems(Align::Center);
+    fixture.layout();
+    const Label &middle = *part<Label>(centered, "placeholder");
+    CHECK(middle.getWidth() < 100);
+    CHECK(std::abs((2 * middle.x()) + middle.getWidth() - 200) <= 2);
+}
+
+TEST_CASE("UB-174: a search field's placeholder keeps to the padding of its box", "[components][inputs][search][text]") {
+    Inputs fixture;
+    fixture.window->styleManager()->style("SearchField .field").paddingLeft(6).paddingRight(14);
+    auto &search = fixture.column.add<SearchField>().width(240).textAlign(TextAlign::Center);
+    fixture.layout();
+    const Label &hint = *part<Label>(search, "placeholder");
+    const Text  &view = *search.skin()->textView();
+    CHECK(view.x() == 6);
+    CHECK(hint.x() == view.x());
+    CHECK(hint.getWidth() == view.getWidth());
 }
 
 // endregion
@@ -298,6 +552,107 @@ TEST_CASE("SearchField: a press anywhere on it lets one type", "[components][inp
     CHECK_FALSE(fixture.window->focusVisible());
     fixture.type("x");
     CHECK(search.text() == "x");
+}
+
+// UB-160: the clear button stayed visible and took presses even when the field couldn't be cleared
+TEST_CASE("SearchField: read-only before its first skin and across a skin change", "[components][inputs][search]") {
+    Inputs fixture;
+    auto field = std::make_shared<SearchField>("abc");
+    field->readOnly(true);
+    REQUIRE_FALSE(field->skin());
+    auto &search = fixture.column.add(field);
+    fixture.layout();
+    CHECK_FALSE(part<Div>(search, "clear")->visible());
+
+    search.text("");
+    fixture.layout();
+    CHECK(part<Label>(search, "placeholder")->visible());
+    search.text("cue");
+    fixture.layout();
+    CHECK_FALSE(part<Label>(search, "placeholder")->visible());
+    CHECK_FALSE(part<Div>(search, "clear")->visible());
+
+    auto skin = std::make_shared<SearchFieldSkinBase>();
+    skin->setClearable(true);
+    search.skin(skin);
+    fixture.layout();
+    CHECK(skin->textView()->text() == "cue");
+    CHECK_FALSE(part<Div>(*skin, "clear")->visible());
+    search.readOnly(false);
+    fixture.layout();
+    CHECK(part<Div>(*skin, "clear")->visible());
+}
+
+TEST_CASE("SearchField: read-only, pressing the former clear button position moves the caret", "[components][inputs][search]") {
+    Inputs fixture;
+    auto &search = fixture.column.add<SearchField>("abc").width(240);
+    std::vector<Key> bubbled{};
+    fixture.window->onKeyPress([&](Key key, Mod) { bubbled.push_back(key); });
+    fixture.layout();
+    const Div &clear = *part<Div>(search, "clear");
+    REQUIRE(clear.visible());
+    const auto [x, y] = Inputs::center(clear);
+
+    search.readOnly(true);
+    REQUIRE(search.caret() == 0);
+    SECTION("Before the next style pass") {
+        fixture.press(x, y);
+    }
+    SECTION("After the next style pass") {
+        fixture.layout();
+        CHECK_FALSE(clear.visible());
+        fixture.move(x, y);
+        CHECK_FALSE(clear.mouseOver());
+        fixture.press(x, y);
+    }
+    fixture.release(x, y);
+    CHECK(search.hasFocus());
+    CHECK(search.caret() == 3);
+    CHECK_FALSE(search.takesEscape());
+    fixture.key(Key::ESCAPE);
+    CHECK(bubbled == std::vector<Key>{Key::ESCAPE});
+    CHECK(search.text() == "abc");
+}
+
+TEST_CASE("SearchField: the clear button, caret and text input follow editability", "[components][inputs][search]") {
+    struct InputWindow : FakeSystemWindow {
+        using FakeSystemWindow::FakeSystemWindow;
+        bool typing{false};
+        void startTextInput() override { typing = true; }
+        void stopTextInput() override { typing = false; }
+    };
+    auto window = std::make_shared<TestWindow>();
+    InputWindow systemWindow{window};
+    auto &search = window->appContainer().add<SearchField>();
+    systemWindow.layout();
+    window->requestFocus(&search, true);
+    const Div  &clear = *part<Div>(search, "clear");
+    const Text &view  = *search.skin()->textView();
+    REQUIRE(systemWindow.typing);
+    REQUIRE(view.caretVisible());
+
+    search.readOnly(true).text("abc");
+    systemWindow.layout();
+    CHECK_FALSE(clear.visible());
+    CHECK_FALSE(systemWindow.typing);
+    CHECK_FALSE(view.caretVisible());
+    search.readOnly(false);
+    systemWindow.layout();
+    CHECK(clear.visible());
+    CHECK(systemWindow.typing);
+    CHECK(view.caretVisible());
+
+    search.enabled(false);
+    systemWindow.layout();
+    CHECK_FALSE(clear.visible());
+    CHECK_FALSE(systemWindow.typing);
+    CHECK_FALSE(view.caretVisible());
+    search.enabled(true);
+    systemWindow.layout();
+    CHECK(clear.visible());
+    search.readOnly(true).enabled(false).enabled(true);
+    systemWindow.layout();
+    CHECK_FALSE(clear.visible());
 }
 
 TEST_CASE("SearchField: disabled, it refuses input", "[components][inputs][search]") {

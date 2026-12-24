@@ -269,11 +269,13 @@ namespace psychic_ui {
         /**
          * Open a menu (closing the open one), at a point in window coordinates: below it and to its right, flipped and
          * shifted to stay inside the window
+         * @throws std::invalid_argument for a null item, before closing the open menu
          */
         Menu &openMenu(const MenuItems &items, int x, int y);
 
         /**
          * Open a menu beside a div, on a side of it (below by default), lined up with its start
+         * @throws std::invalid_argument for a null item, before closing the open menu
          */
         Menu &openMenu(const MenuItems &items, Div &anchor, Side side = Side::Bottom, PopupAlign align = PopupAlign::Start);
 
@@ -286,6 +288,7 @@ namespace psychic_ui {
          * Open a context menu at a point (window coordinates), like `openMenu` there, with the `context` class.
          * `Div::contextMenu(items)` calls it when a context menu is asked for on the div; `fromKeyboard` (the Menu
          * key, Shift+F10) gives the menu the focus with its first item highlighted.
+         * @throws std::invalid_argument for a null item, before closing the open menu
          */
         Menu &openContextMenu(const MenuItems &items, float x, float y, bool fromKeyboard = false);
 
@@ -369,7 +372,9 @@ namespace psychic_ui {
          * Called by the backends with the device each input event came from: a change restyles the window
          * (`:touch`) and emits `inputModeChanged`, the same mode again does nothing. The style manager's density
          * follows with the next frame that has no finger down, no button held and no drag, so that a gesture ends on
-         * the layout it started on.
+         * the layout it started on. A window given a style manager at another density than its input mode's (shared
+         * with a window in touch mode) leaves it so until its first input, which the density follows even in the same
+         * mode.
          */
         virtual void handleInputModeChange(InputMode mode);
 
@@ -500,6 +505,9 @@ namespace psychic_ui {
             return self;
         }
 
+        /**
+         * Use a skin set made elsewhere, std::invalid_argument for no set
+         */
         template<class Self>
         Self &skinSet(this Self &self, std::unique_ptr<SkinSet> skinSet) {
             static_cast<Window &>(self).updateSkinSet(std::move(skinSet));
@@ -592,9 +600,16 @@ namespace psychic_ui {
         bool focusVisible() const { return _focusVisible; }
 
         /**
+         * Show the focus or not where it is (`:focus-visible`), without moving it: unlike `requestFocus` on what
+         * already has it, nothing is focused again (no `focused`, no text input started)
+         */
+        void focusVisible(bool visible);
+
+        /**
          * Move the focus to the next div that takes it (focusEnabled, enabled, visible), in document order,
-         * or the previous one with `backwards`; wraps around. Tab and Shift+Tab do it. While a popup that traps the
-         * focus is open (a menu, a dialog), only among its divs.
+         * or the previous one with `backwards`; wraps around. It goes on from the focused div's place, even if that
+         * one doesn't take the focus or was hidden since. Tab and Shift+Tab do it. While a popup that traps the focus
+         * is open (a menu, a dialog), only among its divs.
          * @return Whether a div took the focus
          */
         bool focusNext(bool backwards = false);
@@ -718,8 +733,7 @@ namespace psychic_ui {
         void stopTextInput();
 
         /**
-         * Where text is being typed, for the system window (`SystemWindow::setTextInputArea`): text fields
-         * tell it in touch mode, so that the on-screen keyboard leaves their caret visible
+         * Where text is being typed, for the on-screen keyboard and an input method's candidates
          */
         void setTextInputArea(int x, int y, int width, int height, int cursor);
 
@@ -746,6 +760,7 @@ namespace psychic_ui {
     protected:
 
         void updateReducedMotion(bool reduced);
+        void finishAnimations(const std::vector<std::weak_ptr<Animation>> &scheduled);
         void updateTheme(const Theme &theme);
         void applyTheme(const Theme &theme);
         void updateSkinSet(std::unique_ptr<SkinSet> skinSet);
@@ -811,6 +826,7 @@ namespace psychic_ui {
         float                                 _animationSpeed{1.0f};
         bool                                  _animationClockFresh{false}; // From updateAnimations to the end of drawAll
         bool                                  _reducedMotion{false};
+        std::uint64_t                         _motionReductions{0}; // Even if a callback turns motion back on
         std::atomic<bool>                     _frameRequested{true}; // Until the first frame
         std::mutex                            _postedMutex{};
         std::vector<std::function<void()>>    _posted{};          // `post`'s queue, under `_postedMutex`
@@ -882,6 +898,12 @@ namespace psychic_ui {
 
         InputMode _inputMode{InputMode::Pointer};
         bool      _densityStale{false}; // The input mode changed since the density last followed it
+        bool      _densityInherited{false}; // Its style manager came at another density, and no input since
+
+        /**
+         * The density for the input mode
+         */
+        [[nodiscard]] Density inputDensity() const;
 
         /**
          * Whether the density has to follow the input mode, and nothing is held that it would move the layout under
@@ -1042,10 +1064,19 @@ namespace psychic_ui {
 
         std::vector<Div *> _focusPath{};
 
+        // A scroll or a display scale change can move the caret without a layout.
+        bool                              _textInputAreaDirty{false};
+        std::optional<std::array<int, 5>> _sentTextInputArea{};
+
         /**
          * Take the focus out of a container disabled or hidden since. A div disabled itself keeps it.
          */
         void settleFocus();
+
+        /**
+         * The disabled or hidden div the focus path stopped at the parent of, if it did: Tab goes on from its place
+         */
+        std::weak_ptr<Div> _focusLost{};
 
         /**
          * A div that moves the window, while `when` answers true if it is set

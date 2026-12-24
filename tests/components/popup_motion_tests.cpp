@@ -303,6 +303,22 @@ TEST_CASE("A closed menu stays until its exit ends, closed for everything else",
     CHECK_FALSE(fixture.window->needsFrame());
 }
 
+TEST_CASE("A second backdrop press skips the menu still leaving", "[popup-motion][menu][dialog][dismiss]") {
+    Motions fixture{};
+    auto &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+    fixture.frame(0ms);
+    const auto &menu = fixture.window->openMenu({Menu::item("One", []() {})}, dialog.panel());
+    fixture.frame(0ms);
+    fixture.frame(motion.medium);
+
+    fixture.clickAt(5, 5);
+    REQUIRE(fixture.inOverlay() == 2);
+    REQUIRE(menu.exiting());
+    REQUIRE(dialog.isOpen());
+    fixture.clickAt(5, 5);
+    CHECK(fixture.window->overlay().popups().empty());
+}
+
 TEST_CASE("A popup closed before its first frame, or without exit transitions, leaves at once", "[popup-motion]") {
     Motions fixture{};
     SECTION("never painted") {
@@ -642,6 +658,30 @@ TEST_CASE("With reduced motion, popups and toasts open and close at once", "[pop
     fixture.window->reducedMotion(true);
     fixture.frame(200ms + motion.medium + motion.fast / 2);
     CHECK(fixture.inOverlay() == 1);
+}
+
+TEST_CASE("Reducing motion in a callback lets a closing popup leave this frame", "[popup-motion][reduced-motion][frames]") {
+    Motions fixture{};
+    auto &dialog = fixture.window->overlay().open<Dialog>("Rename");
+    const auto keep = dialog.shared_from_this();
+    fixture.frame(0ms);
+    fixture.frame(motion.medium);
+    dialog.close();
+    fixture.frame(motion.medium);
+    REQUIRE(dialog.exiting());
+    fixture.systemWindow.wakes = 0;
+    fixture.bar.animate(0, 1, Timing{motion.fast}, [&](float t) {
+        if (t > 0) {
+            fixture.window->reducedMotion(true);
+        }
+    });
+    fixture.window->updateAnimations(motion.medium + motion.fast / 2);
+    CHECK(fixture.systemWindow.wakes == 1);
+    CHECK_FALSE(fixture.window->animating());
+    fixture.window->updateStylesAndLayout();
+    CHECK_FALSE(dialog.exiting());
+    CHECK(dialog.parent() == nullptr);
+    CHECK_FALSE(fixture.window->needsFrame());
 }
 
 TEST_CASE("Turning on reduced motion between frames wakes the window, so that what leaves goes", "[popup-motion][reduced-motion][frames]") {

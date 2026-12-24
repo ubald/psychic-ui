@@ -1417,14 +1417,17 @@ TEST_CASE("only the device that armed a drag starts it", "[drag][devices]") {
     CAPTURE(holder, other);
     Devices devices;
     auto   &drag = devices.drag;
-    devices.press(holder, 50, 20);
-    REQUIRE(drag.window->dragAndDrop().state() == DragAndDrop::State::Armed);
-    devices.forget();
+    const auto arm = [&] {
+        devices.press(holder, 50, 20);
+        REQUIRE(drag.window->dragAndDrop().state() == DragAndDrop::State::Armed);
+        devices.forget();
+    };
 
     SECTION("another device's move doesn't") {
         if (other == InputMode::Touch) {
-            devices.press(other, 450, 50);
+            devices.press(other, 450, 50); // Already down when the drag is armed
         }
+        arm();
         devices.move(other, 452, 50);
         CHECK(drag.window->dragAndDrop().state() == DragAndDrop::State::Armed);
         devices.move(holder, 60, 20);
@@ -1436,6 +1439,7 @@ TEST_CASE("only the device that armed a drag starts it", "[drag][devices]") {
     }
 
     SECTION("another device's press disarms it, and is an ordinary one") {
+        arm();
         devices.press(other, 450, 50);
         devices.release(other, 450, 50);
         CHECK(devices.clicks == 1);
@@ -1446,6 +1450,7 @@ TEST_CASE("only the device that armed a drag starts it", "[drag][devices]") {
     }
 
     SECTION("another device's drag takes over") {
+        arm();
         devices.dragOverWarm(other, 50, 60);
         CHECK(drag.window->dragAndDrop().source().get() == drag.item1);
         devices.move(holder, 450, 50);
@@ -1460,6 +1465,67 @@ TEST_CASE("only the device that armed a drag starts it", "[drag][devices]") {
     CHECK_FALSE(devices.active());
     devices.checkOrdinary(holder);
     devices.checkOrdinary(other);
+}
+
+TEST_CASE("a finger landing disarms a mouse or pen drag", "[drag][devices]") {
+    const auto holder = GENERATE(InputMode::Pointer, InputMode::Pen);
+    CAPTURE(holder);
+    Devices devices;
+    auto   &drag = devices.drag;
+    drag.cold->overflow(Overflow::Scroll).add<Div>().height(300).shrink(0);
+    drag.sys.layout();
+
+    devices.press(holder, 50, 20);
+    REQUIRE(drag.window->dragAndDrop().state() == DragAndDrop::State::Armed);
+    devices.press(InputMode::Touch, 450, 80);
+    CHECK(drag.window->dragAndDrop().state() == DragAndDrop::State::Idle);
+
+    SECTION("moving past the threshold while the finger is down leaves its tap alone") {
+        devices.move(holder, 60, 20);
+        CHECK_FALSE(devices.active());
+        devices.release(InputMode::Touch, 450, 80);
+        CHECK(devices.clicks == 1);
+        devices.release(holder, 60, 20);
+    }
+
+    SECTION("moving past the threshold after a pan is still an ordinary press") {
+        devices.move(InputMode::Touch, 450, 30);
+        devices.release(InputMode::Touch, 450, 30);
+        CHECK(drag.cold->scrollY() == -50);
+        CHECK(devices.clicks == 0);
+        devices.move(holder, 60, 20);
+        CHECK_FALSE(devices.active());
+        devices.release(holder, 60, 20);
+        CHECK(drag.clicks == 1);
+    }
+
+    SECTION("moving past the threshold while the finger is down leaves its long press alone") {
+        devices.move(holder, 60, 20);
+        CHECK_FALSE(devices.active());
+        devices.hold();
+        CHECK(devices.contextRequests == 1);
+        devices.release(InputMode::Touch, 450, 80);
+        CHECK(devices.clicks == 0);
+        devices.release(holder, 60, 20);
+    }
+
+    SECTION("moving past the threshold while the finger is down leaves its pinch alone") {
+        int zooms = 0;
+        drag.cold->onZoom([&zooms] { ++zooms; });
+        devices.move(holder, 60, 20);
+        CHECK_FALSE(devices.active());
+        drag.window->handleTouchPress(450, 60, devices.time, 1);
+        drag.window->handleTouchMove(450, 40, devices.time, 1);
+        drag.window->updateGestures(devices.time);
+        CHECK(zooms == 1);
+        drag.window->handleTouchRelease(450, 40, devices.time, 1);
+        devices.release(InputMode::Touch, 450, 80);
+        devices.release(holder, 60, 20);
+    }
+
+    CHECK(drag.log.empty());
+    devices.checkOrdinary(holder);
+    devices.checkOrdinary(InputMode::Touch);
 }
 
 TEST_CASE("a button held since before a finger's drag asks for no context menu", "[drag][devices]") {
