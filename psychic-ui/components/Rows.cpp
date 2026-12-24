@@ -7,6 +7,7 @@
 #include "include/core/SkRect.h"
 #include "Rows.hpp"
 #include "psychic-ui/Div.hpp"
+#include "psychic-ui/Focus.hpp"
 #include "psychic-ui/Window.hpp"
 #include "psychic-ui/psychic-ui.hpp"
 #include "psychic-ui/style/Values.hpp"
@@ -242,9 +243,7 @@ namespace psychic_ui {
             if (!div) {
                 return false; // It left with what held it, which didn't tell us
             }
-            // The inline display wins over any rule: read it first, a node that just expanded isn't styled yet
-            const Display display = div->style().has(Property::display) ? div->style().display() : div->computedStyle().display();
-            if (!div->enabled() || !div->visible() || display == Display::None) {
+            if (!detail::allowsFocus(*div)) {
                 return false;
             }
         }

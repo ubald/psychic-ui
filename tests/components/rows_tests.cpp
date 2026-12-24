@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <psychic-ui/components/Button.hpp>
 #include <psychic-ui/components/DataGrid.hpp>
 #include <psychic-ui/components/List.hpp>
@@ -136,6 +137,47 @@ TEST_CASE("List: hiding the Tab stop gives it to a row that shows", "[components
         t.sys.layout();
         CHECK(t.tabFromBefore() == &t.first);
     }
+}
+
+TEST_CASE("List: Tab follows inline changes before the next style pass", "[components][list][focus]") {
+    const bool shift      = GENERATE(false, true);
+    const bool show       = GENERATE(true, false);
+    const bool useDisplay = GENERATE(true, false);
+    CAPTURE(shift, show, useDisplay);
+    Keyboard k;
+    auto     &list   = k.window->appContainer().add<List>();
+    auto     &group  = list.add<Div>();
+    auto     &first  = group.add<ListRow>("One");
+    auto     &second = list.row("Two");
+    auto     &after  = k.window->appContainer().add<Button>("After");
+
+    auto setShown = [&](Div &target, bool shown) {
+        if (useDisplay) {
+            target.display(shown ? Display::Flex : Display::None);
+        } else {
+            target.visible(shown);
+        }
+    };
+    auto checkTab = [&](Div &target) {
+        setShown(target, !show);
+        k.sys.layout();
+        if (show && &target != &list) {
+            REQUIRE(k.tabFromBefore() == &second); // The second row holds the Tab stop until the first shows
+        }
+        k.window->requestFocus(shift ? &after : &k.before, true);
+        setShown(target, show);
+        k.window->handleKeyPress(Key::TAB, Mod{.shift = shift});
+        if (!show && &target == &list) {
+            CHECK(k.window->focusedDiv() == (shift ? &k.before : &after));
+        } else {
+            CHECK(k.window->focusedDiv() == (show ? &first : &second));
+            CHECK(first.focusEnabled() == show);
+            CHECK(second.focusEnabled() == !show);
+        }
+    };
+    SECTION("the first row") { checkTab(first); }
+    SECTION("the first row's container") { checkTab(group); }
+    SECTION("the whole list") { checkTab(list); }
 }
 
 TEST_CASE("List: rows in a container that isn't displayed are skipped", "[components][list][focus]") {
