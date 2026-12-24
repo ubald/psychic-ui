@@ -334,8 +334,8 @@ namespace psychic_ui {
     }
 
     bool Tree::handleRowKey(SelectableRow *row, const Key key, const Mod mod) {
-        auto *     treeRow = dynamic_cast<TreeRow *>(row);
-        TreeNode *node   = treeRow ? &treeRow->node() : nullptr;
+        auto     *treeRow = dynamic_cast<TreeRow *>(row);
+        TreeNode *node    = treeRow && reaches(*treeRow) ? &treeRow->node() : nullptr;
         if (node) {
             switch (key) {
                 case Key::RIGHT:
