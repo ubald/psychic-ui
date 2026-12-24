@@ -5,6 +5,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <utility>
 #include <vector>
 #include <unicode/unistr.h>
 #include "TextLayout.hpp"
@@ -60,16 +61,18 @@ namespace psychic_ui {
          * Paints a paragraph in one color, whatever the color it was built with: SkParagraph keeps the
          * paint of each run in its lines' text blobs once painted, so the color given at paint time
          * replaces it here rather than in the paragraph (`updateForegroundPaint` would need the
-         * paragraph laid out again to reach those blobs)
+         * paragraph laid out again to reach those blobs). `shift` says how far the line painted there is moved,
+         * from a run's baseline or a clip's top.
          */
+        template<class Shift>
         class ColorPainter final : public tl::ParagraphPainter {
         public:
-            ColorPainter(SkCanvas *canvas, SkColor color) : _canvas(canvas), _color(color) {}
+            ColorPainter(SkCanvas *canvas, SkColor color, Shift shift) : _canvas(canvas), _color(color), _shift(std::move(shift)) {}
 
             void drawTextBlob(const sk_sp<SkTextBlob> &blob, SkScalar x, SkScalar y, const SkPaintOrID &paint) override {
                 SkPaint colored = std::get<SkPaint>(paint);
                 colored.setColor(_color);
-                _canvas->drawTextBlob(blob, x, y, colored);
+                _canvas->drawTextBlob(blob, x + _shift(y, true), y, colored);
             }
 
             // What follows only paints what this layout never builds (shadows, backgrounds, decorations)
@@ -95,7 +98,7 @@ namespace psychic_ui {
                 _canvas->drawLine(startX, startY, endX, endY, style.skPaint());
             }
 
-            void clipRect(const SkRect &rect) override { _canvas->clipRect(rect); }
+            void clipRect(const SkRect &rect) override { _canvas->clipRect(rect.makeOffset(_shift(rect.fTop, false), 0.0f)); }
             void translate(SkScalar dx, SkScalar dy) override { _canvas->translate(dx, dy); }
             void save() override { _canvas->save(); }
             void restore() override { _canvas->restore(); }
@@ -103,6 +106,7 @@ namespace psychic_ui {
         private:
             SkCanvas *_canvas;
             SkColor   _color;
+            Shift     _shift;
         };
 
         sk_sp<SkUnicode> unicode() {
@@ -282,9 +286,63 @@ namespace psychic_ui {
             for (size_t i = 1; i < _lines.size(); ++i) {
                 _lines[i].fStartIndex = _lines[i - 1].fEndIncludingNewline;
             }
+            placeLines(*paragraph);
             _linesValid = true;
         }
         return paragraph;
+    }
+
+    void TextLayout::placeLines(tl::Paragraph &paragraph) {
+        _places.assign(_lines.size(), LinePlace{});
+        // How much of the room a line leaves goes at its left
+        const float before = emptyLineLeft(_style.align, 1.0f);
+        for (size_t i = 0; i < _lines.size(); ++i) {
+            const tl::LineMetrics &line = _lines[i];
+            if (line.fEndExcludingWhitespaces >= line.fEndIncludingNewline) {
+                continue;
+            }
+            // From the first to the last of them (or the line return, which has no width)
+            const auto textLeft  = static_cast<float>(line.fLeft);
+            const auto textRight = textLeft + static_cast<float>(line.fWidth);
+            float      left      = textLeft;
+            float      right     = textRight;
+            for (const size_t index: {line.fEndExcludingWhitespaces, line.fEndIncludingNewline - 1}) {
+                tl::Paragraph::GlyphInfo space{};
+                if (paragraph.getGlyphInfoAtUTF16Offset(index, &space) && space.fGraphemeClusterTextRange.width() > 0) {
+                    left  = std::min(left, space.fGraphemeLayoutBounds.fLeft);
+                    right = std::max(right, space.fGraphemeLayoutBounds.fRight);
+                }
+            }
+            if (left == textLeft && right == textRight) {
+                continue;
+            }
+            const bool leftwards = left < textLeft; // They follow right-to-left text
+            LinePlace &place     = _places[i];
+            if (line.fHardBreak || line.fEndIncludingNewline >= _text.size()) {
+                // Aligned with its spaces; those that don't fit hang past the edge the text goes toward
+                const float room = std::max(0.0f, _paragraphWidth - (right - left));
+                place.shift = leftwards ? _paragraphWidth - ((1.0f - before) * room) - right : (before * room) - left;
+            }
+            const bool fromStart = _style.align != TextAlign::Justify && before == (leftwards ? 1.0f : 0.0f);
+            place.hangs = !fromStart && (left + place.shift < 0.0f || right + place.shift > _paragraphWidth);
+        }
+    }
+
+    size_t TextLayout::lineNumberAt(float y) const {
+        if (!(_style.lineHeight > 0.0f)) {
+            return 0;
+        }
+        return static_cast<size_t>(std::clamp(std::floor(y / _style.lineHeight), 0.0f, static_cast<float>(_lines.size() - 1)));
+    }
+
+    void TextLayout::paintLines(tl::Paragraph &paragraph, SkCanvas *canvas, float x, float y, SkColor color) const {
+        // Every line is as high, so they all have their baseline as far down: half a line before it is in the line
+        // whatever its rounding
+        const float  baseline = static_cast<float>(_lines.front().fBaseline) - (_style.lineHeight / 2);
+        ColorPainter painter{canvas, color, [&](float at, bool onBaseline) {
+            return _places[lineNumberAt(at - y - (onBaseline ? baseline : -_style.lineHeight / 2))].shift;
+        }};
+        paragraph.paint(&painter, x, y);
     }
 
     float TextLayout::maxContentWidth() {
@@ -312,8 +370,7 @@ namespace psychic_ui {
         if (_text.empty() || !(_width > 0.0f)) {
             return;
         }
-        ColorPainter painter{canvas, color};
-        laidOut()->paint(&painter, x, y);
+        paintLines(*laidOut(), canvas, x, y, color);
     }
 
     void TextLayout::paintSelection(SkCanvas *canvas, float x, float y, unsigned int begin, unsigned int end, SkColor background, SkColor foreground) {
@@ -331,7 +388,13 @@ namespace psychic_ui {
         }
         SkPathBuilder builder{};
         for (const auto &box: boxes) {
-            builder.addRect(box.rect.makeOffset(x, y));
+            const LinePlace &place = _places[lineNumberAt(box.rect.centerY())];
+            SkRect           rect  = box.rect.makeOffset(place.shift, 0.0f);
+            if (place.hangs) {
+                rect.fLeft  = std::clamp(rect.fLeft, 0.0f, _paragraphWidth);
+                rect.fRight = std::clamp(rect.fRight, 0.0f, _paragraphWidth);
+            }
+            builder.addRect(rect.makeOffset(x, y));
         }
         const SkPath path = builder.detach();
 
@@ -341,8 +404,7 @@ namespace psychic_ui {
         canvas->drawPath(path, paint);
         canvas->save();
         canvas->clipPath(path, true);
-        ColorPainter painter{canvas, foreground};
-        paragraph->paint(&painter, x, y);
+        paintLines(*paragraph, canvas, x, y, foreground);
         canvas->restore();
     }
 
@@ -367,7 +429,13 @@ namespace psychic_ui {
             // right-to-left letters. Skia fills nothing in for one without a box (an empty line's line return).
             x = glyph.fDirection == tl::TextDirection::kRtl ? glyph.fGraphemeLayoutBounds.fRight : glyph.fGraphemeLayoutBounds.fLeft;
         }
-        const float top = static_cast<float>(&line - _lines.data()) * _style.lineHeight;
+        const auto       number = &line - _lines.data();
+        const LinePlace &place  = _places[static_cast<size_t>(number)];
+        x += place.shift;
+        if (place.hangs) {
+            x = std::clamp(x, 0.0f, _paragraphWidth);
+        }
+        const float top = static_cast<float>(number) * _style.lineHeight;
         return SkRect::MakeLTRB(x, top, x, top + _style.lineHeight);
     }
 
@@ -376,18 +444,40 @@ namespace psychic_ui {
         if (paragraph->getMaxIntrinsicWidth() <= width) {
             return width;
         }
+        const float                     shift = _places.front().shift;
         tl::Paragraph::GlyphClusterInfo cluster{};
-        if (!paragraph->getClosestGlyphClusterAt(width, _style.lineHeight / 2, &cluster)) {
+        if (!paragraph->getClosestGlyphClusterAt(width - shift, _style.lineHeight / 2, &cluster)) {
             return width;
         }
-        return cluster.fBounds.fRight <= width ? cluster.fBounds.fRight : cluster.fBounds.fLeft;
+        const SkRect bounds = cluster.fBounds.makeOffset(shift, 0.0f);
+        return bounds.fRight <= width ? bounds.fRight : bounds.fLeft;
     }
 
     unsigned int TextLayout::indexAt(float x, float y) {
         if (_text.empty()) {
             return 0;
         }
-        auto position = laidOut()->getGlyphPositionAtCoordinate(x, y).position;
+        auto            *paragraph = laidOut();
+        const size_t     number    = lineNumberAt(y);
+        const LinePlace &place     = _places[number];
+        if (place.hangs) {
+            // The carets among the hanging spaces are all at the edge: there and past it, the line's last one
+            auto last = _lines[number].fEndIncludingNewline;
+            if (number + 1 < _lines.size()) {
+                // Before its line return, or the space it wraps at: after them is the next line
+                tl::Paragraph::GlyphInfo glyph{};
+                --last;
+                if (paragraph->getGlyphInfoAtUTF16Offset(last, &glyph) && glyph.fGraphemeClusterTextRange.width() > 0) {
+                    last = glyph.fGraphemeClusterTextRange.start;
+                }
+            }
+            const auto  index = static_cast<unsigned int>(last);
+            const float edge  = caretRect(index).fLeft;
+            if ((edge <= 0.0f && x <= 0.0f) || (edge >= _paragraphWidth && x >= _paragraphWidth)) {
+                return index;
+            }
+        }
+        auto position = paragraph->getGlyphPositionAtCoordinate(x - place.shift, y).position;
         return static_cast<unsigned int>(std::clamp<int32_t>(position, 0, static_cast<int32_t>(_text.size())));
     }
 }
