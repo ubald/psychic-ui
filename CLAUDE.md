@@ -960,7 +960,8 @@ lives in `namespace psychic_ui`.
   selection, else the first; picked again each time Tab looks for its next stop, `Div::updateTabStops`), the keyboard
   only going to rows that are enabled, visible and displayed, as what holds them in the group is (`RowGroup::reaches`);
   Up, Down, Home and End move the focus and the selection and scroll the row into view in its nearest scrolling ancestor
-  (`Div::scrollIntoView`), Space selects the focused row (a group whose `selectionFollowsFocus()` is false, the sidebar,
+  (`Div::scrollIntoView`), Space selects the focused row if the keyboard reaches it, else (it was disabled or hidden
+  meanwhile) the key bubbles up (a group whose `selectionFollowsFocus()` is false, the sidebar,
   only moves the focus, and Enter or Space is its own); keys reach the group because the window gives them to the
   deepest subscriber on the focus path. Their event is `onSelectionChange`/`selectionChanged` (typed: `ListRow *`,
   `DataGridRow *`, `TreeNode *`), not `onSelect`/`selected`, which is the rows' state getter. `ListRow` has parts made

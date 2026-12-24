@@ -338,9 +338,10 @@ namespace psychic_ui {
                 if (!row || !row->hasFocus()) {
                     return false; // The focus is elsewhere in the group (a disabled sort header), not on a row
                 }
-                if (it != all.end()) {
-                    moveTo(row);
+                if (it == all.end()) {
+                    return false; // Disabled or hidden since it took the focus
                 }
+                moveTo(row);
                 return true;
             case Key::END:
                 moveTo(all.back());
