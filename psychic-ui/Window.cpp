@@ -1518,6 +1518,14 @@ namespace psychic_ui {
         // the focus moves, which makes styles due)
         path.erase(std::ranges::find_if(path, [](const Div *div) { return shut(*div); }), path.end());
 
+        // Tab goes on from the first div the path leaves out, if any
+        Div *last = path.empty() ? nullptr : path.back();
+        Div *lost = component == last ? nullptr : component;
+        while (lost && lost->parent() != last) {
+            lost = lost->parent();
+        }
+        _focusLost = lost ? lost->weak_from_this() : std::weak_ptr<Div>{};
+
         if (visible != _focusVisible) {
             _focusVisible = visible;
             for (Div *div: _focusPath) {
@@ -1862,7 +1870,36 @@ namespace psychic_ui {
         }
     }
 
+    namespace {
+        /**
+         * Whether `div` comes before `other` in document order (a div comes before what is inside it)
+         */
+        bool precedes(const Div *div, const Div *other) {
+            const auto pathTo = [](const Div *end) {
+                std::vector<const Div *> path{};
+                for (; end; end = end->parent()) {
+                    path.push_back(end);
+                }
+                std::ranges::reverse(path);
+                return path;
+            };
+            const auto path      = pathTo(div);
+            const auto otherPath = pathTo(other);
+            const auto [at, otherAt] = std::ranges::mismatch(path, otherPath);
+            if (at == path.end() || otherAt == otherPath.end()) {
+                return path.size() < otherPath.size(); // One is inside the other
+            }
+            const Div *parent = (*at)->parent();
+            return parent && parent->childIndex(*at) < parent->childIndex(*otherAt);
+        }
+    }
+
     bool Window::focusNext(const bool backwards) {
+        // From where the focus is, whether Tab stops there or not, or from what lost it to its parent. Looked for
+        // before the stops, which a row group may change as they are listed.
+        const Div *holder = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
+        const auto lost   = _focusLost.lock();
+        const Div *origin = lost && lost->parent() == focusedDiv() ? lost.get() : focusedDiv();
         std::vector<Div *> list{};
         // Within the topmost popup that traps the focus (a menu, a dialog), otherwise the app
         if (Popup *scope = _overlay->focusScope()) {
@@ -1873,14 +1910,18 @@ namespace psychic_ui {
         if (list.empty()) {
             return false;
         }
-        const Div *current = deepest(_focusPath, [](const Div *div) { return div->focusEnabled(); });
-        auto       found = std::ranges::find(list, current);
-        const auto count = static_cast<std::ptrdiff_t>(list.size());
-        std::ptrdiff_t index = backwards ? count - 1 : 0;
-        if (found != list.end()) {
-            index = (std::distance(list.begin(), found) + (backwards ? count - 1 : 1)) % count;
+        // The stops before the origin, then the origin if it is one, then those after
+        const auto count  = list.size();
+        const auto before = std::ranges::partition_point(list, [origin](const Div *stop) { return precedes(stop, origin); });
+        auto       index  = static_cast<std::size_t>(std::distance(list.begin(), before));
+        if (!backwards) {
+            index += index < count && list[index] == origin ? 1 : 0;
+        } else {
+            // The focus may be deeper than what holds it (on a button's skin): that one isn't the previous stop
+            index -= index > 0 && list[index - 1] == holder ? 1 : 0;
+            index += count - 1;
         }
-        requestFocus(list[static_cast<std::size_t>(index)], true);
+        requestFocus(list[index % count], true);
         return true;
     }
 

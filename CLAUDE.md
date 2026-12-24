@@ -369,11 +369,14 @@ lives in `namespace psychic_ui`.
   was pressed in it is released, without a click, on the next move or release, which ends its drag. A disabled container
   still scrolls (the wheel, a finger), over its controls too, which don't get the wheel. Tab and Shift+Tab
   (`Window::focusNext`) move the focus through the divs that take it (focusEnabled, enabled, visible; the topmost
-  popup's that traps the focus, a menu or a dialog, else the app's), in document order, wrapping around; focus moved by
-  the keyboard sets `Window::focusVisible()`, which `:focus-visible` also requires (like CSS's: a ring for the keyboard,
-  none for a click). Buttons, check boxes, ranges and sidebar items take the focus: Space or Enter clicks a button (in a
-  dialog, Enter clicks its default button instead, see **Dialogs**), Space toggles a check box, the arrows, Home and End
-  move a range (ten steps with Shift). **Keys** bubble up the focus path, as DOM events do: in `Window::handleKeyPress`,
+  popup's that traps the focus, a menu or a dialog, else the app's), in document order, wrapping around, going on from
+  the focused div's place whether or not it takes the focus (a label pressed, a control hidden since), or from that of
+  the disabled or hidden div the focus path stopped at the parent of (`_focusLost`); a removed div's place is its
+  parent's; focus moved by the keyboard sets `Window::focusVisible()`, which `:focus-visible` also requires (like CSS's:
+  a ring for the keyboard, none for a click). Buttons, check boxes, ranges and sidebar items take the focus: Space or
+  Enter clicks a button (in a dialog, Enter clicks its default button instead, see **Dialogs**), Space toggles a check
+  box, the arrows, Home and End move a range (ten steps with Shift).
+  **Keys** bubble up the focus path, as DOM events do: in `Window::handleKeyPress`,
   Escape first closes the topmost popup (unless a div on the path `takesEscape()`, a search field with text), Tab moves
   the focus, and the Menu key or Shift+F10 asks for a context menu; then the divs around the focused one, outermost
   first, may take the key before it does (`Div::captureKey`, a virtual, as the DOM's capture phase: a dialog takes Enter

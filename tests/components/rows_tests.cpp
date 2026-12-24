@@ -158,6 +158,25 @@ TEST_CASE("List: rows in a container that isn't displayed are skipped", "[compon
     CHECK(list.selection() == &second);
 }
 
+TEST_CASE("UB-125: Tab uses the hidden row's place when the list's Tab stop moves", "[components][list][focus]") {
+    for (bool shift: {false, true}) {
+        CAPTURE(shift);
+        Keyboard k;
+        auto &list   = k.window->appContainer().add<List>();
+        Div  &first  = list.row("One");
+        auto &second = list.row("Two");
+        auto &after  = k.window->appContainer().add<Button>("After");
+        list.select(&second);
+        k.sys.layout();
+        REQUIRE(k.tabFromBefore() == &second);
+        second.display(Display::None);
+        k.sys.layout();
+        REQUIRE(k.window->handleKeyPress(Key::TAB, Mod{.shift = shift}));
+        CHECK(k.window->focusedDiv() == (shift ? &first : &after));
+        CHECK(list.selection() == &second);
+    }
+}
+
 TEST_CASE("Tree: the keyboard skips nodes that aren't displayed", "[components][tree][focus]") {
     Keyboard k;
     auto     &tree   = k.window->appContainer().add<Tree>();
