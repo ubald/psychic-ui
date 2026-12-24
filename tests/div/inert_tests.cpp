@@ -170,6 +170,126 @@ TEST_CASE("hit slop doesn't reach into a disabled container", "[div][inert][mous
     CHECK(p.clicks == 1);
 }
 
+TEST_CASE("hit slop skips a disabled, hidden or Display::None container", "[div][inert][hitslop][touch]") {
+    Shut p;
+    int  otherClicks = 0;
+    auto &other      = p.outer.add<Button>("Other");
+    Shut::place(other, 10, 74, 100, 40);
+    p.button.hitSlop(20);
+    other.hitSlop(20).onClick([&] { ++otherClicks; });
+    p.sys.layout();
+
+    const auto tap = [&](const float x, const float y, const std::chrono::nanoseconds time) {
+        p.window->handleTouchPress(x, y, time);
+        p.window->handleTouchRelease(x, y, time + 50ms);
+    };
+
+    // In the gap (y=58): within both buttons' slop, nearer p.button (center y=30) than other (center y=94)
+    tap(60, 58, 1s);
+    REQUIRE(p.clicks == 1);
+    REQUIRE(otherClicks == 0);
+
+    SECTION("Display::None after layout") {
+        p.panel.display(Display::None);
+        p.sys.layout();
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+        p.click(60, 58);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 2);
+
+        p.panel.display(Display::Flex);
+        p.sys.layout();
+        tap(60, 58, 5s);
+        CHECK(p.clicks == 2);
+        CHECK(otherClicks == 2);
+    }
+
+    SECTION("Display::None inline before layout") {
+        p.panel.display(Display::None);
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+        p.click(60, 58);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 2);
+
+        p.panel.display(Display::Flex);
+        p.sys.layout();
+        tap(60, 58, 5s);
+        CHECK(p.clicks == 2);
+        CHECK(otherClicks == 2);
+    }
+
+    SECTION("moved into a Display::None container before layout") {
+        auto &hidden = p.outer.add<Div>().size(400, 300).display(Display::None);
+        p.sys.layout();
+        hidden.add(p.button.shared_from_this()); // Keeps its prior non-zero rect until the next layout
+        REQUIRE(hidden.computedStyle().display() == Display::None);
+        REQUIRE(p.button.getWidth() > 0);
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+    }
+
+    SECTION("not visible") {
+        p.panel.visible(false);
+        p.sys.layout();
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+    }
+
+    SECTION("disabled") {
+        p.panel.enabled(false);
+        p.sys.layout();
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+    }
+}
+
+TEST_CASE("hit slop skips a Display::None button itself", "[div][inert][hitslop][touch]") {
+    Shut p;
+    int  otherClicks = 0;
+    auto &other      = p.outer.add<Button>("Other");
+    Shut::place(other, 10, 74, 100, 40);
+    p.button.hitSlop(20);
+    other.hitSlop(20).onClick([&] { ++otherClicks; });
+    p.sys.layout();
+
+    const auto tap = [&](const float x, const float y, const std::chrono::nanoseconds time) {
+        p.window->handleTouchPress(x, y, time);
+        p.window->handleTouchRelease(x, y, time + 50ms);
+    };
+
+    tap(60, 58, 1s);
+    REQUIRE(p.clicks == 1);
+    REQUIRE(otherClicks == 0);
+
+    SECTION("after layout") {
+        p.button.display(Display::None);
+        p.sys.layout();
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+    }
+
+    SECTION("inline before layout") {
+        p.button.display(Display::None);
+        tap(60, 58, 3s);
+        CHECK(p.clicks == 1);
+        CHECK(otherClicks == 1);
+    }
+
+    p.button.display(Display::Flex);
+    p.sys.layout();
+    tap(60, 58, 5s);
+    CHECK(p.clicks == 2);
+    CHECK(otherClicks == 1);
+}
+
 TEST_CASE("a pass-through div in a disabled container stays disabled under a menu", "[div][inert][popup][menu]") {
     Shut p;
     p.panel.enabled(false);
