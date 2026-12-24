@@ -409,10 +409,10 @@ lives in `namespace psychic_ui`.
   arrows; none while disabled), and every focused control lets a key with Ctrl, Alt or Super (`Mod::shortcut()`, which a
   new control's key handler tests first; Shift alone isn't one) go up to the app, pressed or held, so Ctrl+S and
   Ctrl+Enter on a focused button reach it. The exceptions: Alt+Down and Alt+Up open a `Select`, menus trap every key,
-  and text fields keep what `TextEditing::keeps` says: the keys that type (without Ctrl, Alt or Super) and the editing
-  keys (arrows, Home, End, Backspace, Delete, Ctrl+A/C/X/V, Enter in a `TextArea`) whatever they change, so bare keys
-  don't reach the app's shortcuts while one types, and Ctrl+I, Alt+Left or F5 do (a `NumberStepper`, whose Up and Down
-  step it, lets Ctrl+Up and Ctrl+Down through too: `TextFieldBase::keepsKey`). Text fields (`TextInput`, `TextArea`,
+  and text fields keep what `TextEditing::keeps` says. Without Ctrl, Alt or Super they keep the keys that type,
+  including Enter and Shift+Enter in an editable `TextArea`. They keep editing keys (arrows, Home, End, Backspace,
+  Delete, Ctrl+A/C/X/V) even when nothing changes. Ctrl+Enter, Ctrl+I, Alt+Left and F5 reach the app. A `NumberStepper`
+  lets Ctrl+Up and Ctrl+Down through too (`TextFieldBase::keepsKey`). Text fields (`TextInput`, `TextArea`,
   `SearchField`, `NumberStepper`) take it themselves (`TextField`), whatever part of them is pressed, so Tab or a press
   beside the text lets one type. Skia is set up lazily on the first frame, with a GL interface assembled from the system
   window's `glProcAddress` (Skia's own GL loaders aren't built); the surface is the framebuffer's pixel size, remade on
@@ -1177,8 +1177,8 @@ lives in `namespace psychic_ui`.
   `selection()`/`selection(anchor, caret)`, `caret()`, `readOnly(bool)` (edits refused; selection, caret moves and copy
   kept; no caret shown); disabled, it ignores input and doesn't take the focus. `TextInput` is a
   `TextField<TextInputSkin>`, whose skin creates its `.text` view (`textView()`) and `.placeholder` parts. `TextArea` is
-  a `TextField<TextAreaSkin>` on several lines (Enter inserts a line return), whose skin creates its `.viewport` part (a
-  `Scroller`) around its `.text` view, at least the viewport's height; `SearchField` and `NumberStepper` are
+  a `TextField<TextAreaSkin>` on several lines (Enter and Shift+Enter insert a line return). Its skin creates a
+  `.viewport` (a `Scroller`) around its `.text` view, at least the viewport's height. `SearchField` and `NumberStepper` are
   `TextField`s too (see **Inputs**). The view paints the selection whenever there is one, unless
   `selectionBackgroundColor` is transparent, and the caret while `caretVisible`; rules decide how an unfocused selection
   looks (Pivotal hides it: transparent on `TextInput`, `TextArea`, `SearchField` and `NumberStepper`, the accent's soft
