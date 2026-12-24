@@ -163,8 +163,10 @@ namespace psychic_ui {
         }
         closeSubmenu(); // Also notes one that closed by itself, to bring it back below
 
-        // Back onto the row whose submenu is still fading out: it comes back from where it is
+        // Back onto the row whose submenu is still fading out: it comes back from where it is, but with no row
+        // highlighted, as a new one, so that what the keys do next doesn't depend on how fast they came
         if (auto closed = _closedSubmenu.lock(); closed && closed->exiting() && _closedSubmenuRow == index) {
+            closed->highlight(-1);
             closed->_takeFocus = focus;
             _submenu    = closed;
             _submenuRow = index;
