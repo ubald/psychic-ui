@@ -1617,6 +1617,7 @@ namespace psychic_ui {
     }
 
     void Div::updateContextMenu(std::vector<std::shared_ptr<MenuItem>> items) {
+        internal::validateMenuItems(items);
         _contextMenu = std::move(items);
         if (_contextMenu.empty()) {
             _contextMenuSlot.disconnect();

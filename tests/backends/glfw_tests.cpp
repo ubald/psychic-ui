@@ -88,6 +88,18 @@ namespace {
     };
 }
 
+TEST_CASE("GLFW: refusing a null window leaves the host's callbacks in place", "[backend][glfw]") {
+    GLFWHost host;
+    CHECK_THROWS_AS(GLFWSystemWindow(nullptr, host.glfwWindow), std::invalid_argument);
+    CHECK(host.keyCallback() == hostKeyCallback);
+    CHECK(host.buttonCallback() == hostButtonCallback);
+    CHECK(host.cursorCallback() == nullptr);
+
+    const GLFWSystemWindow adapter(host.window, host.glfwWindow);
+    CHECK(host.window->systemWindow() == &adapter);
+    CHECK(host.keyCallback() != hostKeyCallback);
+}
+
 TEST_CASE("GLFW: the adapter chains to the host's callbacks and gives them back", "[backend][glfw]") {
     GLFWHost host;
     auto &div = host.window->appContainer().add<Div>();

@@ -1789,6 +1789,82 @@ TEST_CASE("Opening no popup throws and leaves the open ones", "[popup][overlay]"
     CHECK(fixture.top<Menu>() == &menu);
 }
 
+TEST_CASE("A null menu item leaves the open menu and its events alone", "[popup][menu]") {
+    Popups fixture{};
+    int opened = 0;
+    int closed = 0;
+    fixture.window->onMenuOpen([&]() { ++opened; });
+    fixture.window->onMenuClose([&]() { ++closed; });
+    const auto item = Menu::item("One", []() {});
+    const Menu &menu = fixture.window->openMenu({Menu::check("Keep", false)}, fixture.first);
+    fixture.layout();
+
+    SECTION("first, at a point") {
+        CHECK_THROWS_AS(fixture.window->openMenu({nullptr, item}, 10, 20), std::invalid_argument);
+    }
+    SECTION("in the middle, at an anchor") {
+        CHECK_THROWS_AS(fixture.window->openMenu({item, nullptr, item}, fixture.second), std::invalid_argument);
+    }
+    SECTION("last, after the icon column has been found") {
+        item->icon = "search";
+        CHECK_THROWS_AS(fixture.window->openContextMenu({item, nullptr}, 10, 20, true), std::invalid_argument);
+    }
+
+    CHECK(fixture.top<Menu>() == &menu);
+    CHECK(fixture.window->focusedDiv() == &menu);
+    CHECK(opened == 1);
+    CHECK(closed == 0);
+    fixture.window->closeMenu();
+    CHECK(closed == 1);
+}
+
+TEST_CASE("A null context menu item leaves the div's menu in place", "[popup][menu]") {
+    Popups fixture{};
+    const MenuItems items{Menu::item("Copy", []() {})};
+    fixture.first.contextMenu(items);
+    CHECK_THROWS_AS(fixture.first.contextMenu({nullptr}), std::invalid_argument);
+    CHECK(fixture.first.contextMenu() == items);
+    fixture.first.contextMenuRequested.emit(MouseEvent{});
+    REQUIRE(fixture.top<Menu>());
+    CHECK(fixture.top<Menu>()->rows().at(0)->menuItem() == items.front().get());
+}
+
+TEST_CASE("A null submenu item is refused on opening without closing its sibling", "[popup][menu]") {
+    Popups fixture{};
+    const auto good = Menu::item("Good", MenuItems{Menu::check("Check", false)});
+    const auto bad = Menu::item("Bad", MenuItems{nullptr});
+    Menu &menu = fixture.window->openMenu({good, bad}, fixture.first);
+    menu.highlight(0, true);
+    const auto *sibling = menu.submenu();
+    REQUIRE(sibling);
+
+    SECTION("on hover") {
+        CHECK_THROWS_AS(menu.highlight(1, true), std::invalid_argument);
+    }
+    SECTION("when chosen") {
+        CHECK_THROWS_AS(menu.choose(1), std::invalid_argument);
+    }
+    CHECK(menu.submenu() == sibling);
+    CHECK(menu.highlighted() == 0);
+    CHECK(fixture.window->focusedDiv() == &menu);
+}
+
+TEST_CASE("A menu bar refuses a null item when opening its menu", "[popup][menu]") {
+    Popups fixture{};
+    auto edit = Menu::item("Edit", MenuItems{Menu::check("Copy", false)});
+    auto &bar = fixture.window->appContainer().add<MenuBar>(MenuItems{Menu::item("File", MenuItems{}), edit});
+    fixture.layout();
+    triggerAt(bar, 0).click();
+    const auto *open = fixture.top<Menu>();
+    REQUIRE(open);
+    // The menu data can change after the bar has built its triggers.
+    edit->items.push_back(nullptr);
+    CHECK_THROWS_AS(triggerAt(bar, 1).click(), std::invalid_argument);
+    CHECK(fixture.top<Menu>() == open);
+    CHECK(triggerAt(bar, 0).selected());
+    CHECK_FALSE(triggerAt(bar, 1).selected());
+}
+
 TEST_CASE("The overlay tracks its popups however they come and go", "[popup][overlay]") {
     Popups  fixture{};
     Overlay &overlay = fixture.window->overlay();

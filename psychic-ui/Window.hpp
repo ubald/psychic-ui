@@ -269,11 +269,13 @@ namespace psychic_ui {
         /**
          * Open a menu (closing the open one), at a point in window coordinates: below it and to its right, flipped and
          * shifted to stay inside the window
+         * @throws std::invalid_argument for a null item, before closing the open menu
          */
         Menu &openMenu(const MenuItems &items, int x, int y);
 
         /**
          * Open a menu beside a div, on a side of it (below by default), lined up with its start
+         * @throws std::invalid_argument for a null item, before closing the open menu
          */
         Menu &openMenu(const MenuItems &items, Div &anchor, Side side = Side::Bottom, PopupAlign align = PopupAlign::Start);
 
@@ -286,6 +288,7 @@ namespace psychic_ui {
          * Open a context menu at a point (window coordinates), like `openMenu` there, with the `context` class.
          * `Div::contextMenu(items)` calls it when a context menu is asked for on the div; `fromKeyboard` (the Menu
          * key, Shift+F10) gives the menu the focus with its first item highlighted.
+         * @throws std::invalid_argument for a null item, before closing the open menu
          */
         Menu &openContextMenu(const MenuItems &items, float x, float y, bool fromKeyboard = false);
 
@@ -500,6 +503,9 @@ namespace psychic_ui {
             return self;
         }
 
+        /**
+         * Use a skin set made elsewhere, std::invalid_argument for no set
+         */
         template<class Self>
         Self &skinSet(this Self &self, std::unique_ptr<SkinSet> skinSet) {
             static_cast<Window &>(self).updateSkinSet(std::move(skinSet));

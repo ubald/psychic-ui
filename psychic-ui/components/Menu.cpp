@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 #include "Menu.hpp"
 #include "Label.hpp"
@@ -14,9 +15,16 @@
 
 namespace psychic_ui {
 
+    void internal::validateMenuItems(const MenuItems &items) {
+        if (std::ranges::any_of(items, [](const auto &item) { return !item; })) {
+            throw std::invalid_argument("Menu: null item");
+        }
+    }
+
     Menu::Menu(const MenuItems &items) :
         Popup(),
         _items(items) {
+        internal::validateMenuItems(items);
         tag("Menu");
         modal(true);
         trapFocus(true);
@@ -106,8 +114,15 @@ namespace psychic_ui {
             return;
         }
         // A disabled row isn't highlighted, but the arrows go on from it
+        const bool enabled = index >= 0 && _rows[index]->enabled();
+        if (openSubmenu && enabled) {
+            // Hovering would move the highlight before opening the submenu.
+            if (const auto *sub = dynamic_cast<const SubMenuItem *>(_rowItems[index])) {
+                internal::validateMenuItems(sub->items);
+            }
+        }
         _moveFrom    = index;
-        _highlighted = index >= 0 && _rows[index]->enabled() ? index : -1;
+        _highlighted = enabled ? index : -1;
         for (std::size_t i = 0; i < _rows.size(); ++i) {
             _rows[i]->selected(std::cmp_equal(i, _highlighted));
         }
@@ -160,6 +175,10 @@ namespace psychic_ui {
                 }
             }
             return;
+        }
+        if (focus) {
+            // A click or key opens it directly. Hover has checked the items in highlight().
+            internal::validateMenuItems(sub->items);
         }
         closeSubmenu(); // Also notes one that closed by itself, to bring it back below
 

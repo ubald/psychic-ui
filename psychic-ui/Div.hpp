@@ -502,6 +502,9 @@ namespace psychic_ui {
          */
         const std::vector<std::shared_ptr<MenuItem>> &contextMenu() const { return _contextMenu; }
 
+        /**
+         * Set the context menu, std::invalid_argument for a null item
+         */
         template<class Self>
         Self &contextMenu(this Self &self, std::vector<std::shared_ptr<MenuItem>> items) {
             static_cast<Div &>(self).updateContextMenu(std::move(items));

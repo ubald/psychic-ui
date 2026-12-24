@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -30,6 +31,7 @@
 #include "include/core/SkRefCnt.h"
 #include "include/core/SkSurface.h"
 #include <psychic-ui/WindowScale.hpp>
+#include <psychic-ui/applications/SDL3Application.hpp>
 #include <psychic-ui/applications/SDL3SystemWindow.hpp>
 #include <psychic-ui/components/Button.hpp>
 #include <psychic-ui/components/NumberStepper.hpp>
@@ -188,6 +190,27 @@ namespace {
             return adapter->handleEvent(sdlEvent);
         }
     };
+}
+
+TEST_CASE("SDL3: refusing a null window leaves the application running with no windows", "[backend][sdl3]") {
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL3Application app;
+    CHECK_THROWS_AS(app.open(nullptr), std::invalid_argument);
+    CHECK(SDL_WasInit(SDL_INIT_VIDEO) == SDL_INIT_VIDEO);
+    int count = -1;
+    SDL_free(SDL_GetWindows(&count));
+    CHECK(count == 0);
+    app.run();
+}
+
+TEST_CASE("SDL3: refusing a null window leaves the host window usable", "[backend][sdl3]") {
+    SDL3Fixture fixture;
+    fixture.adapter.reset();
+    CHECK_THROWS_AS(SDL3SystemWindow(nullptr, fixture.sdlWindow, nullptr), std::invalid_argument);
+    CHECK(fixture.window->systemWindow() == nullptr);
+    const SDL3SystemWindow adapter(fixture.window, fixture.sdlWindow, nullptr);
+    CHECK(fixture.window->systemWindow() == &adapter);
+    CHECK(adapter.getWidth() == 800);
 }
 
 TEST_CASE("SDL3: the adapter reads the SDL window", "[backend][sdl3]") {
