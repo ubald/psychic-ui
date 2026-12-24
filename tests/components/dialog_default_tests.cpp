@@ -136,7 +136,7 @@ TEST_CASE("UB-116: the last of a dialog's primary actions is its default", "[dia
     }
 }
 
-TEST_CASE("UB-116: a danger action is a dialog's default only when named", "[dialog][default-button][keyboard]") {
+TEST_CASE("UB-116: a danger action is never a dialog's default", "[dialog][default-button][keyboard]") {
     const auto       window = std::make_shared<TestWindow>();
     FakeSystemWindow sys{window, 800, 600};
     auto            &dialog    = window->overlay().open<Dialog>("Delete?");
@@ -151,9 +151,59 @@ TEST_CASE("UB-116: a danger action is a dialog's default only when named", "[dia
     CHECK(cancelled == 1);
     CHECK(deleted == 0);
 
+    // Named or focused, Enter doesn't click it
+    const Key enter = GENERATE(Key::ENTER, Key::KP_ENTER);
     dialog.defaultButton(remove);
+    CHECK(dialog.defaultButton() == nullptr);
+    CHECK(window->handleKeyPress(enter, Mod{}));
+    CHECK(cancelled == 2);
+    window->requestFocus(&remove, true);
+    REQUIRE(window->focusedDiv() == &remove);
+    window->handleKeyPress(enter, Mod{});
+    window->requestFocus(&dialog.panel(), true);
+    window->handleKeyPress(enter, Mod{});
+    CHECK(cancelled == 2);
+    CHECK(deleted == 0);
+
+    // Space on it does
+    window->requestFocus(&remove, true);
+    CHECK(window->handleKeyPress(Key::SPACE, Mod{}));
+    CHECK(deleted == 1);
+}
+
+TEST_CASE("UB-116: a dialog doesn't focus a danger action by itself", "[dialog][default-button][focus]") {
+    const auto       window = std::make_shared<TestWindow>();
+    FakeSystemWindow sys{window, 800, 600};
+    auto            &dialog = window->overlay().open<Dialog>("Delete?");
+    auto            &remove = dialog.action("Delete", [] { FAIL_CHECK("deleted"); }, "danger", false);
+
+    SECTION("the next button gets it") {
+        auto &cancel = dialog.action("Cancel", nullptr, "secondary", false);
+        sys.layout();
+        CHECK(window->focusedDiv() == &cancel);
+    }
+    SECTION("or its panel, without another") {
+        sys.layout();
+        CHECK(window->focusedDiv() == &dialog.panel());
+        window->handleKeyPress(Key::ENTER, Mod{});
+        window->handleKeyPress(Key::SPACE, Mod{});
+    }
+    SECTION("unless told to") {
+        dialog.initialFocus(remove);
+        sys.layout();
+        CHECK(window->focusedDiv() == &remove);
+        window->handleKeyPress(Key::ENTER, Mod{});
+    }
+}
+
+TEST_CASE("UB-116: outside dialogs, Enter still clicks a focused danger button", "[dialog][default-button][keyboard]") {
+    const auto       window = std::make_shared<TestWindow>();
+    FakeSystemWindow sys{window, 800, 600};
+    int              deleted = 0;
+    auto            &remove  = window->appContainer().add<Button>("Delete").skin("danger").onClick([&] { ++deleted; });
+    sys.layout();
+    window->requestFocus(&remove, true);
     CHECK(window->handleKeyPress(Key::ENTER, Mod{}));
-    CHECK(cancelled == 1);
     CHECK(deleted == 1);
 }
 

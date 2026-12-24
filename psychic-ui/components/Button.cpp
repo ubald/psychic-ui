@@ -1,6 +1,7 @@
 #include <string>
 #include <utility>
 #include "Button.hpp"
+#include "Dialog.hpp"
 #include "psychic-ui/Component.hpp"
 #include "psychic-ui/Div.hpp"
 #include "psychic-ui/Overlay.hpp"
@@ -8,6 +9,17 @@
 #include "psychic-ui/psychic-ui.hpp"
 
 namespace psychic_ui {
+
+    namespace {
+        bool inDialog(const Div &div) {
+            for (const Div *around = div.parent(); around; around = around->parent()) {
+                if (dynamic_cast<const Dialog *>(around)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
 
     Button::Button(std::string label, ClickCallback onClickCallback) :
         Component(),
@@ -25,6 +37,9 @@ namespace psychic_ui {
                 }
                 const Window *win    = enter ? window() : nullptr;
                 Button       *target = win ? win->overlay().defaultButton(*this) : nullptr;
+                if (enter && !target && danger() && inDialog(*this)) {
+                    return true; // Enter is for a dialog's default, which nothing that destroys is: only Space clicks it
+                }
                 return (target ? target : this)->click();
             }
         );
@@ -57,6 +72,10 @@ namespace psychic_ui {
         if (onClickCallback) {
             clicked.subscribe(std::move(onClickCallback));
         }
+    }
+
+    bool Button::danger() const {
+        return style().skin() == "danger" || computedStyle().skin() == "danger";
     }
 
     bool Button::click() {

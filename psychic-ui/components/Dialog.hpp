@@ -21,9 +21,9 @@ namespace psychic_ui {
      * what is added to `body()`), and a footer of actions (`.footer`, after a hairline; not displayed without one).
      * The panel (`.panel`) is its surface: a press on the backdrop closes it (`dismissible(false)` keeps it), and so
      * does Escape. Once laid out it focuses its first field (a focusable div of the body that isn't a button), else
-     * its first button (body, then footer), else keeps the focus on its panel; `initialFocus(div)` picks another.
+     * its first button (body, then footer) that isn't a `danger` one, else keeps the focus on its panel; `initialFocus(div)` picks another.
      * Tab stays inside it; when it closes the focus goes back to what had it. Enter clicks its default button
-     * (`defaultButton`: its `primary` action unless it is told another), Space the focused one.
+     * (`defaultButton`: its `primary` action unless it is told another), never a `danger` one, Space the focused one.
      *
      *     auto &dialog = window.overlay().open<Dialog>("Rename cue").description("…");
      *     dialog.body().add<TextInput>();
@@ -87,8 +87,8 @@ namespace psychic_ui {
         }
 
         /**
-         * What it focuses once laid out: `initialFocus`'s div, else its first field, else its first button, else
-         * nullptr (the panel keeps the focus)
+         * What it focuses once laid out: `initialFocus`'s div, else its first field, else its first button that isn't
+         * a `danger` one, else nullptr (the panel keeps the focus)
          */
         Div *initialFocus() const;
 
@@ -96,12 +96,15 @@ namespace psychic_ui {
          * The button Enter clicks, wherever the focus is in the dialog: on another button (the close button too), on a
          * field or a check box, or on the panel. A control that uses Enter keeps it (a text area's new line, a select,
          * a search field, a number just typed, a tree). It is the last `primary` button of the footer until one is
-         * named here, any button in the dialog, which is how a `danger` action becomes the default:
+         * named here, any button in the dialog:
          *
-         *     dialog.defaultButton(dialog.action("Delete", [] { … }, "danger"));
+         *     dialog.defaultButton(dialog.action("Keep", [] { … }));
          *
-         * Held weakly. While the default button is disabled, hidden or out of the dialog there is none, and Enter
-         * clicks the focused button, as outside dialogs.
+         * A `danger` button (`Button::danger`) is never the default, even named: what destroys takes the mouse, or Space
+         * on the button itself.
+         *
+         * Held weakly. While the default button is disabled, hidden, a `danger` one or out of the dialog there is none,
+         * and Enter clicks the focused button, as outside dialogs, unless it is a `danger` one.
          */
         template<class Self>
         Self &defaultButton(this Self &self, Button &button) {

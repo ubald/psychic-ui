@@ -87,6 +87,11 @@ namespace psychic_ui {
         bool active() const override;
 
         /**
+         * Whether it is an action that destroys, by its skin variant: "danger". In a dialog, Enter never clicks one.
+         */
+        bool danger() const;
+
+        /**
          * Click it without the mouse, as Space does: `clicked`, at its center. A disabled one isn't.
          * @return Whether it was clicked
          */

@@ -120,7 +120,7 @@ namespace psychic_ui {
                 }
             }
         }
-        if (!button || !button->enabled() || !button->visible() || button->computedStyle().display() == Display::None
+        if (!button || button->danger() || !button->enabled() || !button->visible() || button->computedStyle().display() == Display::None
             || button->inert()) {
             return nullptr;
         }
@@ -168,7 +168,12 @@ namespace psychic_ui {
             return *field;
         }
         Window::focusables(_footer, body);
-        const auto button = std::ranges::find_if(body, isButton);
+        const auto button = std::ranges::find_if(
+            body, [](const Div *div) {
+                const auto *action = dynamic_cast<const Button *>(div);
+                return action && !action->danger(); // Or Space would destroy as soon as the dialog opens
+            }
+        );
         return button != body.end() ? *button : nullptr;
     }
 

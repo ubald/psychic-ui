@@ -604,16 +604,17 @@ lives in `namespace psychic_ui`.
   `wide(true)` for the 560 px width; a press on the backdrop closes it unless `dismissible(false)`, Escape always; it
   focuses its panel when it opens, then, once laid out with what was added to it (`Popup::laidOut`, called once from
   `Overlay::place` after the first layout since it opened), its first field (a focusable div of the body that isn't a
-  `Button`), else its first button (the body's, then the footer's), else the panel keeps it, as Pivotal and Base UI do;
-  `initialFocus(div)` picks another; a button gets its ring when the focus was visible as it opened. It traps Tab and
-  gives the focus back. Enter (the keypad's too) clicks its `defaultButton()`, Space the focused button: the last
-  `primary` button of its footer, or the one `defaultButton(button)` names (held weakly; a `danger` action is only the
-  default when named; `defaultButton(nullptr)` for none). It is none while disabled, hidden or out of the dialog, and
-  Enter then clicks the focused button, as outside dialogs. A focused `Button` asks `Overlay::defaultButton` (none for a
-  dialog under a popup that traps the focus) and clicks that one (`Button::click`); from anything else Enter bubbles up
-  to the dialog, so a control that uses it keeps it (a `TextArea`, a `Select`, a `SearchField`, a `Tree`, a sort header,
-  a `Switch`, a `NumberStepper` with something typed) by returning true. The keypad's Enter reaching the dialog is sent
-  again as Enter, for the controls that only know that one.
+  `Button`), else its first button that isn't a `danger` one (the body's, then the footer's), else the panel keeps it,
+  as Pivotal and Base UI do; `initialFocus(div)` picks another; a button gets its ring when the focus was visible as it
+  opened. It traps Tab and gives the focus back. Enter (the keypad's too) clicks its `defaultButton()`, Space the
+  focused button: the last `primary` button of its footer, or the one `defaultButton(button)` names (held weakly;
+  `defaultButton(nullptr)` for none). It is none while disabled, hidden or out of the dialog, and Enter then clicks the
+  focused button, as outside dialogs. A `danger` button (`Button::danger()`) is never clicked by Enter in a dialog,
+  named or focused, nor focused by itself as the dialog opens: Space on it, or the mouse. A focused `Button` asks
+  `Overlay::defaultButton` (none for a dialog under a popup that traps the focus) and clicks that one (`Button::click`);
+  from anything else Enter bubbles up to the dialog, so a control that uses it keeps it (a `TextArea`, a `Select`, a
+  `SearchField`, a `Tree`, a sort header, a `Switch`, a `NumberStepper` with something typed) by returning true. The
+  keypad's Enter reaching the dialog is sent again as Enter, for the controls that only know that one.
 - **Toasts** (`components/Toast.hpp`): `Window::toast(ToastOptions)` adds a `Toast` (title, description, `ToastVariant`
   `Info`, `Success`, `Warning` or `Danger` as a class and the icon's tile, actions, a close button) to the window's
   `ToastStack` (`Window::toasts()`, a non-modal popup in the bottom right corner that Escape and outside presses leave
