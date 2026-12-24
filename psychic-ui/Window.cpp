@@ -1602,7 +1602,9 @@ namespace psychic_ui {
          * divs that clip their children
          */
         void findSlopTarget(Div *div, int originX, int originY, int clipLeft, int clipTop, int clipRight, int clipBottom, SlopSearch &search) {
-            if (!div->visible()) {
+            if (!div->enabled() || !div->visible()
+                || div->computedStyle().display() == Display::None
+                || (div->style().has(Property::display) && div->style().display() == Display::None)) {
                 return;
             }
             const int left   = originX + div->x();
@@ -1611,7 +1613,7 @@ namespace psychic_ui {
             const int bottom = top + div->getHeight();
 
             const float slop = div->computedStyle().hitSlop();
-            if (slop > 0 && div->mouseEnabled() && div->enabled()) {
+            if (slop > 0 && div->mouseEnabled()) {
                 const int visibleLeft   = std::max(left, clipLeft);
                 const int visibleTop    = std::max(top, clipTop);
                 const int visibleRight  = std::min(right, clipRight);
@@ -1638,7 +1640,7 @@ namespace psychic_ui {
                 }
             }
 
-            if (div->mouseChildren() && div->enabled()) {
+            if (div->mouseChildren()) {
                 if (div->computedStyle().overflow() != Overflow::Visible) {
                     clipLeft   = std::max(clipLeft, left);
                     clipTop    = std::max(clipTop, top);
