@@ -303,6 +303,22 @@ TEST_CASE("A closed menu stays until its exit ends, closed for everything else",
     CHECK_FALSE(fixture.window->needsFrame());
 }
 
+TEST_CASE("A second backdrop press skips the menu still leaving", "[popup-motion][menu][dialog][dismiss]") {
+    Motions fixture{};
+    auto &dialog = fixture.window->overlay().open<Dialog>("Dialog");
+    fixture.frame(0ms);
+    const auto &menu = fixture.window->openMenu({Menu::item("One", []() {})}, dialog.panel());
+    fixture.frame(0ms);
+    fixture.frame(motion.medium);
+
+    fixture.clickAt(5, 5);
+    REQUIRE(fixture.inOverlay() == 2);
+    REQUIRE(menu.exiting());
+    REQUIRE(dialog.isOpen());
+    fixture.clickAt(5, 5);
+    CHECK(fixture.window->overlay().popups().empty());
+}
+
 TEST_CASE("A popup closed before its first frame, or without exit transitions, leaves at once", "[popup-motion]") {
     Motions fixture{};
     SECTION("never painted") {
