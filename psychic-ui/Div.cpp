@@ -1442,28 +1442,24 @@ namespace psychic_ui {
     }
 
     void Div::drawSideLines(SkCanvas *canvas) const {
-        // Each side a line, past the corners by half a pixel so that they meet without anti-aliasing
-        constexpr float overhang = 0.5f;
-        SkPaint         paint;
+        // Each side a band of the border box, its whole length: without anti-aliasing its ends and the box's edges
+        // round to the same pixels, so the sides meet and nothing shows outside. The last one painted owns a corner
+        SkPaint paint;
         paint.setAntiAlias(false);
-        paint.setStyle(SkPaint::kStroke_Style);
-        const auto line = [&](float sideWidth, BorderSide side, SkPoint start, SkPoint finish) {
+        paint.setStyle(SkPaint::kFill_Style);
+        const auto band = [&](float sideWidth, BorderSide side, const SkRect &rect) {
             const std::optional<Color> color = sideBorderColor(_computedStyle, side);
             if (sideWidth <= 0 || !color) {
                 return;
             }
-            paint.setStrokeWidth(sideWidth);
             paint.setColor(color->argb());
-            canvas->drawLine(start, finish, paint);
+            canvas->drawRect(rect, paint);
         };
-        const float left   = _rect.left() + (_borderLeft / 2.0f);
-        const float right  = _rect.right() - (_borderRight / 2.0f);
-        const float top    = _rect.top() + (_borderTop / 2.0f);
-        const float bottom = _rect.bottom() - (_borderBottom / 2.0f);
-        line(_borderLeft, BorderSide::Left, SkPoint::Make(left, _rect.top() - overhang), SkPoint::Make(left, _rect.bottom() + overhang));
-        line(_borderRight, BorderSide::Right, SkPoint::Make(right, _rect.top() - overhang), SkPoint::Make(right, _rect.bottom() + overhang));
-        line(_borderTop, BorderSide::Top, SkPoint::Make(_rect.left() - overhang, top), SkPoint::Make(_rect.right() + overhang, top));
-        line(_borderBottom, BorderSide::Bottom, SkPoint::Make(_rect.left() - overhang, bottom), SkPoint::Make(_rect.right() + overhang, bottom));
+        const auto [left, top, right, bottom] = _rect;
+        band(_borderLeft, BorderSide::Left, SkRect::MakeLTRB(left, top, left + _borderLeft, bottom));
+        band(_borderRight, BorderSide::Right, SkRect::MakeLTRB(right - _borderRight, top, right, bottom));
+        band(_borderTop, BorderSide::Top, SkRect::MakeLTRB(left, top, right, top + _borderTop));
+        band(_borderBottom, BorderSide::Bottom, SkRect::MakeLTRB(left, bottom - _borderBottom, right, bottom));
     }
 
     void Div::drawSides(SkCanvas *canvas) const {

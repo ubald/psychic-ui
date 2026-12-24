@@ -352,7 +352,9 @@ lives in `namespace psychic_ui`.
   rounded div as CSS's, the band between the rounded border box and the padding box (whose corners' radii are the border
   box's less the sides' widths), so a side thins out along a corner and none is drawn where there's no width; equal
   sides of one color are one stroke at the layout's width, whether `border` or the sides set it (black when nothing sets
-  a color), and those of their own colors are drawn as that band, on a square div too. `dotGrid*` paints a canvas's dot
+  a color), and those of their own colors are drawn as that band, on a square div too; unequal sides of a square div are
+  bands of its border box, without anti-aliasing, the top and bottom ones over the corners, nothing outside the box.
+  `dotGrid*` paints a canvas's dot
   grid over a div's background, under its children (`dotGridColor`, none while transparent; `dotGridSpacing` apart, the
   first half a step in from the corner; discs of `dotGridRadius`), clipped to its border box, only the visible dots in
   one `drawPoints`: a style property rather than a paint primitive, so a skin set's rules can give any div a canvas
