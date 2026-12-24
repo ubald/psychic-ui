@@ -1013,8 +1013,10 @@ lives in `namespace psychic_ui`.
   touch screen, or the wheel with Ctrl, Cmd too on macOS; the deepest div with a subscriber gets it, like the mouse
   signals. Ctrl + wheel is always a zoom: it never reaches `mouseScrolled` (so not `Range`, `NumberStepper` or an app's
   handler) and never scrolls, even sideways or when nothing takes it), `onKeyPress`/`keyPressed`,
-  `onKeyRepeat`/`keyRepeated`, `onKeyRelease`/`keyReleased`, `onType`/`typed`, `onFocus`/`focused`, `onBlur`/`blurred`,
-  `onScroll`/`scrolled`, `onResize`/`resized`; components add `onChange`/`changed`, `Window` `onMenuOpen`/`menuOpened`,
+  `onKeyRepeat`/`keyRepeated`, `onKeyRelease`/`keyReleased`, `onType`/`typed` (the text of one input event, whole: an
+  SDL3 text event, an input method's commit, is one emission and one edit in a text field; GLFW gives one code point at
+  a time; `Window::handleType` ignores an empty text), `onFocus`/`focused`, `onBlur`/`blurred`, `onScroll`/`scrolled`,
+  `onResize`/`resized`; components add `onChange`/`changed`, `Window` `onMenuOpen`/`menuOpened`,
   `onMenuClose`/`menuClosed` and `onInputModeChange`/`inputModeChanged`. A new event follows the same rule. Connectors
   are declared with `PSYCHIC_UI_EVENT(connector, signal)`, which subscribes for the Div's lifetime and returns `Self &`.
   Use the signal itself (`button.clicked.subscribe(...)`, kept in a `ScopedSlot`) to stop listening early, and

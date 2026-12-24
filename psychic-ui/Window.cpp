@@ -2180,8 +2180,9 @@ namespace psychic_ui {
         return bubble(&Div::keyReleased, key, mod);
     }
 
-    bool Window::handleType(const icu::UnicodeString &character) {
-        return bubble(&Div::typed, character);
+    bool Window::handleType(const icu::UnicodeString &text) {
+        // Nothing typed: inserting it would erase a field's selection
+        return !text.isEmpty() && bubble(&Div::typed, text);
     }
 
     // endregion

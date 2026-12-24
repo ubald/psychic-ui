@@ -528,14 +528,10 @@ namespace psychic_ui {
                 _window->handleKeyRelease(mapKey(event.key.key), mapMods(event.key.mod));
                 break;
 
-            case SDL_EVENT_TEXT_INPUT: {
-                // One code point at a time, like typed characters, even when an input method commits several
-                const icu::UnicodeString text = icu::UnicodeString::fromUTF8(event.text.text);
-                for (int32_t i = 0; i < text.length(); i = text.moveIndex32(i, 1)) {
-                    _window->handleType(icu::UnicodeString(text.char32At(i)));
-                }
+            case SDL_EVENT_TEXT_INPUT:
+                // Whole, however many characters an input method commits: one edit for a text field
+                _window->handleType(icu::UnicodeString::fromUTF8(event.text.text));
                 break;
-            }
 
             case SDL_EVENT_MOUSE_MOTION:
                 if (!fromMouse(event.motion.which)) {
