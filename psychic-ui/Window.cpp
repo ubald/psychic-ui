@@ -1785,9 +1785,9 @@ namespace psychic_ui {
         if (_focusPath.empty()) {
             return false;
         }
-        // At the focused div's center, for the deepest div of the focus path that asks for it
+        // At the focused div's center, for the deepest subscriber the key can reach
         const MouseEvent center = _focusPath.back()->mouseEventAtCenter();
-        for (Div *div: std::views::reverse(_focusPath)) {
+        for (Div *div: keyPath()) {
             if (!div->mouseEnabled() || !div->contextMenuRequested.hasSubscriptions()) {
                 continue;
             }
