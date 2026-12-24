@@ -552,6 +552,9 @@ namespace psychic_ui {
     }
 
     void Div::setStyleManager(std::shared_ptr<StyleManager> styleManager) {
+        if (!styleManager && dynamic_cast<Window *>(this)) {
+            throw std::invalid_argument("Window: setting no style manager");
+        }
         _styleManager = std::move(styleManager);
         invalidateStyle();
         styleManagerChanged();
