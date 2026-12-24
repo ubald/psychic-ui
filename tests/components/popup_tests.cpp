@@ -11,6 +11,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <unicode/unistr.h>
 #include "include/core/SkRect.h"
+#include <psychic-ui/animation/Timing.hpp>
 #include <psychic-ui/components/Button.hpp>
 #include <psychic-ui/components/DataContainer.hpp>
 #include <psychic-ui/components/Dialog.hpp>
@@ -33,6 +34,7 @@
 #include <psychic-ui/Popup.hpp>
 #include <psychic-ui/Window.hpp>
 #include <psychic-ui/psychic-ui.hpp>
+#include <psychic-ui/style/Properties.hpp>
 #include <psychic-ui/style/Values.hpp>
 #include "../backends/fake_system_window.hpp"
 
@@ -267,6 +269,21 @@ namespace {
             CHECK(Popups::origin(popup).first == Popups::origin(anchor).first);
             CHECK(Popups::origin(popup).second == Popups::origin(anchor).second + anchor.getHeight() + 6);
         }
+
+        void checkAnchor(const Popup &popup, const Div &anchor) const {
+            CHECK(popup.anchorRect().left() == Popups::origin(anchor).first - Popups::origin(window->overlay()).first);
+        }
+
+        void checkLastLayout(const Popup &popup, const Div &anchor) {
+            CHECK(window->layouts == Window::maxLayoutPasses + 1);
+            checkAnchor(popup, anchor);
+            // Only run another frame if the window would get one.
+            if (window->needsFrame()) {
+                frame();
+            }
+            checkUnder(popup, anchor);
+            CHECK_FALSE(window->needsFrame());
+        }
     };
 }
 
@@ -310,15 +327,90 @@ TEST_CASE("A menu follows its anchor in nested splitters, in one frame", "[popup
     CHECK_FALSE(fixture.window->needsFrame());
 }
 
+TEST_CASE("A menu follows nested splitters at the layout limit", "[popup][menu][splitter]") {
+    SplitPopups fixture{};
+    fixture.splitter.position(100).minimum(SplitterPane::Second, 240);
+    const auto nest = [](Splitter &outer, float minimum) -> Splitter & {
+        return outer.second().add<Splitter>().grow(1).position(100).minimum(SplitterPane::Second, minimum);
+    };
+    Splitter &third = nest(nest(fixture.splitter, 180), 120);
+
+    SECTION("Three splitters leave the last layout for the menu alone") {
+        Button &button = third.second().add<Button>("Menu");
+        const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, button);
+        fixture.settle();
+        REQUIRE(fixture.along(button) == 300);
+
+        fixture.splitter.width(300);
+        fixture.frame();
+        REQUIRE(fixture.along(button) == 180);
+        CHECK(fixture.window->layouts == Window::maxLayoutPasses + 1);
+        fixture.checkUnder(menu, button);
+        CHECK_FALSE(fixture.window->needsFrame());
+    }
+
+    SECTION("With four splitters the last layout still moves the anchor") {
+        Splitter &fourth = nest(third, 60);
+        Button &button = fourth.second().add<Button>("Menu");
+        const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, button);
+        fixture.settle();
+        REQUIRE(fixture.along(button) == 400);
+
+        // Each second pane gets its minimum, one layout after the one around it.
+        fixture.splitter.width(300);
+        fixture.frame();
+        REQUIRE(fixture.along(button) == 240);
+        fixture.checkLastLayout(menu, button);
+    }
+}
+
+TEST_CASE("A menu follows a splitter that regains room when its sibling exits", "[popup][menu][splitter]") {
+    SplitPopups fixture{};
+    Div &row = fixture.window->appContainer().direction(Direction::Row);
+    fixture.splitter.shrink(1);
+    Div &sibling = row.add<Div>().width(100).shrink(0);
+    Button &button = fixture.splitter.second().add<Button>("Menu");
+    const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, button);
+    fixture.settle();
+    REQUIRE(fixture.along(button) == 400);
+
+    fixture.window->reducedMotion(false);
+    fixture.window->updateAnimations(0ms);
+    sibling.transition(Property::opacity, Timing{100ms}).opacity(0);
+    sibling.exit("leaving", [&]() { row.remove(sibling); });
+    REQUIRE(sibling.exiting());
+
+    // Fit the splitter and place the menu in the narrower space before settleExits gives the space back.
+    sibling.width(430);
+    fixture.window->updateAnimations(100ms);
+    fixture.frame();
+    REQUIRE(row.childCount() == 1);
+    REQUIRE(fixture.along(button) == 400);
+    fixture.checkLastLayout(menu, button);
+}
+
 TEST_CASE("Layouts that never settle are bounded in a frame, and go on in the next", "[popup][layout]") {
     SplitPopups fixture{};
-    Button &button = fixture.splitter.second().add<Button>("Menu");
-    fixture.window->appContainer().add<Restless>();
+    Div &row = fixture.splitter.second().direction(Direction::Row);
+    Restless &restless = row.add<Restless>();
+    Button &button = row.add<Button>("Menu");
     const Menu &menu = fixture.window->openMenu({Menu::item("One", []() {})}, button);
     fixture.frame();
+    const int before = fixture.along(button);
     CHECK(fixture.window->layouts <= Window::maxLayoutPasses + 1);
-    fixture.checkUnder(menu, button);
+    fixture.checkAnchor(menu, button);
+    REQUIRE(fixture.window->needsFrame());
+
+    fixture.frame();
+    CHECK(fixture.along(button) != before);
+    CHECK(fixture.window->layouts <= Window::maxLayoutPasses + 1);
+    fixture.checkAnchor(menu, button);
     CHECK(fixture.window->needsFrame());
+
+    row.remove(restless);
+    fixture.frame();
+    fixture.checkUnder(menu, button);
+    CHECK_FALSE(fixture.window->needsFrame());
 }
 
 TEST_CASE("A popup whose anchor leaves the window closes", "[popup]") {

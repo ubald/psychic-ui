@@ -498,8 +498,11 @@ namespace psychic_ui {
         if (settle()) {
             place();
         }
-        // Out of layouts: the popups' last places are laid out all the same, what else is left waits for the next frame
-        layout();
+        // The last layout can still move an anchor. With the budget spent, place() updates the popups' styles
+        // without another layout. A changed position leaves Yoga dirty for the next frame.
+        if (layout()) {
+            place();
+        }
 
         // What moved slides from where it was painted (layout transitions), before the paint
         if (layouts > 0) {
